@@ -2,7 +2,7 @@
 
 ## RADIUS and network boundaries
 
-- The public `rad.php` endpoint now rejects requests unless the caller is loopback by default, or supplies the configured `X-FreeRADIUS-Secret` value. If enabling a remote REST caller, use an exact source-IP allowlist or a strong shared secret; never trust a public reverse-proxy address as the caller identity.
+- The public `rad.php` endpoint now rejects requests unless the caller is an explicitly configured source-IP allowlist, or supplies the configured `X-FreeRADIUS-Secret` value. If enabling a remote REST caller, use an exact source-IP allowlist or a strong shared secret; never trust a public reverse-proxy address as the caller identity.
 - `radius.php` (debug echo) and the duplicate `radius_backup.php` are removed.
 - The active VPS uses bare-metal FreeRADIUS 3.2.5. Its current `security.require_message_authenticator` value is `auto`, which the FreeRADIUS BlastRADIUS guidance recommends for most deployments. Do not force `yes` without checking all NAS/proxy packet paths. RouterOS 7.25 sends Message-Authenticator on Access-Requests; accounting packets are different.
 - UDP 3799 is the MikroTik CoA/Disconnect listener on the router side, not a reason to publish a 3799 listener on this VPS. Restrict the router's incoming CoA rule to the VPS source IP.

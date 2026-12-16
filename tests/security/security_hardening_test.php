@@ -21,6 +21,7 @@ check(!Password::chap_verify('wrong-secret', $chap, '0x' . $challenge), 'Invalid
 $rad = file_get_contents(__DIR__ . '/../../rad.php');
 check(strpos($rad, 'whereRaw') === false, 'RADIUS endpoint still contains raw ORM conditions.');
 check(strpos($rad, 'RADIUS_REST_ALLOWED_IPS') !== false && strpos($rad, 'RADIUS_REST_SHARED_SECRET') !== false, 'RADIUS endpoint is missing request authorization.');
+check(strpos($rad, "['127.0.0.1', '::1']") === false, 'RADIUS endpoint must not implicitly trust a local reverse proxy.');
 $updater = file_get_contents(__DIR__ . '/../../update.php');
 check(strpos($updater, 'REQUEST_METHOD') !== false && strpos($updater, 'csrf_token') !== false, 'Updater must require POST and CSRF.');
 check(strpos($updater, 'refs/heads/master') !== false && strpos($updater, 'panel-') !== false, 'Updater must fetch the master archive with the correct extracted folder.');

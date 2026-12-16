@@ -15,7 +15,6 @@
 header("Content-Type: application/json");
 
 $radiusAllowed = array_filter(array_map('trim', explode(',', (string)getenv('RADIUS_REST_ALLOWED_IPS'))));
-if (!$radiusAllowed) $radiusAllowed = ['127.0.0.1', '::1'];
 $radiusRemote = (string)($_SERVER['REMOTE_ADDR'] ?? '');
 $radiusSecret = (string)getenv('RADIUS_REST_SHARED_SECRET');
 $providedRadiusSecret = (string)($_SERVER['HTTP_X_FREERADIUS_SECRET'] ?? '');

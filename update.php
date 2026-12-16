@@ -10,6 +10,7 @@ $sessionPrivateProxy = filter_var($sessionRemote, FILTER_VALIDATE_IP) !== false
     && filter_var($sessionRemote, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
 $sessionSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
     || (int)($_SERVER['SERVER_PORT'] ?? 0) === 443
+    || strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https'
     || ($sessionPrivateProxy && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
 ini_set('session.use_strict_mode', '1');
 ini_set('session.use_only_cookies', '1');
