@@ -1,0 +1,42 @@
+:80 {
+	@explicitly_blocked path 		/docs/* 		/autorecharge/* 		/.user.ini* 		/update.php 		/rad.php 		/radius.php 		/radius_backup.php 		/whatsapp-gateway.php 		/database/* 		/system/secure/* 		/system/mobile/*.sql 		/infrastructure/* 		/deploy/* 		/installer/* 		/install/* 		/tests/* 		/services/* 		/.git/* 		/.env*
+
+	handle @explicitly_blocked {
+		respond 404
+	}
+
+	# Never execute or expose scripts, SQL dumps, or configuration files from uploads.
+	@unsafe_uploads path_regexp unsafe_uploads ^/system/uploads/.*\.(?i:php[0-9]?|phtml|phar|sql|ini|env|bak|log)$
+	handle @unsafe_uploads {
+		respond 404
+	}
+
+	@root path /
+	@php_entrypoints path /index.php /mobile-api.php /sms-gateway-api.php /mobile-app-version.php /mobile-app-download.php
+	@ui_assets path_regexp ui_assets ^/ui/.*\.(?i:css|js|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf|eot|map)$
+	@upload_assets path_regexp upload_assets ^/system/uploads/.*\.(?i:png|jpe?g|gif|webp|svg|ico)$
+	@qrcode path /qrcode /qrcode/
+
+	handle @root {
+		reverse_proxy nuxbill:80
+	}
+	handle @php_entrypoints {
+		reverse_proxy nuxbill:80
+	}
+	handle @ui_assets {
+		reverse_proxy nuxbill:80
+	}
+	handle @upload_assets {
+		reverse_proxy nuxbill:80
+	}
+	handle @qrcode {
+		reverse_proxy nuxbill:80
+	}
+	handle /favicon.ico {
+		reverse_proxy nuxbill:80
+	}
+
+	handle {
+		respond 404
+	}
+}

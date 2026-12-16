@@ -4,12 +4,26 @@ services:
     pull_policy: always
     build: ./
     restart: unless-stopped
-    ports:
-      - "80:80"
+    expose:
+      - "80"
     environment:
       TZ: Africa/Nairobi
     depends_on:
       - mysql
+
+  caddy:
+    image: caddy:2
+    container_name: nuxbill-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infrastructure/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - nuxbill
 
   mysql:
     container_name: mysql
@@ -28,3 +42,6 @@ services:
 
 # volumes:
 #   mysql_data:
+volumes:
+  caddy_data:
+  caddy_config:
