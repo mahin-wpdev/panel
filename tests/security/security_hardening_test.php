@@ -25,7 +25,11 @@ check(strpos($rad, "['127.0.0.1', '::1']") === false, 'RADIUS endpoint must not 
 $updater = file_get_contents(__DIR__ . '/../../update.php');
 check(strpos($updater, 'REQUEST_METHOD') !== false && strpos($updater, 'csrf_token') !== false, 'Updater must require POST and CSRF.');
 check(strpos($updater, 'refs/heads/master') !== false && strpos($updater, 'panel-') !== false, 'Updater must fetch the master archive with the correct extracted folder.');
+$release = file_get_contents(__DIR__ . '/../../system/mobile/github-release.php');
+check(strpos($release, '27.147.201.165') === false && strpos($release, 'JMAPP_PUBLIC_DOWNLOAD_URL') !== false, 'Public APK URL must be environment-configured, not hardcoded to a production IP.');
 $mobile = file_get_contents(__DIR__ . '/../../mobile-api.php');
+$release = file_get_contents(__DIR__ . '/../../system/mobile/github-release.php');
+check(strpos($release, '27.147.201.165') === false && strpos($release, 'JMAPP_PUBLIC_DOWNLOAD_URL') !== false, 'Public APK URL must be environment-configured, not hardcoded to a production IP.');
 $mobile = file_get_contents(__DIR__ . '/../../mobile-api.php');
 check(strpos($mobile, "'account|'") !== false && strpos($mobile, 'strtolower($username)') !== false, 'Mobile login must use an account-level rate-limit key.');
 $widgets = file_get_contents(__DIR__ . '/../../system/controllers/widgets.php');

@@ -7,15 +7,19 @@ const JMAPP_APK_NAME = 'jm-broadband.apk';
 const JMAPP_GITHUB_RAW = 'https://raw.githubusercontent.com/mahin-wpdev/jm-broadband-android/main/mobile-release.json';
 
 function jmapp_link(): string {
-    if (!defined('APP_URL')) return '';
-    $base = rtrim(APP_URL, '/');
-    // Only this known HTTPS alternate public entrypoint may change the origin.
-    // Keep the original origin for standard 443 callers and other ISP panels.
-    if (parse_url($base, PHP_URL_HOST) === '27.147.201.165' &&
-        ($_SERVER['HTTP_HOST'] ?? '') === '27.147.201.165:8443') {
-        return 'https://27.147.201.165:8443/panel/mobile-app-download.php';
+    // Deployments behind a non-standard public origin can set this explicitly.
+    // Never bake a production IP address or port into application source.
+    $configured = trim((string) getenv('JMAPP_PUBLIC_DOWNLOAD_URL'));
+    if ($configured !== '') {
+        $parts = parse_url($configured);
+        if (!is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
+            || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
+            return '';
+        }
+        return $configured;
     }
-    return $base . '/mobile-app-download.php';
+    if (!defined('APP_URL')) return '';
+    return rtrim(APP_URL, '/') . '/mobile-app-download.php';
 }
 
 function jmapp_contextualize_release(array $release): array {
@@ -26,11 +30,7 @@ function jmapp_contextualize_release(array $release): array {
 
 function jmapp_replace_placeholder(string $text): string {
     if (strpos($text, '[[app_download_link]]') === false) return $text;
-    // Messages may be read outside the customer's ISP; use the public LTE-safe URL.
-    $link = defined('APP_URL') && parse_url(APP_URL, PHP_URL_HOST) === '27.147.201.165'
-        ? 'https://27.147.201.165:8443/panel/mobile-app-download.php'
-        : jmapp_link();
-    return str_replace('[[app_download_link]]', $link, $text);
+    return str_replace('[[app_download_link]]', jmapp_link(), $text);
 }
 
 /** No release is a normal 404; all other invalid/unavailable data fail closed. */
