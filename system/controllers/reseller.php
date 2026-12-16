@@ -64,7 +64,7 @@ if($isReseller){
                 $welcome=str_replace(['[[company]]','[[name]]','[[username]]','[[password]]','[[url]]'],[$config['CompanyName'],$customer['fullname'],$customer['username'],$customer['password'],APP_URL.'/?_route=login'],$welcome);
                 $sent=[];
                 if(!empty($profile['allow_whatsapp'])&&isset($_POST['send_whatsapp'])&&!empty($customer['phonenumber'])){Message::sendWhatsapp($customer['phonenumber'],$welcome);$sent[]='WhatsApp';}
-                if(!empty($profile['allow_sms'])&&isset($_POST['send_sms'])&&!empty($customer['phonenumber'])){Message::sendSMS($customer['phonenumber'],$welcome);$sent[]='SMS';}
+                if(!empty($profile['allow_sms'])&&isset($_POST['send_sms'])&&!empty($customer['phonenumber'])){Message::sendSMS($customer['phonenumber'],$welcome,['source_type'=>'reseller','reseller_id'=>(int)$profile['id']]);$sent[]='SMS';}
                 if(!empty($profile['allow_email'])&&isset($_POST['send_mail'])&&!empty($customer['email'])){Message::sendEmail($customer['email'],'Welcome to '.$config['CompanyName'],$welcome,$customer['email']);$sent[]='Email';}
                 if($sent)_log('Welcome message sent via '.implode(', ',$sent).' for reseller customer #'.$customer->id);
             }catch(Throwable $e){_log('Welcome SMS failed for reseller customer #'.$customer->id.': '.$e->getMessage());}

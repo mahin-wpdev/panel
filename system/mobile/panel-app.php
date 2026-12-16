@@ -183,9 +183,28 @@ function jm_app_routers(PDO $db, array $identity): array {
         'SELECT id,name,status,enabled,last_seen FROM tbl_routers ORDER BY id DESC LIMIT 60'),
         'note'=>'Panel inventory status; no direct MikroTik connection is performed.'];
 }
+
+function jm_app_sms(PDO $db,array $identity,string $filter='all'): array {
+    if (!jm_app_table($db,'tbl_message_logs')) return jm_app_disabled('SMS logs are unavailable.');
+    if (!in_array($identity['role'],['admin','reseller'],true)) respond(403,['error'=>'FORBIDDEN']);
+    $where=[];$params=[];
+    if ($identity['role']==='reseller') {
+        $where[]="source_type='reseller' AND reseller_id=?";
+        $params[]=(int)$identity['reseller_id'];
+    } else {
+        if (!in_array($filter,['all','admin','reseller'],true)) $filter='all';
+        if ($filter!=='all') {$where[]='source_type=?';$params[]=$filter;}
+    }
+    $sql='SELECT id,message_type,recipient,message_content,status,error_message,sent_at,source_type,reseller_id FROM tbl_message_logs';
+    if ($where) $sql.=' WHERE '.implode(' AND ',$where);
+    $sql.=' ORDER BY id DESC LIMIT 100';
+    return ['available'=>true,'items'=>jm_app_rows($db,$sql,$params),'filter'=>$identity['role']==='reseller'?'reseller':$filter,
+        'note'=>'SMS logs are separated by authenticated sender. Submitted to SIM is not carrier delivery confirmation.'];
+}
+
 function jm_mobile_app_data(PDO $db, array $session, string $section): array {
     $identity=jm_app_actor($db,$session);
-    $allowed=['home','customers','sales','onus','inbox','plans','resellers','routers'];
+    $allowed=['home','customers','sales','onus','inbox','plans','resellers','routers','collections','sms'];
     if (!in_array($section,$allowed,true)) respond(404,['error'=>'UNKNOWN_ENDPOINT']);
     return match ($section) {
         'home'=>jm_app_home($db,$identity),
@@ -196,5 +215,7 @@ function jm_mobile_app_data(PDO $db, array $session, string $section): array {
         'plans'=>jm_app_plans($db,$identity),
         'resellers'=>jm_app_resellers($db,$identity),
         'routers'=>jm_app_routers($db,$identity),
+        'collections'=>jm_mobile_collection_list($db,$session,(string)($_GET['filter']??'all')),
+        'sms'=>jm_app_sms($db,$identity,(string)($_GET['filter']??'all')),
     };
 }

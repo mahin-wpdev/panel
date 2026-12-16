@@ -149,6 +149,16 @@ try {
             respond(200,['success'=>true,'data'=>jm_mobile_onu_remove($db,$session,body())]);
         respond(404,['error'=>'UNKNOWN_ENDPOINT']);
     }
+    if ($action==='payment-collections' && $method==='GET') {
+        require_once __DIR__.'/system/mobile/panel-app.php';
+        require_once __DIR__.'/system/mobile/payment-collections.php';
+        respond(200,['success'=>true,'data'=>jm_mobile_collection_list($db,$session,(string)($_GET['filter']??'all'))]);
+    }
+    if ($action==='payment-collection-create' && $method==='POST') {
+        require_once __DIR__.'/system/mobile/panel-app.php';
+        require_once __DIR__.'/system/mobile/payment-collections.php';
+        respond(201,['success'=>true,'data'=>jm_mobile_collection_create($db,$session,body())]);
+    }
     if ($action==='admin-recharge-search' && $method==='GET') {
         require_once __DIR__.'/system/mobile/panel-app.php';
         require_once __DIR__.'/system/mobile/admin-recharge.php';

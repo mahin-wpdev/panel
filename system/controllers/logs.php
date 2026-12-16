@@ -89,6 +89,8 @@ switch ($action) {
             ->select('status')
             ->select('error_message')
             ->select('sent_at')
+            ->select('source_type')
+            ->select('reseller_id')
             ->order_by_asc('id')->find_array();
         $h = false;
         set_time_limit(-1);
@@ -160,15 +162,17 @@ switch ($action) {
             r2(getUrl('logs/message/'), 's', "Deleted logs older than $keep days");
         }
 
+        $ownerFilter = _get('owner') ?: _post('owner');
+        if (!in_array($ownerFilter, ['all', 'admin', 'reseller'], true)) $ownerFilter = 'all';
+        $query = ORM::for_table('tbl_message_logs');
+        if ($ownerFilter !== 'all') $query->where('source_type', $ownerFilter);
         if ($q !== null && $q !== '') {
-            $query = ORM::for_table('tbl_message_logs')
-            ->whereRaw("message_type LIKE '%$q%' OR recipient LIKE '%$q%' OR message_content LIKE '%$q%' OR status LIKE '%$q%' OR error_message LIKE '%$q%'")
-                ->order_by_desc('sent_at');
-            $d = Paginator::findMany($query, ['q' => $q]);
-        } else {
-            $query = ORM::for_table('tbl_message_logs')->order_by_desc('sent_at');
-            $d = Paginator::findMany($query);
+            $query->whereRaw("message_type LIKE ? OR recipient LIKE ? OR message_content LIKE ? OR status LIKE ? OR error_message LIKE ?",
+                ["%$q%", "%$q%", "%$q%", "%$q%", "%$q%"]);
         }
+        $query->order_by_desc('sent_at');
+        $d = Paginator::findMany($query, ['q' => $q, 'owner' => $ownerFilter]);
+        $ui->assign('owner_filter', $ownerFilter);
 
         if ($d) {
             $ui->assign('d', $d);

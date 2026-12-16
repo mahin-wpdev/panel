@@ -1,0 +1,116 @@
+<?php
+declare(strict_types=1);
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+
+function smsReply(int $status, array $payload): void {
+    http_response_code($status);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+function smsBody(): array {
+    $raw = file_get_contents('php://input');
+    if (!is_string($raw) || $raw === '') return [];
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded)) smsReply(400, ['success'=>false,'error'=>'Invalid JSON body']);
+    return $decoded;
+}
+function smsAuth(PDO $pdo, string $deviceId): void {
+    $header = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
+    if (!preg_match('/^Bearer\s+(.+)$/i', trim($header), $m)) smsReply(401, ['success'=>false,'error'=>'Bearer token required']);
+    $hash = hash('sha256', trim($m[1]));
+    $q = $pdo->prepare('SELECT id FROM tbl_sms_gateway_devices WHERE device_id=? AND token_hash=? AND is_enabled=1 LIMIT 1');
+    $q->execute([$deviceId,$hash]);
+    $id = $q->fetchColumn();
+    if (!$id) smsReply(401, ['success'=>false,'error'=>'Invalid device credentials']);
+    $u = $pdo->prepare('UPDATE tbl_sms_gateway_devices SET last_seen_at=NOW(), updated_at=NOW() WHERE id=?');
+    $u->execute([(int)$id]);
+}
+try {
+    require __DIR__ . '/config.php';
+    $dsn = 'mysql:host='.$db_host.';dbname='.$db_name.($db_port !== '' ? ';port='.$db_port : '').';charset=utf8mb4';
+    $pdo = new PDO($dsn,$db_user,$db_pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    $route = trim((string)($_GET['route'] ?? $_GET['path'] ?? ''),'/');
+    $parts = $route === '' ? [] : explode('/',$route);
+
+    if ($method==='GET' && ($parts[0]??'')==='handshake' && count($parts)===1) {
+        $deviceId=trim((string)($_GET['device_id']??''));
+        if ($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);
+        smsAuth($pdo,$deviceId);
+        $q=$pdo->query("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_heartbeat_minutes' LIMIT 1");
+        $minutes=max(1,min(1440,(int)($q->fetchColumn()?:10)));
+        $q=$pdo->prepare("SELECT COUNT(*) FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR (status='failed' AND attempts<5 AND updated_at<=DATE_SUB(NOW(),INTERVAL 10 MINUTE)))");
+        $q->execute([$deviceId]); $pending=(int)$q->fetchColumn();
+        $q=$pdo->prepare('SELECT COUNT(*) FROM tbl_sms_gateway_inbox WHERE device_id=?');
+        $q->execute([$deviceId]); $incoming=(int)$q->fetchColumn();
+        smsReply(200,['success'=>true,'server_time'=>date('c'),'heartbeat_interval_seconds'=>$minutes*60,'pending_outgoing'=>$pending,'incoming_count'=>$incoming]);
+    }
+
+    if ($method==='POST' && ($parts[0]??'')==='incoming' && count($parts)===1) {
+        $body=smsBody(); $deviceId=trim((string)($body['device_id']??''));
+        if ($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);
+        smsAuth($pdo,$deviceId);
+        $messages=$body['messages']??[];
+        if (!is_array($messages)) smsReply(400,['success'=>false,'error'=>'messages must be an array']);
+        $exists=$pdo->prepare('SELECT id FROM tbl_sms_gateway_inbox WHERE device_id=? AND local_id=? AND received_at_ms=? LIMIT 1');
+        $insert=$pdo->prepare('INSERT INTO tbl_sms_gateway_inbox (device_id,local_id,sender,message_content,received_at_ms,created_at) VALUES (?,?,?,?,?,NOW())');
+        $accepted=[];
+        foreach(array_slice($messages,0,100) as $m) {
+            if (!is_array($m)) continue;
+            $local=(int)($m['local_id']??0); $from=trim((string)($m['from']??'')); $content=trim((string)($m['message']??'')); $at=(int)($m['received_at']??0);
+            if($local<1||$from===''||$content===''||$at<1) continue;
+            $exists->execute([$deviceId,$local,$at]);
+            if(!$exists->fetchColumn()) $insert->execute([$deviceId,$local,mb_substr($from,0,64),$content,$at]);
+            $accepted[]=$local;
+        }
+        smsReply(200,['success'=>true,'accepted_local_ids'=>array_values(array_unique($accepted))]);
+    }
+
+    if ($method==='GET' && ($parts[0]??'')==='outbox' && count($parts)===1) {
+        $deviceId=trim((string)($_GET['device_id']??''));
+        if($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);
+        smsAuth($pdo,$deviceId);
+        $limit=max(1,min(20,(int)($_GET['limit']??20)));
+        $pdo->beginTransaction();
+        $q=$pdo->prepare("SELECT id,recipient,message_content FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR (status='failed' AND attempts<5 AND updated_at<=DATE_SUB(NOW(),INTERVAL 10 MINUTE))) ORDER BY created_at ASC LIMIT ".$limit." FOR UPDATE");
+        $q->execute([$deviceId]); $rows=$q->fetchAll();
+        $lease=$pdo->prepare("UPDATE tbl_sms_gateway_outbox SET status='leased',attempts=attempts+1,lease_until=DATE_ADD(NOW(),INTERVAL 3 MINUTE),updated_at=NOW() WHERE id=? AND device_id=?");
+        $messages=[];
+        foreach($rows as $row) {
+            $lease->execute([$row['id'],$deviceId]);
+            if($lease->rowCount()===1) $messages[]=['id'=>(string)$row['id'],'to'=>(string)$row['recipient'],'message'=>(string)$row['message_content']];
+        }
+        $pdo->commit();
+        smsReply(200,['success'=>true,'messages'=>$messages]);
+    }
+
+    if ($method==='POST' && ($parts[0]??'')==='outbox' && count($parts)===3 && ($parts[2]??'')==='status') {
+        $id=(string)$parts[1];
+        if(!preg_match('/^[A-Za-z0-9_-]{1,64}$/',$id)) smsReply(400,['success'=>false,'error'=>'Invalid message id']);
+        $body=smsBody(); $deviceId=trim((string)($body['device_id']??'')); $status=trim((string)($body['status']??''));
+        if($deviceId===''||!in_array($status,['submitted_to_sim','sent','failed'],true)) smsReply(400,['success'=>false,'error'=>'Invalid status payload']);
+        smsAuth($pdo,$deviceId);
+        if($status==='sent') $sql="UPDATE tbl_sms_gateway_outbox SET status='sent',sent_at=NOW(),lease_until=NULL,error_message=NULL,updated_at=NOW() WHERE id=? AND device_id=?";
+        elseif($status==='failed') $sql="UPDATE tbl_sms_gateway_outbox SET status='failed',lease_until=NULL,error_message='Android reported SMS send failure',updated_at=NOW() WHERE id=? AND device_id=?";
+        else $sql="UPDATE tbl_sms_gateway_outbox SET status='submitted_to_sim',lease_until=NULL,error_message=NULL,updated_at=NOW() WHERE id=? AND device_id=?";
+        $q=$pdo->prepare($sql); $q->execute([$id,$deviceId]);
+        if($q->rowCount()<1) {
+            $check=$pdo->prepare('SELECT id FROM tbl_sms_gateway_outbox WHERE id=? AND device_id=? LIMIT 1');
+            $check->execute([$id,$deviceId]);
+            if(!$check->fetchColumn()) smsReply(404,['success'=>false,'error'=>'Outbox message not found']);
+        }
+        // Sync Android's final status and response into the admin Message Log.
+        $logStatus = $status === 'sent' ? 'Success' : ($status === 'failed' ? 'Error' : 'Submitted to SIM');
+        $androidResponse = json_encode(['success'=>true,'status'=>$status], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $log = $pdo->prepare("UPDATE tbl_message_logs SET status=?, error_message=CONCAT('Outbox ID: ', ?, ' | Android response: ', ?) WHERE message_type='Android SIM SMS' AND error_message LIKE ? ORDER BY id DESC LIMIT 1");
+        $log->execute([$logStatus,$id,$androidResponse,'%'.$id.'%']);
+        smsReply(200,['success'=>true,'status'=>$status]);
+    }
+    smsReply(404,['success'=>false,'error'=>'Endpoint not found']);
+} catch(Throwable $e) {
+    if(isset($pdo)&&$pdo instanceof PDO&&$pdo->inTransaction()) $pdo->rollBack();
+    error_log('[JM SMS Gateway API] '.$e->getMessage());
+    smsReply(500,['success'=>false,'error'=>'SMS gateway server error']);
+}

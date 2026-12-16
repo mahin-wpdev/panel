@@ -101,7 +101,17 @@
                             </div>
                         </form>
                     </div>
-                    <div class="col-md-8">
+                    <div class="col-md-4">
+                        <form class="form-inline" method="get" action="{Text::url('logs/message/')}">
+                            <label>SMS Owner</label>
+                            <select name="owner" class="form-control" onchange="this.form.submit()">
+                                <option value="all" {if $owner_filter == 'all'}selected{/if}>All SMS</option>
+                                <option value="admin" {if $owner_filter == 'admin'}selected{/if}>Admin SMS</option>
+                                <option value="reseller" {if $owner_filter == 'reseller'}selected{/if}>Reseller SMS</option>
+                            </select>
+                        </form>
+                    </div>
+                    <div class="col-md-4">
                         <form class="form-inline" method="post" action="{Text::url('')}logs/message/">
                             <div class="input-group has-error">
                                 <span class="input-group-addon">{Lang::T('Keep Logs')} </span>
@@ -121,6 +131,8 @@
                                 <th>{Lang::T('ID')}</th>
                                 <th>{Lang::T('Date Sent')}</th>
                                 <th>{Lang::T('Type')}</th>
+                                <th>Owner</th>
+                                <th>{Lang::T('Recipient')}</th>
                                 <th>{Lang::T('Status')}</th>
                             </tr>
                         </thead>
@@ -130,9 +142,15 @@
                                 <td>{$ds['id']}</td>
                                 <td>{Lang::dateTimeFormat($ds['sent_at'])}</td>
                                 <td>{$ds['message_type']}</td>
+                                <td>{if $ds['source_type'] == 'reseller'}Reseller #{$ds['reseller_id']}{else}Admin{/if}</td>
+                                <td>{$ds['recipient']}</td>
                                 <td>
                                     {if $ds['status'] == 'Success'}
                                     <span class="badge badge-success"> {$ds['status']} </span>
+                                    {elseif $ds['status'] == 'Submitted to SIM'}
+                                    <span class="badge badge-info"> {$ds['status']} </span>
+                                    {elseif $ds['status'] == 'Queued' || $ds['status'] == 'Pending'}
+                                    <span class="badge badge-warning"> {$ds['status']} </span>
                                     {else}
                                     <span class="badge badge-danger"> {$ds['status']} </span>
                                     {/if}
@@ -140,19 +158,20 @@
                             </tr>
                             {if $ds['message_content']}
                             <tr>
-                                <td colspan="4" style="text-align: center;" style="overflow-x: scroll;">
+                                <td colspan="6" style="text-align: center;" style="overflow-x: scroll;">
                                     {nl2br($ds['message_content'])}</td>
                             </tr>
                             {/if}
                             {if $ds['error_message']}
                             <tr>
-                                <td colspan="4" style="text-align: center;" style="overflow-x: scroll;">
+                                <td colspan="6" style="text-align: center;" style="overflow-x: scroll;">
+                                    <strong>Gateway response:</strong><br>
                                     {nl2br($ds['error_message'])}</td>
                             </tr>
                             {/if}
                             {/foreach}{else}
                             <tr>
-                                <td colspan="4" style="text-align: center;">
+                                <td colspan="6" style="text-align: center;">
                                     {Lang::T('No logs found.')}
                                 </td>
                             </tr>

@@ -33,33 +33,66 @@ class Message
     }
 
 
-    public static function sendSMS($phone, $txt)
+    public static function sendSMS($phone, $txt, array $context = [])
     {
         global $config;
-        if (empty($txt)) {
-            return "";
-        }
+        $sourceType = (($context['source_type'] ?? 'admin') === 'reseller') ? 'reseller' : 'admin';
+        $resellerId = $sourceType === 'reseller' && !empty($context['reseller_id']) ? (int)$context['reseller_id'] : null;
+        if (empty($txt)) return "";
+        if (function_exists('jmapp_replace_placeholder')) $txt = jmapp_replace_placeholder($txt);
         run_hook('send_sms', [$phone, $txt]); #HOOK
+
+        if (strtolower(trim((string) ($config['sms_url'] ?? ''))) === 'android-sim') {
+            try {
+                $device = ORM::for_table('tbl_sms_gateway_devices')->where('is_enabled', 1)->order_by_desc('last_seen_at')->find_one();
+                if (!$device) throw new RuntimeException('No enabled Android SMS gateway device is registered');
+
+                $messageId = bin2hex(random_bytes(16));
+                $now = date('Y-m-d H:i:s');
+                $outbox = ORM::for_table('tbl_sms_gateway_outbox')->create();
+                $outbox->id = $messageId;
+                $outbox->device_id = (string) $device['device_id'];
+                $outbox->recipient = Lang::phoneFormat($phone);
+                $outbox->message_content = $txt;
+                $outbox->status = 'queued';
+                $outbox->attempts = 0;
+                $outbox->lease_until = null;
+                $outbox->error_message = null;
+                $outbox->created_at = $now;
+                $outbox->updated_at = $now;
+                $outbox->sent_at = null;
+                $outbox->source_type = $sourceType;
+                $outbox->reseller_id = $resellerId;
+                $outbox->save();
+
+                try { self::logMessage('Android SIM SMS', $phone, $txt, 'Queued', 'Outbox ID: ' . $messageId, $sourceType, $resellerId); }
+                catch (Throwable $logError) { error_log('[JM SMS Gateway] Queue log failed: ' . $logError->getMessage()); }
+                return $messageId;
+            } catch (Throwable $e) {
+                try { self::logMessage('Android SIM SMS', $phone, $txt, 'Error', $e->getMessage(), $sourceType, $resellerId); }
+                catch (Throwable $logError) { error_log('[JM SMS Gateway] Error log failed: ' . $logError->getMessage()); }
+                return false;
+            }
+        }
+
         if (!empty($config['sms_url'])) {
             if (strlen($config['sms_url']) > 4 && substr($config['sms_url'], 0, 4) != "http") {
                 if (strlen($txt) > 160) {
-                    $txts = str_split($txt, 160);
+                    $parts = str_split($txt, 160);
                     try {
-                        foreach ($txts as $txt) {
-                            self::sendSMS($config['sms_url'], $phone, $txt);
-                            self::logMessage('SMS', $phone, $txt, 'Success');
+                        foreach ($parts as $part) {
+                            self::sendSMS($phone, $part, $context);
+                            self::logMessage('SMS', $phone, $part, 'Success', null, $sourceType, $resellerId);
                         }
                     } catch (Throwable $e) {
-                        // ignore, add to logs
-                        self::logMessage('SMS', $phone, $txt, 'Error', $e->getMessage());
+                        self::logMessage('SMS', $phone, $txt, 'Error', $e->getMessage(), $sourceType, $resellerId);
                     }
                 } else {
                     try {
                         self::MikrotikSendSMS($config['sms_url'], $phone, $txt);
-                        self::logMessage('MikroTikSMS', $phone, $txt, 'Success');
+                        self::logMessage('MikroTikSMS', $phone, $txt, 'Success', null, $sourceType, $resellerId);
                     } catch (Throwable $e) {
-                        // ignore, add to logs
-                        self::logMessage('MikroTikSMS', $phone, $txt, 'Error', $e->getMessage());
+                        self::logMessage('MikroTikSMS', $phone, $txt, 'Error', $e->getMessage(), $sourceType, $resellerId);
                     }
                 }
             } else {
@@ -67,15 +100,15 @@ class Message
                 $smsurl = str_replace('[text]', urlencode($txt), $smsurl);
                 try {
                     $response = Http::getData($smsurl);
-                    self::logMessage('SMS HTTP Response', $phone, $txt, 'Success', $response);
+                    self::logMessage('SMS HTTP Response', $phone, $txt, 'Success', $response, $sourceType, $resellerId);
                     return $response;
                 } catch (Throwable $e) {
-                    self::logMessage('SMS HTTP Request', $phone, $txt, 'Error', $e->getMessage());
+                    self::logMessage('SMS HTTP Request', $phone, $txt, 'Error', $e->getMessage(), $sourceType, $resellerId);
                 }
             }
         }
+        return false;
     }
-
     public static function MikrotikSendSMS($router_name, $to, $message)
     {
         global $_app_stage, $client_m, $config;
@@ -100,24 +133,57 @@ class Message
     public static function sendWhatsapp($phone, $txt)
     {
         global $config;
-        if (empty($txt)) {
-            return "kosong";
-        }
-
+        if (empty($txt)) return "";
+        if (function_exists('jmapp_replace_placeholder')) $txt = jmapp_replace_placeholder($txt);
         run_hook('send_whatsapp', [$phone, $txt]); // HOOK
+
+        $panelRoot = dirname(__DIR__, 2);
+        $internalUrl = rtrim((string) getenv('WHATSAPP_INTERNAL_URL'), '/');
+        $urlFile = $panelRoot . DIRECTORY_SEPARATOR . '.phpnuxbill-whatsapp-url';
+        if ($internalUrl === '' && is_readable($urlFile)) $internalUrl = rtrim(trim((string) file_get_contents($urlFile)), '/');
+        $keyFile = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'secure' . DIRECTORY_SEPARATOR . 'whatsapp-api-key';
+        $apiKey = is_readable($keyFile) ? trim((string) file_get_contents($keyFile)) : '';
+
+        if ($internalUrl !== '' && $apiKey !== '' && function_exists('curl_init')) {
+            $ch = curl_init($internalUrl . '/api/send-message');
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json', 'X-API-Key: ' . $apiKey],
+                CURLOPT_POSTFIELDS => json_encode(['to' => Lang::phoneFormat($phone), 'message' => $txt], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 3,
+                CURLOPT_TIMEOUT => 20,
+            ]);
+            $response = curl_exec($ch);
+            $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $error = curl_error($ch);
+            curl_close($ch);
+            $decoded = is_string($response) ? json_decode($response, true) : null;
+            if ($error === '' && $status >= 200 && $status < 300 && is_array($decoded) && !empty($decoded['success'])) {
+                self::logMessage('Bundled WhatsApp API', $phone, $txt, 'Success', (string) $response);
+                return $response;
+            }
+            $reason = $error !== '' ? $error : (string) ($decoded['error'] ?? ('WhatsApp API HTTP ' . $status));
+            self::logMessage('Bundled WhatsApp API', $phone, $txt, 'Error', $reason);
+        }
 
         if (!empty($config['wa_url'])) {
             $waurl = str_replace('[number]', urlencode(Lang::phoneFormat($phone)), $config['wa_url']);
             $waurl = str_replace('[text]', urlencode($txt), $waurl);
-
             try {
                 $response = Http::getData($waurl);
-                self::logMessage('WhatsApp HTTP Response', $phone, $txt, 'Success', $response);
-                return $response;
+                $body = trim((string) $response);
+                $decoded = json_decode($body, true);
+                $failedJson = is_array($decoded) && array_key_exists('success', $decoded) && empty($decoded['success']);
+                $failedText = $body === '' || str_contains(strtolower($body), 'service unavailable') || str_contains(strtolower($body), 'request failed');
+                if ($failedJson || $failedText) throw new RuntimeException((string) ($decoded['error'] ?? ($body !== '' ? $body : 'WhatsApp gateway rejected the message')));
+                self::logMessage('WhatsApp HTTP Response', $phone, $txt, 'Success', $body);
+                return $body;
             } catch (Throwable $e) {
                 self::logMessage('WhatsApp HTTP Request', $phone, $txt, 'Error', $e->getMessage());
             }
         }
+        return false;
     }
 
     public static function sendEmail($to, $subject, $body, $attachmentPath = null)
@@ -415,7 +481,7 @@ class Message
         }
     }
 
-    public static function logMessage($messageType, $recipient, $messageContent, $status, $errorMessage = null)
+    public static function logMessage($messageType, $recipient, $messageContent, $status, $errorMessage = null, $sourceType = 'admin', $resellerId = null)
     {
         $log = ORM::for_table('tbl_message_logs')->create();
         $log->message_type = $messageType;
@@ -423,6 +489,8 @@ class Message
         $log->message_content = $messageContent;
         $log->status = $status;
         $log->error_message = $errorMessage;
+        $log->source_type = $sourceType === 'reseller' ? 'reseller' : 'admin';
+        $log->reseller_id = $sourceType === 'reseller' && $resellerId ? (int)$resellerId : null;
         $log->save();
     }
 }
