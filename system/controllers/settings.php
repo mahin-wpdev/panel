@@ -213,6 +213,7 @@ switch ($action) {
                     require_once $DEVICE_PATH . DIRECTORY_SEPARATOR . "Radius.php";
                     (new Radius())->getTableNas()->find_many();
                 } catch (Exception $e) {
+                    $ui->assign('csrf_token', Csrf::generateAndStoreToken());
                     $ui->assign("error_title", "RADIUS Error");
                     $ui->assign("error_message", "Radius table not found.<br><br>" .
                         $e->getMessage() .
