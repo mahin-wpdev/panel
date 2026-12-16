@@ -145,14 +145,8 @@ switch ($action) {
 
         $r = ORM::for_table('tbl_routers')->find_many();
         $ui->assign('r', $r);
-        if (function_exists("shell_exec")) {
-            $php = trim(shell_exec('which php'));
-            if (empty($php)) {
-                $php = 'php';
-            }
-        } else {
-            $php = 'php';
-        }
+        $php = rtrim((string)PHP_BINDIR, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'php';
+        if (!is_executable($php)) { $php = 'php'; }
         if (empty($config['api_key'])) {
             $config['api_key'] = sha1(uniqid(rand(), true));
             $d = ORM::for_table('tbl_appconfig')->where('setting', 'api_key')->find_one();
@@ -220,6 +214,7 @@ switch ($action) {
                     require_once $DEVICE_PATH . DIRECTORY_SEPARATOR . "Radius.php";
                     (new Radius())->getTableNas()->find_many();
                 } catch (Exception $e) {
+                    $ui->assign('csrf_token', Csrf::generateAndStoreToken());
                     $ui->assign("error_title", "RADIUS Error");
                     $ui->assign("error_message", "Radius table not found.<br><br>" .
                         $e->getMessage() .

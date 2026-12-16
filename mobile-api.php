@@ -23,7 +23,11 @@ function bearer(): string {
     if (!$value && function_exists('getallheaders')) foreach(getallheaders() as $key=>$header) if (strcasecmp($key,'Authorization')===0) $value=(string)$header;
     return preg_match('/^Bearer ([A-Za-z0-9_-]{43})$/',trim($value),$m)?$m[1]:'';
 }
-if (PHP_SAPI!=='cli' && (($_SERVER['HTTPS']??'')!=='on') && (int)($_SERVER['SERVER_PORT']??0)!==443) respond(403,['error'=>'HTTPS_REQUIRED']);
+$remoteAddress = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+$trustedProxyList = array_filter(array_map('trim', explode(',', (string)getenv('TRUSTED_PROXY_IPS'))));
+$isTrustedProxy = in_array($remoteAddress, $trustedProxyList, true);
+$forwardedHttps = $isTrustedProxy && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+if (PHP_SAPI!=='cli' && (($_SERVER['HTTPS']??'')!=='on') && (int)($_SERVER['SERVER_PORT']??0)!==443 && !$forwardedHttps) respond(403,['error'=>'HTTPS_REQUIRED']);
 $isApi=true;
 try {
     require __DIR__.'/init.php';
@@ -39,8 +43,7 @@ try {
     if ($action==='login' && $method==='POST') {
         $input=body();$username=trim((string)($input['username']??''));$password=(string)($input['password']??'');
         if (!$username || !$password || strlen($username)>100 || strlen($password)>256) respond(400,['error'=>'INVALID_CREDENTIALS']);
-        $ip=(string)($_SERVER['REMOTE_ADDR']??'unknown');
-        $attemptKey=hash('sha256',strtolower($username).'|'.$ip);
+        $attemptKey=hash('sha256','account|'.strtolower($username));
         $db->beginTransaction();
         $attempt=jm_mobile_query($db,'SELECT * FROM tbl_mobile_auth_attempts WHERE attempt_key=? FOR UPDATE',[$attemptKey])->fetch(PDO::FETCH_ASSOC);
         if ($attempt && $attempt['blocked_until'] && strtotime($attempt['blocked_until'])>time()) {

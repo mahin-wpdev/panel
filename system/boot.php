@@ -154,6 +154,7 @@ try {
         $ui->display('customer/error.tpl');
         die();
     }
+    $ui->assign('csrf_token', Csrf::generateAndStoreToken());
     $ui->assign("error_message", $e->getMessage() . '<br><pre>' . $e->getTraceAsString() . '</pre>');
     $ui->assign("error_title", "PHPNuxBill Crash");
     $ui->display('admin/error.tpl');
@@ -168,6 +169,7 @@ try {
         $ui->display('customer/error.tpl');
         die();
     }
+    $ui->assign('csrf_token', Csrf::generateAndStoreToken());
     $ui->assign("error_message", $e->getMessage() . '<br><pre>' . $e->getTraceAsString() . '</pre>');
     $ui->assign("error_title", "PHPNuxBill Crash");
     $ui->display('admin/error.tpl');

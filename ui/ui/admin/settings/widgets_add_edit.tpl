@@ -1,6 +1,7 @@
 {include file="sections/header.tpl"}
 
 <form method="post" action="{Text::url('widgets/', $do)}">
+    <input type="hidden" name="csrf_token" value="{$csrf_token|escape:'html'}">
     <div class="row">
         <div class="col-md-12">
             <div class="panel panel-info">

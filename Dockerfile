@@ -1,5 +1,5 @@
 # Use the official PHP image with Apache
-FROM php:7.4-apache
+FROM php:8.2-apache
 EXPOSE 80
 # Install necessary PHP extensions
 RUN apt-get update && apt-get install -y \
@@ -14,6 +14,9 @@ RUN apt-get update && apt-get install -y \
     && docker-php-ext-install -j$(nproc) gd \
     && docker-php-ext-install pdo pdo_mysql \
     && docker-php-ext-install zip
+
+# Keep a pristine notification template available when the persistent upload volume is empty.
+COPY system/uploads/notifications.default.json /usr/local/share/jm-panel/notifications.default.json
 
 # copy contents into directory
 COPY . /var/www/html

@@ -7,7 +7,7 @@
 ## Feature
 
 - Voucher Generator and Print
-- [Freeradius](https://github.com/hotspotbilling/phpnuxbill/wiki/FreeRadius)
+- [Freeradius](https://github.com/mahin-wpdev/panel/wiki/FreeRadius)
 - Self registration
 - User Balance
 - Auto Renewal Package using Balance
@@ -20,7 +20,7 @@
 - Whatsapp Notification to Consumer
 - Telegram Notification for Admin
 
-See [How it Works / Cara Kerja](https://github.com/hotspotbilling/phpnuxbill/wiki/How-It-Works---Cara-kerja)
+See [How it Works / Cara Kerja](https://github.com/mahin-wpdev/panel/wiki/How-It-Works---Cara-kerja)
 
 ## Payment Gateway And Plugin
 
@@ -54,30 +54,20 @@ The problem with windows is hard to set cronjob, better Linux
 
 ## Installation
 
-[Installation instructions](https://github.com/hotspotbilling/phpnuxbill/wiki)
+[Installation instructions](https://github.com/mahin-wpdev/panel/wiki)
 
 ## Freeradius
 
-Support [Freeradius with Database](https://github.com/hotspotbilling/phpnuxbill/wiki/FreeRadius)
+Support [Freeradius with Database](https://github.com/mahin-wpdev/panel/wiki/FreeRadius)
 
 ## Community Support
 
-- [Github Discussion](https://github.com/hotspotbilling/phpnuxbill/discussions)
-- [Telegram Group](https://t.me/phpmixbill)
+- [GitHub Issues](https://github.com/mahin-wpdev/panel/issues)
+- [Project repository](https://github.com/mahin-wpdev/panel)
 
 ## Technical Support
 
-This Software is Free and Open Source, Without any Warranty.
-
-Even if the software is free, but Technical Support is not,
-Technical Support Start from Rp 500.000 or $50
-
-If you chat me for any technical support,
-you need to pay,
-
-ask anything for free in the [discussion](/hotspotbilling/phpnuxbill/discussions) page or [Telegram Group](https://t.me/phpnuxbill)
-
-Contact me at [Telegram](https://t.me/ibnux)
+For project issues and technical questions, open a GitHub issue in this repository.
 
 ## License
 
@@ -85,16 +75,6 @@ GNU General Public License version 2 or later
 
 see [LICENSE](LICENSE) file
 
-
-## Donate to ibnux
-
-[![Donate](https://img.shields.io/badge/Donate-PayPal-green.svg)](https://paypal.me/ibnux)
-
-BCA: 5410454825
-
-Mandiri: 163-000-1855-793
-
-a.n Ibnu Maksum
 
 ## SPONSORS
 
@@ -105,6 +85,6 @@ a.n Ibnu Maksum
 ## Thanks
 We appreciate all people who are participating in this project.
 
-<a href="https://github.com/hotspotbilling/phpnuxbill/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=hotspotbilling/phpnuxbill" />
+<a href="https://github.com/mahin-wpdev/panel/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=mahin-wpdev/panel" />
 </a>

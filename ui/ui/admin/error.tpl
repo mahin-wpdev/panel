@@ -58,7 +58,7 @@
                         </div>
                         <div class="box-footer">
                             <div class="btn-group btn-group-justified" role="group" aria-label="...">
-                                <a href="./update.php?step=4" style="color: black;" class="btn btn-info btn-sm btn-block">{Lang::T('Update')} Database</a>
+                                <form method="post" action="./update.php"><input type="hidden" name="csrf_token" value="{$csrf_token|escape:'html'}"><input type="hidden" name="step" value="4"><button type="submit" style="color: black;" class="btn btn-info btn-sm btn-block">{Lang::T('Update')} Database</button></form>
                                 <a href="{Text::url('community#update')}" style="color: black;" class="btn btn-success btn-sm btn-block">{Lang::T('Update PHPNuxBill')}</a>
                             </div>
                             <br>

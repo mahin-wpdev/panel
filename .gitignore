@@ -60,3 +60,6 @@ docs/**
 system/uploads/invoices/**
 
 system/secure/
+
+# Per-host PHP runtime configuration
+.user.ini*

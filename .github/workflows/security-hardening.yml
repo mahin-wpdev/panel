@@ -1,0 +1,24 @@
+name: Security hardening checks
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  security:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - name: PHP syntax
+        run: |
+          for file in index.php update.php init.php mobile-api.php rad.php system/autoload/Password.php system/boot.php system/controllers/accounts.php system/controllers/admin.php system/controllers/community.php system/controllers/customers.php system/controllers/forgot.php system/controllers/home.php system/controllers/login.php system/controllers/register.php system/controllers/reseller.php system/controllers/settings.php system/controllers/widgets.php system/mobile/auth-core.php; do php -l "$file"; done
+      - name: JSON and security regressions
+        run: |
+          php -r '$x=json_decode(file_get_contents("system/updates.json"),true,512,JSON_THROW_ON_ERROR);'
+          php -r '$x=json_decode(file_get_contents("version.json"),true,512,JSON_THROW_ON_ERROR);'
+          php tests/security/security_hardening_test.php

@@ -17,10 +17,11 @@
                             <tr>
                             <td>{Lang::dateTimeFormat(str_replace(['Z','T'],'',$data['commit']['author']['date']))}</td>
                                 <td>
-                                    <a href="/update.php?update_url=https://github.com/hotspotbilling/phpnuxbill/archive/{$data['sha']}.zip"
-                                        class="btn btn-sm btn-primary">
-                                        install
-                                    </a>
+                                    <form method="post" action="/update.php">
+                                        <input type="hidden" name="csrf_token" value="{$csrf_token|escape:'html'}">
+                                        <input type="hidden" name="update_url" value="https://github.com/mahin-wpdev/panel/archive/{$data['sha']}.zip">
+                                        <button type="submit" class="btn btn-sm btn-primary">install</button>
+                                    </form>
                                 </td>
                                 <td>{nl2br($data['commit']['message'])}</td>
                             </tr>
@@ -42,10 +43,11 @@
                             <tr>
                             <td>{Lang::dateTimeFormat(str_replace(['Z','T'],'',$data['commit']['author']['date']))}</td>
                                 <td>
-                                    <a href="/update.php?update_url=https://github.com/hotspotbilling/phpnuxbill/archive/{$data['sha']}.zip"
-                                        class="btn btn-sm btn-primary">
-                                        install
-                                    </a>
+                                    <form method="post" action="/update.php">
+                                        <input type="hidden" name="csrf_token" value="{$csrf_token|escape:'html'}">
+                                        <input type="hidden" name="update_url" value="https://github.com/mahin-wpdev/panel/archive/{$data['sha']}.zip">
+                                        <button type="submit" class="btn btn-sm btn-primary">install</button>
+                                    </form>
                                 </td>
                                 <td>{nl2br($data['commit']['message'])}</td>
                             </tr>

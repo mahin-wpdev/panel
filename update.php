@@ -5,6 +5,21 @@
  *
  * This script is for updating PHPNuxBill
  **/
+$sessionRemote = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+$sessionPrivateProxy = filter_var($sessionRemote, FILTER_VALIDATE_IP) !== false
+    && filter_var($sessionRemote, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+$sessionSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+    || (int)($_SERVER['SERVER_PORT'] ?? 0) === 443
+    || ($sessionPrivateProxy && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+ini_set('session.use_strict_mode', '1');
+ini_set('session.use_only_cookies', '1');
+session_set_cookie_params([
+    'lifetime' => 0,
+    'path' => '/',
+    'secure' => $sessionSecure,
+    'httponly' => true,
+    'samesite' => 'Lax',
+]);
 session_start();
 include "config.php";
 
@@ -13,22 +28,28 @@ if($db_password != null && ($db_pass == null || empty($db_pass))){
     $db_pass = $db_password;
 }
 
-if (empty($update_url)) {
-    $update_url = 'https://github.com/hotspotbilling/phpnuxbill/archive/refs/heads/master.zip';
-}
-
-if(isset($_REQUEST['update_url']) && !empty($_REQUEST['update_url'])){
-    $update_url = $_REQUEST['update_url'];
-    $_SESSION['update_url'] = $update_url;
-}
-
-if(isset($_SESSION['update_url']) && !empty($_SESSION['update_url']) && $_SESSION['update_url'] != $update_url){
-    $update_url = $_SESSION['update_url'];
-}
-
+$allowedArchive = static function (string $url): bool {
+    return (bool)preg_match('~^https://github\.com/mahin-wpdev/panel/archive/(?:refs/heads/master|[a-f0-9]{40})\.zip$~i', $url);
+};
+$defaultUpdateUrl = 'https://github.com/mahin-wpdev/panel/archive/refs/heads/master.zip';
+if (empty($update_url) || !$allowedArchive((string)$update_url)) $update_url = $defaultUpdateUrl;
 if (!isset($_SESSION['aid']) || empty($_SESSION['aid'])) {
-    r2("./?_route=login&You_are_not_admin", 'e', 'You are not admin');
+    http_response_code(403);
+    exit('Admin login required');
 }
+$csrfToken = (string)($_SESSION['csrf_token'] ?? '');
+$csrfTokenTime = (int)($_SESSION['csrf_token_time'] ?? 0);
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST' || $csrfToken === '' || $csrfTokenTime < 1 || time() - $csrfTokenTime > 1800 || !hash_equals($csrfToken, (string)($_POST['csrf_token'] ?? ''))) {
+    http_response_code(403);
+    exit('Invalid request or CSRF token');
+}
+if (isset($_POST['update_url']) && $_POST['update_url'] !== '') {
+    $candidate = (string)$_POST['update_url'];
+    if (!$allowedArchive($candidate)) { http_response_code(400); exit('Update source is not allowed'); }
+    $_SESSION['update_url'] = $candidate;
+}
+$update_url = (string)($_SESSION['update_url'] ?? $defaultUpdateUrl);
+if (!$allowedArchive($update_url)) { unset($_SESSION['update_url']); http_response_code(400); exit('Invalid update source'); }
 
 set_time_limit(-1);
 
@@ -39,7 +60,7 @@ if (!is_writeable(pathFixer('.'))) {
     r2("./?_route=community", 'e', 'Folder web is not writable');
 }
 
-$step = $_GET['step'];
+$step = (int)($_POST['step'] ?? 0);
 $continue = true;
 if (!extension_loaded('zip')) {
     $msg = "No PHP ZIP extension is available";
@@ -49,7 +70,7 @@ if (!extension_loaded('zip')) {
 
 
 $file = pathFixer('system/cache/phpnuxbill.zip');
-$folder = pathFixer('system/cache/phpnuxbill-' . basename($update_url, ".zip") . '/');
+$folder = pathFixer('system/cache/panel-' . basename($update_url, ".zip") . '/');
 
 if (empty($step)) {
     $step++;
@@ -64,23 +85,31 @@ if (empty($step)) {
     curl_setopt($ch, CURLOPT_TIMEOUT, 600);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
+    curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
     curl_setopt($ch, CURLOPT_FILE, $fp);
-    curl_exec($ch);
+    $downloaded = curl_exec($ch);
+    $httpCode = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     curl_close($ch);
     fclose($fp);
-    if (file_exists($file)) {
+    if ($downloaded && $httpCode === 200 && is_file($file) && filesize($file) > 0) {
         $step++;
     } else {
+        if (is_file($file)) unlink($file);
         $msg = "Failed to download Update file";
         $msgType = "danger";
         $continue = false;
     }
 } else if ($step == 2) {
     $zip = new ZipArchive();
-    $zip->open($file);
-    $zip->extractTo(pathFixer('system/cache/'));
-    $zip->close();
-    if (file_exists($folder)) {
+    $zipStatus = $zip->open($file);
+    if ($zipStatus === true) {
+        $extracted = $zip->extractTo(pathFixer('system/cache/'));
+        $zip->close();
+    } else {
+        $extracted = false;
+    }
+    if ($extracted && file_exists($folder)) {
         $step++;
     } else {
         $msg = "Failed to extract update file";
@@ -96,6 +125,7 @@ if (empty($step)) {
     copyFolder($folder, pathFixer('./'));
     deleteFolder('install/');
     deleteFolder($folder);
+    if (file_exists($file)) unlink($file);
     if (!file_exists($folder . pathFixer('/system/'))) {
         $step++;
     } else {
@@ -209,7 +239,11 @@ function deleteFolder($path)
     <link rel="stylesheet" href="ui/ui/styles/modern-AdminLTE.min.css">
 
     <?php if ($continue) { ?>
-        <meta http-equiv="refresh" content="3; ./update.php?step=<?= $step ?>">
+        <form id="next-step" method="post" action="./update.php">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="hidden" name="step" value="<?= (int)$step ?>">
+            <p>Continuing update securely…</p><button type="submit">Continue</button>
+        </form><script>setTimeout(function(){document.getElementById('next-step').submit();},1500);</script>
     <?php } ?>
     <style>
         ::-moz-selection {
