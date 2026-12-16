@@ -61,8 +61,9 @@ $PAYMENTGATEWAY_PATH = $root_path . File::pathFixer('system/paymentgateway');
 $UI_PATH = 'ui';
 
 if (!file_exists($UPLOAD_PATH . File::pathFixer('/notifications.default.json'))) {
-    echo $UPLOAD_PATH . File::pathFixer("/notifications.default.json file not found");
-    die();
+    error_log('Required notifications.default.json is missing from the active upload directory');
+    http_response_code(500);
+    exit(1);
 }
 
 require_once $root_path . 'config.php';
@@ -243,18 +244,16 @@ function _log($description, $type = '', $userid = '0')
     $d->type = $type;
     $d->description = $description;
     $d->userid = $userid;
-    if (!empty($_SERVER['HTTP_CF_CONNECTING_IP']))   //to check ip is pass from cloudflare tunnel
-    {
-        $d->ip = $_SERVER['HTTP_CF_CONNECTING_IP'];
-    } elseif (!empty($_SERVER['HTTP_X_FORWARDED_FOR']))   //to check ip is pass from proxy
-    {
-        $d->ip = $_SERVER['HTTP_X_FORWARDED_FOR'];
-    } elseif (!empty($_SERVER['HTTP_CLIENT_IP']))   //to check ip from share internet
-    {
-        $d->ip = $_SERVER['HTTP_CLIENT_IP'];
-    } else if (isset($_SERVER["REMOTE_ADDR"])) {
-        $d->ip = $_SERVER["REMOTE_ADDR"];
-    } else if (php_sapi_name() == 'cli') {
+    $trustedProxyIps = array_filter(array_map('trim', explode(',', (string)getenv('TRUSTED_PROXY_IPS'))));
+    $remoteAddress = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    if (in_array($remoteAddress, $trustedProxyIps, true) && !empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
+        $d->ip = trim((string)$_SERVER['HTTP_CF_CONNECTING_IP']);
+    } elseif (in_array($remoteAddress, $trustedProxyIps, true) && !empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+        $forwarded = explode(',', (string)$_SERVER['HTTP_X_FORWARDED_FOR']);
+        $d->ip = trim($forwarded[0]);
+    } elseif ($remoteAddress !== '') {
+        $d->ip = $remoteAddress;
+    } elseif (php_sapi_name() == 'cli') {
         $d->ip = 'CLI';
     } else {
         $d->ip = 'Unknown';

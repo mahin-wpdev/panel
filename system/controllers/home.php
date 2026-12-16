@@ -11,9 +11,18 @@ $ui->assign('_title', Lang::T('Dashboard'));
 $user = User::_info();
 $ui->assign('_user', $user);
 
-if (isset($_GET['renewal'])) {
-    $user->auto_renewal = $_GET['renewal'];
+$ui->assign('csrf_token', Csrf::generateAndStoreToken());
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['renewal'])) {
+    if (!Csrf::check(_post('csrf_token'))) {
+        r2(getUrl('home'), 'e', Lang::T('Invalid or Expired CSRF Token'));
+    }
+    $renewal = (string)_post('renewal');
+    if (!in_array($renewal, ['0', '1'], true)) {
+        r2(getUrl('home'), 'e', Lang::T('Invalid auto-renewal setting'));
+    }
+    $user->auto_renewal = (int)$renewal;
     $user->save();
+    r2(getUrl('home'), 's', Lang::T('Auto renewal setting updated'));
 }
 
 if (_post('send') == 'balance') {

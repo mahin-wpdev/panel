@@ -1,0 +1,37 @@
+<?php
+require_once __DIR__ . '/../../system/autoload/Password.php';
+function check(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
+$password = 'Correct-Horse-Battery-42';
+$hash = Password::_crypt($password);
+check(password_verify($password, $hash), 'Staff passwords must use a modern password hash.');
+check(Password::_verify($password, $hash), 'Modern staff password verification failed.');
+check(!Password::_verify('wrong', $hash), 'Wrong staff password was accepted.');
+$legacy = sha1('legacy-password');
+check(Password::_verify('legacy-password', $legacy), 'Legacy SHA-1 staff hash must remain migratable.');
+check(Password::_needsRehash($legacy), 'Legacy staff hashes must be upgraded.');
+check(!Password::_uverify('0e456', '0e123'), 'Loose numeric-looking password comparison is not allowed.');
+$customerHash = Password::customerHash('customer-secret');
+check(Password::customerVerify('customer-secret', $customerHash), 'Customer portal hash verification failed.');
+check(!Password::customerVerify('wrong', $customerHash), 'Wrong customer password was accepted.');
+check(Password::customerVerify('legacy-customer', '', 'legacy-customer'), 'Legacy customer migration fallback failed.');
+$chapId = '01'; $challenge = '0102030405060708090a0b0c0d0e0f10';
+$chap = '0x' . $chapId . md5(hex2bin($chapId) . 'chap-secret' . hex2bin($challenge));
+check(Password::chap_verify('chap-secret', $chap, '0x' . $challenge), 'Valid CHAP response was rejected.');
+check(!Password::chap_verify('wrong-secret', $chap, '0x' . $challenge), 'Invalid CHAP response was accepted.');
+$rad = file_get_contents(__DIR__ . '/../../rad.php');
+check(strpos($rad, 'whereRaw') === false, 'RADIUS endpoint still contains raw ORM conditions.');
+check(strpos($rad, 'RADIUS_REST_ALLOWED_IPS') !== false && strpos($rad, 'RADIUS_REST_SHARED_SECRET') !== false, 'RADIUS endpoint is missing request authorization.');
+check(strpos($rad, "['127.0.0.1', '::1']") === false, 'RADIUS endpoint must not implicitly trust a local reverse proxy.');
+$updater = file_get_contents(__DIR__ . '/../../update.php');
+check(strpos($updater, 'REQUEST_METHOD') !== false && strpos($updater, 'csrf_token') !== false, 'Updater must require POST and CSRF.');
+check(strpos($updater, 'refs/heads/master') !== false && strpos($updater, 'panel-') !== false, 'Updater must fetch the master archive with the correct extracted folder.');
+$mobile = file_get_contents(__DIR__ . '/../../mobile-api.php');
+$mobile = file_get_contents(__DIR__ . '/../../mobile-api.php');
+check(strpos($mobile, "'account|'") !== false && strpos($mobile, 'strtolower($username)') !== false, 'Mobile login must use an account-level rate-limit key.');
+$widgets = file_get_contents(__DIR__ . '/../../system/controllers/widgets.php');
+check(strpos($widgets, 'Only SuperAdmin can manage executable PHP widgets') !== false, 'Executable PHP widgets must be SuperAdmin-only.');
+check(strpos($widgets, "Csrf::check(_post('csrf_token'))") !== false, 'Widget editor must validate CSRF.');
+$updates = json_decode(file_get_contents(__DIR__ . '/../../system/updates.json'), true, 512, JSON_THROW_ON_ERROR);
+check(isset($updates['2026.12.17.1']), 'Existing customer portal hash migration is missing.');
+check(!file_exists(__DIR__ . '/../../radius_backup.php') && !file_exists(__DIR__ . '/../../radius.php'), 'Legacy duplicate/debug RADIUS endpoints must be removed.');
+echo "PASS: panel security regression checks\n";

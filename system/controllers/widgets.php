@@ -10,6 +10,9 @@ $ui->assign('_system_menu', 'settings');
 
 $action = alphanumeric($routes['1']);
 $ui->assign('_admin', $admin);
+$csrfToken = Csrf::generateAndStoreToken();
+$ui->assign('csrf_token', $csrfToken);
+$isSuperAdmin = (($admin['user_type'] ?? '') === 'SuperAdmin');
 if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'])) {
     r2(getUrl('dashboard'), 'e', Lang::T('You do not have permission to access this page'));
 }
@@ -33,12 +36,16 @@ $ui->assign('max', $max);
 if ($action == 'add') {
     $pos = alphanumeric($routes['2']);
     if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+        if (!Csrf::check(_post('csrf_token'))) r2(getUrl('widgets'), 'e', 'Invalid or expired request token');
         $orders = alphanumeric($_POST['orders']);
         $position = alphanumeric($_POST['position']);
         $tipeUser = alphanumeric($_POST['tipeUser']);
         $enabled = alphanumeric($_POST['enabled']);
         $title = _post('title');
         $widget = _post('widget');
+        if (in_array($widget, ['html_php', 'html_php_card'], true) && !$isSuperAdmin) {
+            r2(getUrl('dashboard'), 'e', 'Only SuperAdmin can manage executable PHP widgets');
+        }
 
         $d = ORM::for_table('tbl_widgets')->create();
         $d->orders = $orders;
@@ -71,6 +78,7 @@ if ($action == 'add') {
 } else if ($action == 'edit') {
     // if request method post then save data
     if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+        if (!Csrf::check(_post('csrf_token'))) r2(getUrl('widgets'), 'e', 'Invalid or expired request token');
         $id = alphanumeric($_POST['id']);
         $orders = alphanumeric($_POST['orders']);
         $position = alphanumeric($_POST['position']);
@@ -79,6 +87,9 @@ if ($action == 'add') {
         $title = _post('title');
         $widget = _post('widget');
         $d = ORM::for_table('tbl_widgets')->find_one($id);
+        if (($widget === 'html_php' || $widget === 'html_php_card' || in_array((string)($d['widget'] ?? ''), ['html_php', 'html_php_card'], true)) && !$isSuperAdmin) {
+            r2(getUrl('dashboard'), 'e', 'Only SuperAdmin can manage executable PHP widgets');
+        }
         $d->orders = $orders;
         $d->position = $position;
         $d->user = $tipeUser;

@@ -13,7 +13,7 @@
     Allow from all
 </Files>
 
-<Files radius.php>
+<Files rad.php>
     Order Allow,Deny
     Allow from all
 </Files>
