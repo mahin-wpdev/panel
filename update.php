@@ -27,19 +27,63 @@ if($db_password != null && ($db_pass == null || empty($db_pass))){
 }
 
 $allowedArchive = static function (string $url): bool {
-    return (bool)preg_match('~^https://github\.com/mahin-wpdev/panel/archive/(?:refs/heads/master|[a-f0-9]{40})\.zip$~i', $url);
+    $parts = parse_url($url);
+    if (!is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
+        || strtolower((string)($parts['host'] ?? '')) !== 'github.com'
+        || isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])
+        || isset($parts['query']) || isset($parts['fragment'])) {
+        return false;
+    }
+    $path = (string)($parts['path'] ?? '');
+    $upstream = '~^/hotspotbilling/phpnuxbill/archive/refs/(?:heads/(?:master|main)|tags/[A-Za-z0-9._-]+)\.zip$~';
+    $fork = '~^/mahin-wpdev/panel/archive/refs/(?:heads/master|tags/v[0-9]+\.[0-9]+\.[0-9]+)\.zip$~';
+    $forkCommit = '~^/mahin-wpdev/panel/archive/[a-f0-9]{40}\.zip$~i';
+    return (bool)(preg_match($upstream, $path) || preg_match($fork, $path) || preg_match($forkCommit, $path));
 };
 $defaultUpdateUrl = 'https://github.com/mahin-wpdev/panel/archive/refs/heads/master.zip';
 if (empty($update_url) || !$allowedArchive((string)$update_url)) $update_url = $defaultUpdateUrl;
-if (!isset($_SESSION['aid']) || empty($_SESSION['aid'])) {
+$installationConfigured = is_file(__DIR__ . '/config.php')
+    && !empty($db_host) && !empty($db_name) && !empty($db_user);
+if (!$installationConfigured) {
+    http_response_code(403);
+    exit('Updater is disabled until the panel is configured');
+}
+if (empty($_SESSION['aid'])) {
     http_response_code(403);
     exit('Admin login required');
 }
+
+// Verify the session still belongs to an active panel administrator.
+try {
+    $authDsn = 'mysql:host=' . $db_host . ';dbname=' . $db_name . ';charset=utf8mb4';
+    if (!empty($db_port)) $authDsn .= ';port=' . $db_port;
+    $authDb = new PDO($authDsn, $db_user, $db_pass, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+    $adminCheck = $authDb->prepare('SELECT user_type,status FROM tbl_users WHERE id=? LIMIT 1');
+    $adminCheck->execute([(int)$_SESSION['aid']]);
+    $adminRecord = $adminCheck->fetch();
+    if (!$adminRecord || $adminRecord['status'] !== 'Active'
+        || !in_array($adminRecord['user_type'], ['Admin','SuperAdmin'], true)) {
+        http_response_code(403);
+        exit('Active administrator session required');
+    }
+} catch (Throwable $error) {
+    error_log('Updater admin verification failed: ' . $error->getMessage());
+    http_response_code(503);
+    exit('Unable to verify administrator session');
+}
+
 $csrfToken = (string)($_SESSION['csrf_token'] ?? '');
 $csrfTokenTime = (int)($_SESSION['csrf_token_time'] ?? 0);
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST' || $csrfToken === '' || $csrfTokenTime < 1 || time() - $csrfTokenTime > 1800 || !hash_equals($csrfToken, (string)($_POST['csrf_token'] ?? ''))) {
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST' || $csrfToken === ''
+    || $csrfTokenTime < 1 || $csrfTokenTime > time() + 60
+    || time() - $csrfTokenTime > 900
+    || !hash_equals($csrfToken, (string)($_POST['csrf_token'] ?? ''))) {
     http_response_code(403);
-    exit('Invalid request or CSRF token');
+    exit('Invalid request or stale CSRF session');
 }
 if (isset($_POST['update_url']) && $_POST['update_url'] !== '') {
     $candidate = (string)$_POST['update_url'];
@@ -68,7 +112,11 @@ if (!extension_loaded('zip')) {
 
 
 $file = pathFixer('system/cache/phpnuxbill.zip');
-$folder = pathFixer('system/cache/panel-' . basename($update_url, ".zip") . '/');
+$archivePath = (string)(parse_url($update_url, PHP_URL_PATH) ?: '');
+$archiveParts = explode('/', trim($archivePath, '/'));
+$repositoryName = preg_match('/^[A-Za-z0-9._-]+$/', (string)($archiveParts[1] ?? ''))
+    ? (string)$archiveParts[1] : 'panel';
+$folder = pathFixer('system/cache/' . $repositoryName . '-' . basename($update_url, '.zip') . '/');
 
 if (empty($step)) {
     $step++;

@@ -24,7 +24,9 @@ check(strpos($rad, 'RADIUS_REST_ALLOWED_IPS') !== false && strpos($rad, 'RADIUS_
 check(strpos($rad, "['127.0.0.1', '::1']") === false, 'RADIUS endpoint must not implicitly trust a local reverse proxy.');
 $updater = file_get_contents(__DIR__ . '/../../update.php');
 check(strpos($updater, 'REQUEST_METHOD') !== false && strpos($updater, 'csrf_token') !== false, 'Updater must require POST and CSRF.');
-check(strpos($updater, 'refs/heads/master') !== false && strpos($updater, 'panel-') !== false, 'Updater must fetch the master archive with the correct extracted folder.');
+check(strpos($updater, 'refs/heads/master') !== false && strpos($updater, "\$repositoryName . '-'") !== false, 'Updater must fetch the master archive with the correct extracted folder.');
+check(strpos($updater, 'hotspotbilling/phpnuxbill') !== false && strpos($updater, 'mahin-wpdev/panel') !== false, 'Updater must allow only the official upstream and fork repositories.');
+check(strpos($updater, 'adminRecord') !== false && strpos($updater, 'time() - $csrfTokenTime > 900') !== false, 'Updater must require an active admin and fresh CSRF session.');
 $release = file_get_contents(__DIR__ . '/../../system/mobile/github-release.php');
 check(strpos($release, '27.147.201.165') === false && strpos($release, 'JMAPP_PUBLIC_DOWNLOAD_URL') !== false, 'Public APK URL must be environment-configured, not hardcoded to a production IP.');
 $mobile = file_get_contents(__DIR__ . '/../../mobile-api.php');
