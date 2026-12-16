@@ -6,7 +6,7 @@
 |
 | Central, shared automatic-recharge engine for PHPNuxBill.
 |
-| bkash.php and nogod.php both parse their own SMS formats into a common
+| The active Android SMS API parses supported gateway formats into a common
 | payment array, then call autoRechargeUser($payment) defined here.
 |
 | This file does NOT modify Package.php and does NOT reimplement
@@ -270,7 +270,7 @@ if (!function_exists('autorecharge_resolve_router_name')) {
 if (!function_exists('autoRechargeUser')) {
 
     /**
-     * Central recharge entry point used by both bkash.php and nogod.php.
+     * Central recharge entry point used by the authenticated mobile SMS ingest path.
      *
      * @param array $payment See file header for expected shape.
      * @return array JSON-serializable result:

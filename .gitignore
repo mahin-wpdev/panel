@@ -63,3 +63,8 @@ system/secure/
 
 # Per-host PHP runtime configuration
 .user.ini*
+
+# Retired legacy Nagad webhook runtime files
+autorecharge/nogod.php
+autorecharge/nogod-webhook.log
+autorecharge/nogod-debug.log
