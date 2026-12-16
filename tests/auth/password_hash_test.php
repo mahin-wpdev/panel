@@ -18,4 +18,12 @@ if (!Password::customerVerify('customer-secret', $customerHash) || Password::cus
 if (!Password::customerVerify('legacy-secret', '', 'legacy-secret')) {
     throw new RuntimeException('Legacy customer login must remain available for one-time migration.');
 }
-echo "PASS: modern staff/customer hashing and legacy credential upgrade\n";
+
+$chapId = "01";
+$challengeHex = "0102030405060708090a0b0c0d0e0f10";
+$chapResponse = "0x" . $chapId . md5(hex2bin($chapId) . 'chap-secret' . hex2bin($challengeHex));
+if (!Password::chap_verify('chap-secret', $chapResponse, '0x' . $challengeHex) ||
+    Password::chap_verify('wrong-secret', $chapResponse, '0x' . $challengeHex)) {
+    throw new RuntimeException('CHAP must accept only a correctly calculated response.');
+}
+echo "PASS: modern staff/customer hashing, legacy upgrade and CHAP verification\n";
