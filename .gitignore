@@ -68,3 +68,12 @@ system/secure/
 autorecharge/nogod.php
 autorecharge/nogod-webhook.log
 autorecharge/nogod-debug.log
+
+# Local deployment configuration and generated test cache
+.env
+.env.*
+!.env.example
+.phpunit.cache/
+
+# Local WhatsApp gateway URL
+.phpnuxbill-whatsapp-url

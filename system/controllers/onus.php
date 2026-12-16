@@ -22,7 +22,12 @@ if ($action === 'remove-from-olt') {
         r2(getUrl($base), 'e', 'OLT not available');
     }
     // Same lock as the active once-per-minute OLT sync. Never race a sync.
-    $lock = @fopen('/www/wwwroot/27.147.201.165/system/secure/olt-sync.lock', 'c');
+    $secureDir = trim((string)getenv('JM_OLT_SECURE_DIR'));
+    if ($secureDir === '') $secureDir = dirname(__DIR__) . '/secure';
+    if (!is_dir($secureDir) && !@mkdir($secureDir, 0700, true) && !is_dir($secureDir)) {
+        r2(getUrl($base), 'e', 'OLT secure storage is unavailable');
+    }
+    $lock = @fopen(rtrim($secureDir, '/') . '/olt-sync.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
         if ($lock) fclose($lock);
         r2(getUrl($base), 'e', 'OLT sync is running. Retry in a moment');

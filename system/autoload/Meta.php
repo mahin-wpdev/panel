@@ -2,7 +2,7 @@
 
 /**
  *  PHP Mikrotik Billing (https://github.com/hotspotbilling/phpnuxbill/)
- *  by https://t.me/ibnux
+ *  by the PHPNuxBill upstream contributors
  *
  * Meta is for save adtional information in database for every existing table
  *

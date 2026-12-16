@@ -1,7 +1,7 @@
 <?php
 /**
  *  PHP Mikrotik Billing (https://github.com/mahin-wpdev/panel/)
- *  by https://t.me/ibnux
+ *  by the PHPNuxBill upstream contributors
  **/
 
 _admin();

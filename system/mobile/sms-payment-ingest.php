@@ -112,7 +112,7 @@ function jm_sms_reserve_payment_receipt(PDO $pdo, string $method, string $trxid,
         $reserve = $pdo->prepare(
             "INSERT INTO tbl_mobile_payment_receipts
              (payment_method,transaction_id,device_id,local_id,status,created_at)
-             VALUES (?,?,?,?,'processing',NOW())"
+             VALUES (?,?,?,?,'processing',CURRENT_TIMESTAMP)"
         );
         $reserve->execute([$method, $trxid, $deviceId, $localId]);
         return true;
@@ -156,13 +156,13 @@ function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string 
         $outcome = (($result['status'] ?? '') === 'success') ? 'credited' : 'failed';
         $detail = (string)($result['message'] ?? 'No result');
         $update = $pdo->prepare(
-            'UPDATE tbl_mobile_payment_receipts SET status=?,outcome_message=?,completed_at=NOW() WHERE payment_method=? AND transaction_id=?'
+            'UPDATE tbl_mobile_payment_receipts SET status=?,outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE payment_method=? AND transaction_id=?'
         );
         $update->execute([$outcome, mb_substr($detail, 0, 500), $method, $payment['trxid']]);
         return $outcome;
     } catch (Throwable $error) {
         $update = $pdo->prepare(
-            "UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message=?,completed_at=NOW() WHERE payment_method=? AND transaction_id=?"
+            "UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE payment_method=? AND transaction_id=?"
         );
         $update->execute([mb_substr($error->getMessage(), 0, 500), $method, $payment['trxid']]);
         error_log('[SMS payment ingest] ' . $error->getMessage());

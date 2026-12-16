@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-BASE_URL="${BASE_URL:-http://127.0.0.1}"
+BASE_URL="${BASE_URL:-https://localhost}"
 BASE_URL="${BASE_URL%/}"
 
 blocked_paths='
@@ -19,6 +19,8 @@ blocked_paths='
 /database/
 /database/migrations/example.sql
 /system/secure/
+/system/uploads/invoices/private.pdf
+/system/uploads/system/secret.png
 /system/mobile/push-migration.sql
 /infrastructure/caddy/Caddyfile
 /deploy/
@@ -35,7 +37,7 @@ blocked_paths='
 
 failures=0
 for path in $blocked_paths; do
-    status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$BASE_URL$path" || true)"
+    status="$(curl --insecure --silent --show-error --connect-timeout 5 --output /dev/null --write-out '%{http_code}' "$BASE_URL$path" || true)"
     if [ "$status" != "404" ]; then
         printf 'FAIL %s returned %s (expected 404)\n' "$path" "${status:-no-response}"
         failures=$((failures + 1))

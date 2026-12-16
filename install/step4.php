@@ -2,7 +2,7 @@
 
 /**
  *  PHP Mikrotik Billing (https://github.com/hotspotbilling/phpnuxbill/)
- *  by https://t.me/ibnux
+ *  by the PHPNuxBill upstream contributors
  **/
 
 //error_reporting (0);
@@ -137,8 +137,7 @@ if($_app_stage!="Live"){
             } elseif ($cn == '2') {
             ?>
                 <p> MySQL Connection was successfull. An error occured while adding data on MySQL. Unsuccessfull
-                    Installation. Please refer manual installation in the website github.com/ibnux/phpnuxbill/wiki or Contact Telegram @ibnux  for
-                    helping on installation</p>
+                    Installation. Please refer to the project installation documentation or contact your server administrator.</p>
             <?php
             } else {
             ?>

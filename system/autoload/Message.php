@@ -2,7 +2,7 @@
 
 /**
  *  PHP Mikrotik Billing (https://github.com/hotspotbilling/phpnuxbill/)
- *  by https://t.me/ibnux
+ *  by the PHPNuxBill upstream contributors
  **/
 
 use PHPMailer\PHPMailer\PHPMailer;
@@ -141,7 +141,9 @@ class Message
         $internalUrl = rtrim((string) getenv('WHATSAPP_INTERNAL_URL'), '/');
         $urlFile = $panelRoot . DIRECTORY_SEPARATOR . '.phpnuxbill-whatsapp-url';
         if ($internalUrl === '' && is_readable($urlFile)) $internalUrl = rtrim(trim((string) file_get_contents($urlFile)), '/');
-        $keyFile = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'secure' . DIRECTORY_SEPARATOR . 'whatsapp-api-key';
+        $secureDir = trim((string) getenv('JM_OLT_SECURE_DIR'));
+        if ($secureDir === '') $secureDir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'secure';
+        $keyFile = rtrim($secureDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'whatsapp-api-key';
         $apiKey = is_readable($keyFile) ? trim((string) file_get_contents($keyFile)) : '';
 
         if ($internalUrl !== '' && $apiKey !== '' && function_exists('curl_init')) {
@@ -168,19 +170,40 @@ class Message
         }
 
         if (!empty($config['wa_url'])) {
-            $waurl = str_replace('[number]', urlencode(Lang::phoneFormat($phone)), $config['wa_url']);
-            $waurl = str_replace('[text]', urlencode($txt), $waurl);
-            try {
-                $response = Http::getData($waurl);
-                $body = trim((string) $response);
-                $decoded = json_decode($body, true);
-                $failedJson = is_array($decoded) && array_key_exists('success', $decoded) && empty($decoded['success']);
-                $failedText = $body === '' || str_contains(strtolower($body), 'service unavailable') || str_contains(strtolower($body), 'request failed');
-                if ($failedJson || $failedText) throw new RuntimeException((string) ($decoded['error'] ?? ($body !== '' ? $body : 'WhatsApp gateway rejected the message')));
-                self::logMessage('WhatsApp HTTP Response', $phone, $txt, 'Success', $body);
-                return $body;
-            } catch (Throwable $e) {
-                self::logMessage('WhatsApp HTTP Request', $phone, $txt, 'Error', $e->getMessage());
+            $waurl = trim((string) $config['wa_url']);
+            $urlParts = parse_url($waurl);
+            if ($apiKey === '' || !is_array($urlParts)
+                || strtolower((string) ($urlParts['scheme'] ?? '')) !== 'https'
+                || empty($urlParts['host']) || isset($urlParts['user']) || isset($urlParts['pass'])
+                || isset($urlParts['query']) || isset($urlParts['fragment'])) {
+                self::logMessage('WhatsApp HTTP Request', $phone, $txt, 'Error', 'Legacy WhatsApp endpoint must be HTTPS, have no query string, and use the configured admin API key.');
+            } elseif (function_exists('curl_init')) {
+                try {
+                    $ch = curl_init($waurl);
+                    curl_setopt_array($ch, [
+                        CURLOPT_POST => true,
+                        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json', 'X-API-Key: ' . $apiKey],
+                        CURLOPT_POSTFIELDS => json_encode(['to' => Lang::phoneFormat($phone), 'message' => $txt], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        CURLOPT_RETURNTRANSFER => true,
+                        CURLOPT_CONNECTTIMEOUT => 3,
+                        CURLOPT_TIMEOUT => 20,
+                    ]);
+                    $response = curl_exec($ch);
+                    $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                    $error = curl_error($ch);
+                    curl_close($ch);
+                    $body = trim((string) $response);
+                    $decoded = json_decode($body, true);
+                    $failedJson = is_array($decoded) && array_key_exists('success', $decoded) && empty($decoded['success']);
+                    $failedText = $body === '' || str_contains(strtolower($body), 'service unavailable') || str_contains(strtolower($body), 'request failed');
+                    if ($error !== '' || $status < 200 || $status >= 300 || $failedJson || $failedText) {
+                        throw new RuntimeException($error !== '' ? $error : (string) ($decoded['error'] ?? ($body !== '' ? $body : 'WhatsApp gateway rejected the message')));
+                    }
+                    self::logMessage('WhatsApp HTTP Response', $phone, $txt, 'Success', $body);
+                    return $body;
+                } catch (Throwable $e) {
+                    self::logMessage('WhatsApp HTTP Request', $phone, $txt, 'Error', $e->getMessage());
+                }
             }
         }
         return false;

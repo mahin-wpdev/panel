@@ -1,3 +1,16 @@
+# CHANGELOG
+
+## v1.1.27 — 2026-12-17
+
+- Removed the unauthenticated legacy Nagad webhook and relocated its database migration.
+- Added a deny-by-default Caddy front door and a local exposure-check script.
+- Hardened Android SMS ingest with sender allowlists, format validation, per-device rate limits, a 2 KB message limit, unique payment receipts and device audit records.
+- Made mobile admin recharge actor-scoped and idempotent through the Idempotency-Key UUID header.
+- Added per-IP and per-account mobile login limits and refresh-token reuse session revocation.
+- Restricted the updater to the upstream PHPNuxBill and JM Broadband GitHub repositories, with active-admin and fresh-CSRF checks.
+- Removed the hardcoded mobile APK download origin in favor of JMAPP_PUBLIC_DOWNLOAD_URL.
+- Added Docker Compose deployment guidance for PHP 8.3, MariaDB 11.4 and Caddy.
+
 ![PHPNuxBill](install/img/logo.png)
 
 # CHANGELOG

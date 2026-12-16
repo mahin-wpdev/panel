@@ -2,8 +2,8 @@
 
 /**
  *  PHP Mikrotik Billing (https://github.com/hotspotbilling/phpnuxbill/)
- *  by https://t.me/ibnux
- *  Coupons Controller by https://t.me/focuslinkstech
+ *  by the PHPNuxBill upstream contributors
+ *  Coupons Controller by the PHPNuxBill upstream contributors
  **/
 
 _admin();

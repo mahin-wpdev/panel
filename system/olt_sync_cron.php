@@ -2,20 +2,29 @@
 declare(strict_types=1);
 
 // Background cache refresh only: no OLT configuration is changed here.
-$_SERVER['HTTP_HOST'] = '27.147.201.165';
-$_SERVER['SERVER_PORT'] = '80';
-$_SERVER['REQUEST_SCHEME'] = 'http';
-$_SERVER['SCRIPT_NAME'] = '/panel/index.php';
-$_SERVER['REQUEST_URI'] = '/panel/';
+$rootPath = dirname(__DIR__) . DIRECTORY_SEPARATOR;
+$appUrl = trim((string)getenv('APP_URL'));
+$appUrlParts = $appUrl !== '' ? parse_url($appUrl) : [];
+$_SERVER['HTTP_HOST'] = (string)($appUrlParts['host'] ?? 'localhost');
+$_SERVER['SERVER_PORT'] = (string)($appUrlParts['port'] ?? (($appUrlParts['scheme'] ?? 'http') === 'https' ? '443' : '80'));
+$_SERVER['REQUEST_SCHEME'] = (string)($appUrlParts['scheme'] ?? 'http');
+$_SERVER['SCRIPT_NAME'] = '/index.php';
+$_SERVER['REQUEST_URI'] = '/';
 
-require '/www/wwwroot/27.147.201.165/panel/init.php';
-require_once '/www/wwwroot/27.147.201.165/system/autoload/OltManager.php';
-require_once '/www/wwwroot/27.147.201.165/panel/system/mobile/auth-core.php';
-require_once '/www/wwwroot/27.147.201.165/panel/system/mobile/panel-app.php';
-require_once '/www/wwwroot/27.147.201.165/panel/system/mobile/push.php';
+require $rootPath . 'init.php';
+require_once $rootPath . 'system/autoload/OltManager.php';
+require_once $rootPath . 'system/mobile/auth-core.php';
+require_once $rootPath . 'system/mobile/panel-app.php';
+require_once $rootPath . 'system/mobile/push.php';
 
 $db = ORM::get_db();
-$lockPath = '/www/wwwroot/27.147.201.165/system/secure/olt-sync.lock';
+$secureDir = trim((string)getenv('JM_OLT_SECURE_DIR'));
+if ($secureDir === '') $secureDir = $rootPath . 'system/secure';
+if (!is_dir($secureDir) && !@mkdir($secureDir, 0700, true) && !is_dir($secureDir)) {
+    error_log('OLT secure storage is unavailable');
+    exit(1);
+}
+$lockPath = rtrim($secureDir, '/') . '/olt-sync.lock';
 $lock = fopen($lockPath, 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
     exit(0);

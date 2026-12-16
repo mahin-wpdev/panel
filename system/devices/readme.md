@@ -16,8 +16,6 @@ class FileName {
             'author' => 'ibnu maksum',
             'url' => [
                 'Github' => 'https://github.com/hotspotbilling/phpnuxbill/',
-                'Telegram' => 'https://t.me/ibnux',
-                'Donate' => 'https://paypal.me/ibnux',
                 'any text' => 'Any Url'
             ]
         ];

@@ -2,7 +2,7 @@
 
 /**
  *  PHP Mikrotik Billing (https://github.com/hotspotbilling/phpnuxbill/)
- *  by https://t.me/ibnux
+ *  by the PHPNuxBill upstream contributors
  *
  * This is Core, don't modification except you want to contribute
  * better create new plugin
@@ -21,8 +21,6 @@ class MikrotikPppoe
             'author' => 'ibnux',
             'url' => [
                 'Github' => 'https://github.com/hotspotbilling/phpnuxbill/',
-                'Telegram' => 'https://t.me/phpnuxbill',
-                'Donate' => 'https://paypal.me/ibnux'
             ]
         ];
     }

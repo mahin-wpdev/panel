@@ -1,16 +1,30 @@
 {
-    "name": "hotspotbilling/phpnuxbill",
-    "type": "template",
-    "description": "PHPNuxBill a Hotspot Billing Software.",
-    "keywords": ["template","PHPMixBill","PHPnuxBill","Mikrotik","Hotspot","Billing"],
-    "homepage": "https://github.com/hotspotbilling/phpnuxbill",
-    "license": "MIT",
+    "name": "mahin-wpdev/arivo-isp-billing",
+    "type": "project",
+    "description": "Arivo ISP Billing / JM Broadband PHPNuxBill fork",
+    "keywords": ["ISP", "MikroTik", "RADIUS", "billing", "Arivo"],
+    "homepage": "https://github.com/mahin-wpdev/panel",
+    "license": "GPL-2.0-only",
     "authors": [
         {
-            "name": "ibnux",
-            "email": "me@ibnux.net",
-            "homepage": "https://ibnux.net",
-            "role": "Developer"
+            "name": "PHPNuxBill upstream contributors",
+            "homepage": "https://github.com/hotspotbilling/phpnuxbill",
+            "role": "Original authors"
+        },
+        {
+            "name": "JM Broadband",
+            "homepage": "https://github.com/mahin-wpdev/panel",
+            "role": "Maintainer"
         }
-    ]
+    ],
+    "require": {
+        "php": ">=8.2"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.5"
+    },
+    "scripts": {
+        "test": "phpunit --configuration phpunit.xml.dist",
+        "test:security": "php tests/security/security_hardening_test.php"
+    }
 }

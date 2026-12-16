@@ -1,20 +1,42 @@
 services:
   nuxbill:
     container_name: nuxbill
-    pull_policy: always
-    build: ./
+    build: .
     restart: unless-stopped
     expose:
       - "80"
+    volumes:
+      - uploads_data:/var/www/html/system/uploads
+      - olt_secure_data:${JM_OLT_SECURE_DIR:-/var/www/html/system/secure}
     environment:
-      TZ: Africa/Nairobi
+      APP_URL: ${APP_URL:?Set APP_URL in .env}
+      DB_HOST: ${DB_HOST:-mariadb}
+      DB_NAME: ${DB_NAME:-phpnuxbill}
+      DB_USER: ${DB_USER:-phpnuxbill}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      JM_OLT_SECURE_DIR: ${JM_OLT_SECURE_DIR:-/var/www/html/system/secure}
+      TZ: ${TZ:-Asia/Dhaka}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-172.31.250.2}
+      RADIUS_REST_ALLOWED_IPS: ${RADIUS_REST_ALLOWED_IPS:-}
+      RADIUS_REST_SHARED_SECRET: ${RADIUS_REST_SHARED_SECRET:-}
+      JMAPP_PUBLIC_DOWNLOAD_URL: ${JMAPP_PUBLIC_DOWNLOAD_URL:-}
+      WHATSAPP_INTERNAL_URL: ${WHATSAPP_INTERNAL_URL:-}
+      AUTORECHARGE_BKASH_PERSONAL_SENDER: ${AUTORECHARGE_BKASH_PERSONAL_SENDER:-}
+      AUTORECHARGE_BKASH_MERCHANT_SENDER: ${AUTORECHARGE_BKASH_MERCHANT_SENDER:-}
+      AUTORECHARGE_NAGAD_SENDER: ${AUTORECHARGE_NAGAD_SENDER:-}
     depends_on:
-      - mysql
+      mariadb:
+        condition: service_healthy
+    networks:
+      jm_billing:
+        ipv4_address: 172.31.250.3
 
   caddy:
     image: caddy:2
     container_name: nuxbill-caddy
     restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
     ports:
       - "80:80"
       - "443:443"
@@ -24,24 +46,41 @@ services:
       - caddy_config:/config
     depends_on:
       - nuxbill
+    networks:
+      jm_billing:
+        ipv4_address: 172.31.250.2
 
-  mysql:
-    container_name: mysql
-    image: mysql:8.0
+  mariadb:
+    image: mariadb:11.4
+    container_name: nuxbill-mariadb
+    restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: "12345678"
-      MYSQL_DATABASE: "nuxbill"
-      MYSQL_USER: "nuxbill"
-      MYSQL_PASSWORD: "12345678"
-    ports:
-      - "3306:3306"
+      TZ: ${TZ:-Asia/Dhaka}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?Set MARIADB_ROOT_PASSWORD in .env}
+      MARIADB_DATABASE: ${DB_NAME:-phpnuxbill}
+      MARIADB_USER: ${DB_USER:-phpnuxbill}
+      MARIADB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - mariadb_data:/var/lib/mysql
+      - ./install/phpnuxbill.sql:/docker-entrypoint-initdb.d/10-phpnuxbill.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      jm_billing:
+        ipv4_address: 172.31.250.4
 
-# skip data persistance (if dev testing)
-#     volumes:
-#       - mysql_data:/var/lib/mysql
-
-# volumes:
-#   mysql_data:
 volumes:
+  mariadb_data:
+  uploads_data:
+  olt_secure_data:
   caddy_data:
   caddy_config:
+
+networks:
+  jm_billing:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
