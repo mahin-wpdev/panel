@@ -1,0 +1,24 @@
+# Mobile API contract
+
+The mobile API keeps its existing JSON response envelopes and data fields.
+
+## Admin manual recharge
+
+POST /mobile-api.php?action=admin-recharge
+
+Required headers:
+
+- Authorization: Bearer <access_token>
+- Content-Type: application/json
+- Idempotency-Key: <UUID> — required; maximum 64 characters.
+
+The JSON body retains the existing admin recharge fields (customer_id, plan_id,
+expected_plan_id, username, payment_verified, and optional
+expected_preview_amount). The server derives its internal request reference
+from the idempotency key; clients must reuse the same key when retrying the same
+operation and use a new UUID for a different recharge.
+
+A repeated key with the same actor and payload returns the stored result. Reusing
+the same actor-scoped key with a different payload returns HTTP 409
+IDEMPOTENCY_KEY_CONFLICT. An operation left pending after an uncertain failure
+is not executed again; the client receives a review-required 409 response.

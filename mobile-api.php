@@ -193,7 +193,19 @@ try {
     if ($action==='admin-recharge' && $method==='POST') {
         require_once __DIR__.'/system/mobile/panel-app.php';
         require_once __DIR__.'/system/mobile/admin-recharge.php';
-        respond(200,['success'=>true,'data'=>jm_mobile_recharge_submit($db,$session,body())]);
+        $idempotencyKey=trim((string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''));
+        if ($idempotencyKey==='' && function_exists('getallheaders')) {
+            foreach (getallheaders() as $headerName=>$headerValue) {
+                if (strcasecmp((string)$headerName,'Idempotency-Key')===0) {
+                    $idempotencyKey=trim((string)$headerValue);
+                    break;
+                }
+            }
+        }
+        if (!jm_mobile_idempotency_key_valid($idempotencyKey))
+            respond(400,['error'=>'IDEMPOTENCY_KEY_REQUIRED']);
+        respond(200,['success'=>true,'data'=>jm_mobile_recharge_submit_idempotent(
+            $db,$session,body(),$idempotencyKey)]);
     }
     if ($action==='logout' && $method==='POST') {
         jm_mobile_query($db,'UPDATE tbl_mobile_auth_sessions SET revoked_at=NOW() WHERE id=?',[(int)$session['id']]);
