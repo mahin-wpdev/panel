@@ -28,3 +28,9 @@
 
 - The Android queue now uses a `sending` state, per-message exception isolation, bounded retries, and a stale callback timeout. A crash after handing an SMS to Android but before persisting the submitted state can still cause an at-least-once retry; SMS delivery cannot be made exactly-once across that OS boundary.
 - Device credentials are migrated to Android Keystore-backed encrypted preferences. Incoming SMS content is still intentionally uploaded to the panel; define server-side retention/minimization according to the operator's legal and operational requirements.
+
+## Reviewed but intentionally retained
+
+- The ORM `unserialize()` call is retained for internally stored serialized values; do not pass request or other untrusted data into it. No user-controlled path was identified in the reviewed call sites.
+- Android certificate pinning remains a hardcoded leaf-certificate pin, so certificate rotation still requires a signed app update. The change validates the normal CA chain and hostname before enforcing that pin.
+- Android's APK install permission remains because the app's self-update flow installs downloaded, signature-checked APKs. It should not be granted outside that app/update flow.
