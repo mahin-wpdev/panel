@@ -57,7 +57,7 @@ jobs:
           DB_PASSWORD=ci_database_password_32_chars
           DB_ROOT_PASSWORD=ci_root_password_32_characters
           RADIUS_SHARED_SECRET=ci_radius_secret_32_characters
-          RADIUS_CLIENT_NETWORK=0.0.0.0/0
+          RADIUS_CLIENT_NETWORK=10.0.0.0/8
           WHATSAPP_ADMIN_API_KEY=ci_whatsapp_admin_key_32_characters
           WHATSAPP_API_KEY_PEPPER=ci_whatsapp_pepper_key_at_least_32_chars
           WHATSAPP_DELAY_MIN_MS=0
@@ -311,7 +311,7 @@ jobs:
             PANEL_COMPANY_NAME="JM Broadband Installer CI" \
             PANEL_ADMIN_USER=installer-ci \
             PANEL_ADMIN_PASSWORD=installer-ci-password \
-            RADIUS_CLIENT_NETWORK=0.0.0.0/0 \
+            RADIUS_CLIENT_NETWORK=10.0.0.0/8 \
             bash installer/install.sh
 
       - name: Verify installer output

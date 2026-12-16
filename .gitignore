@@ -88,3 +88,6 @@ backups/
 .env.restored
 .env.before-restore-*
 services/whatsapp/node_modules/
+
+# Per-host PHP-FPM runtime overrides
+.user.ini

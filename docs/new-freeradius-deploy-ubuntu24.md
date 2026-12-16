@@ -24,7 +24,7 @@
 - Check a test SQL user via an appropriate local PAP test. Then verify a real PPPoE test identity, assigned IP, speed, expiry and billing outcome before moving any customer.
 
 ## 3. Integrate phpNuxBill and preserve service
-- Confirm production's actual Radius driver, SQL connection, and customer provisioning hooks. The Windows clone's `radius.php` is a debug stub; do not overwrite production with it.
+- Confirm production's actual Radius driver, SQL connection, and customer provisioning hooks. The legacy `radius.php` debug stub has been removed; the guarded REST endpoint is `rad.php`.
 - Account for phpNuxBill-specific SQL columns such as `radgroupreply.plan_id`; add missing columns only via a reviewed additive migration.
 - Point production's **separate** Radius SQL connection to the new database. Arivo's branch `feature/monthly-bandwidth-usage` includes the read-path fix and preflight script.
 - Test one customer from payment → recharge → RADIUS group/rate-limit → PPPoE login → expiry/disable and re-enable.
