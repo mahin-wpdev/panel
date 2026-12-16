@@ -66,11 +66,20 @@ class Password
      * @param string $CHAPChallenge
      * @return bool
      */
-    public static function chap_verify($realPassword, $CHAPassword, $CHAPChallenge){
-        $CHAPassword = substr($CHAPassword, 2);
-        $chapid = substr($CHAPassword, 0, 2);
-        $result = hex2bin($chapid) . $realPassword . hex2bin(substr($CHAPChallenge, 2));
-        $response = $chapid . md5($result);
-        return ($response != $CHAPassword);
+    public static function chap_verify($realPassword, $CHAPassword, $CHAPChallenge)
+    {
+        $chap = preg_replace('/^0x/i', '', trim((string)$CHAPassword));
+        $challenge = preg_replace('/^0x/i', '', trim((string)$CHAPChallenge));
+        if (!preg_match('/^[a-f0-9]{34}$/i', $chap) ||
+            $challenge === '' || (strlen($challenge) % 2) !== 0 ||
+            !preg_match('/^[a-f0-9]+$/i', $challenge)) {
+            return false;
+        }
+        $chapId = substr($chap, 0, 2);
+        $identifier = hex2bin($chapId);
+        $challengeBytes = hex2bin($challenge);
+        if ($identifier === false || $challengeBytes === false) return false;
+        $expected = $chapId . md5($identifier . (string)$realPassword . $challengeBytes);
+        return hash_equals(strtolower($expected), strtolower($chap));
     }
 }
