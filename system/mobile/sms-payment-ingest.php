@@ -1,0 +1,171 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Payment auto-credit is intentionally fail-closed. Configure the exact SMS
+ * sender IDs reported by Android using the AUTORECHARGE_*_SENDER variables.
+ * Values may be comma-separated when the provider uses more than one sender.
+ */
+function jm_sms_sender_key(string $sender): string {
+    return strtoupper((string)preg_replace('/[^A-Za-z0-9]+/', '', trim($sender)));
+}
+
+function jm_sms_expected_sender(string $method): array {
+    $variables = [
+        'bkash_personal' => 'AUTORECHARGE_BKASH_PERSONAL_SENDER',
+        'bkash_merchant' => 'AUTORECHARGE_BKASH_MERCHANT_SENDER',
+        'nagad' => 'AUTORECHARGE_NAGAD_SENDER',
+    ];
+    $variable = $variables[$method] ?? '';
+    if ($variable === '') return [];
+    $configured = (string)getenv($variable);
+    if ($configured === '') return [];
+    $senders = [];
+    foreach (preg_split('/[,;\n]+/', $configured) ?: [] as $sender) {
+        $key = jm_sms_sender_key($sender);
+        if ($key !== '') $senders[] = $key;
+    }
+    return array_values(array_unique($senders));
+}
+
+function jm_sms_sender_is_expected(string $sender, array $expected): bool {
+    $key = jm_sms_sender_key($sender);
+    return $key !== '' && in_array($key, $expected, true);
+}
+
+/** Parse only the documented provider SMS formats; never infer a transaction. */
+function jm_sms_parse_payment(string $message, string $method): ?array {
+    $message = trim($message);
+    if ($message === '' || strlen($message) > 2048) return null;
+
+    $common = [
+        'gateway' => '',
+        'username' => '',
+        'amount' => 0,
+        'sender' => '',
+        'trxid' => '',
+        'raw_sms' => $message,
+    ];
+
+    if ($method === 'bkash_personal' && preg_match(
+        '/\AYou\s+have\s+received\s+Tk\s*([0-9,]+(?:\.[0-9]{1,2})?)\s+from\s+([0-9]{10,15})\.?\s*Ref\s+([A-Za-z0-9_-]+)\.?\s*Fee\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\.?\s*Balance\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\.?\s*TrxID\s*([A-Za-z0-9]{6,40})\.?\s*\z/i',
+        $message, $m
+    )) {
+        return array_merge($common, [
+            'gateway' => 'bKash',
+            'username' => trim($m[3]),
+            'amount' => (int)round((float)str_replace(',', '', $m[1])),
+            'sender' => trim($m[2]),
+            'trxid' => trim($m[4]),
+        ]);
+    }
+
+    if ($method === 'bkash_merchant' && preg_match(
+        '/\AYou\s+have\s+received\s+payment\s+Tk\s*([0-9,]+(?:\.[0-9]{1,2})?)\s+from\s+([0-9Xx+]{8,18})\.?\s*Ref\s+([A-Za-z0-9._-]+)\.?\s*Fee\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\.?\s*Balance\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\.?\s*TrxID\s*([A-Za-z0-9]{6,40})(?:\s+at\s+[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4}\s+[0-9]{1,2}:[0-9]{2})?\s*\z/i',
+        $message, $m
+    )) {
+        return array_merge($common, [
+            'gateway' => 'bKash Merchant',
+            'username' => rtrim(trim($m[3]), '.'),
+            'amount' => (int)round((float)str_replace(',', '', $m[1])),
+            'sender' => trim($m[2]),
+            'trxid' => trim($m[4]),
+        ]);
+    }
+
+    if ($method === 'nagad' && preg_match(
+        '/\AMoney\s+Received\.?\s*Amount:?\s*Tk\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*Sender:?\s*([0-9]{10,15})\s*Ref:?\s*([A-Za-z0-9\/]+)\s*(?:TxnID|TrxID):?\s*([A-Za-z0-9]{6,40})\s*Balance:?\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\s*[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4}\s+[0-9]{1,2}:[0-9]{2}\z/i',
+        $message, $m
+    )) {
+        $ref = trim($m[3]);
+        return array_merge($common, [
+            'gateway' => 'Nagad',
+            'username' => in_array(strtoupper($ref), ['N/A', 'NA'], true) ? '' : $ref,
+            'amount' => (int)round((float)str_replace(',', '', $m[1])),
+            'sender' => trim($m[2]),
+            'trxid' => trim($m[4]),
+        ]);
+    }
+
+    if ($method === 'nagad' && preg_match(
+        '/\AReceived\s+Tk\s*([0-9,]+(?:\.[0-9]{1,2})?)\s+from\s+([0-9]{10,15})\.?\s*TrxID:?\s*([A-Za-z0-9]{6,40})\.?\s*(?:Balance:?\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\.?)?\s*(?:Date:?\s*[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4}\.?)?\s*\z/i',
+        $message, $m
+    )) {
+        return array_merge($common, [
+            'gateway' => 'Nagad',
+            'username' => '',
+            'amount' => (int)round((float)str_replace(',', '', $m[1])),
+            'sender' => trim($m[2]),
+            'trxid' => trim($m[3]),
+        ]);
+    }
+
+    return null;
+}
+
+function jm_sms_rate_limit_exceeded(int $recentCount, int $newCount): bool {
+    return $recentCount < 0 || $newCount < 0 || ($recentCount + $newCount) > 120;
+}
+
+function jm_sms_reserve_payment_receipt(PDO $pdo, string $method, string $trxid, string $deviceId, int $localId): bool {
+    try {
+        $reserve = $pdo->prepare(
+            "INSERT INTO tbl_mobile_payment_receipts
+             (payment_method,transaction_id,device_id,local_id,status,created_at)
+             VALUES (?,?,?,?,'processing',NOW())"
+        );
+        $reserve->execute([$method, $trxid, $deviceId, $localId]);
+        return true;
+    } catch (PDOException $error) {
+        $mysqlCode = (int)($error->errorInfo[1] ?? 0);
+        if ((string)$error->getCode() === '23000' || $mysqlCode === 1062 || $mysqlCode === 19) return false;
+        throw $error;
+    }
+}
+
+/**
+ * Reserve the unique method+TrxID before calling the legacy billing engine.
+ * A failed/uncertain recharge remains reserved for manual reconciliation;
+ * it is never retried automatically and therefore cannot double-credit.
+ */
+function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string $smsSender, string $message, ?array &$metadata = null): string {
+    $metadata = ['payment_method' => null, 'transaction_id' => null];
+    $methods = ['bkash_personal', 'bkash_merchant', 'nagad'];
+    $method = null;
+    foreach ($methods as $candidate) {
+        if (jm_sms_sender_is_expected($smsSender, jm_sms_expected_sender($candidate))) {
+            $method = $candidate;
+            break;
+        }
+    }
+    if ($method === null) return 'unverified';
+    $metadata['payment_method'] = $method;
+
+    $payment = jm_sms_parse_payment($message, $method);
+    if (!$payment || $payment['amount'] <= 0 || $payment['trxid'] === '') return 'unverified';
+    $metadata['transaction_id'] = $payment['trxid'];
+
+    if (!jm_sms_reserve_payment_receipt($pdo, $method, $payment['trxid'], $deviceId, $localId)) {
+        return 'duplicate';
+    }
+
+    try {
+        require_once dirname(__DIR__, 2) . '/init.php';
+        require_once dirname(__DIR__, 2) . '/autorecharge/autorecharge.php';
+        $result = autoRechargeUser($payment);
+        $outcome = (($result['status'] ?? '') === 'success') ? 'credited' : 'failed';
+        $detail = (string)($result['message'] ?? 'No result');
+        $update = $pdo->prepare(
+            'UPDATE tbl_mobile_payment_receipts SET status=?,outcome_message=?,completed_at=NOW() WHERE payment_method=? AND transaction_id=?'
+        );
+        $update->execute([$outcome, mb_substr($detail, 0, 500), $method, $payment['trxid']]);
+        return $outcome;
+    } catch (Throwable $error) {
+        $update = $pdo->prepare(
+            "UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message=?,completed_at=NOW() WHERE payment_method=? AND transaction_id=?"
+        );
+        $update->execute([mb_substr($error->getMessage(), 0, 500), $method, $payment['trxid']]);
+        error_log('[SMS payment ingest] ' . $error->getMessage());
+        return 'failed';
+    }
+}

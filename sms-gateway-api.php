@@ -9,8 +9,9 @@ function smsReply(int $status, array $payload): void {
     exit;
 }
 function smsBody(): array {
-    $raw = file_get_contents('php://input');
+    $raw = file_get_contents('php://input', false, null, 0, 262145);
     if (!is_string($raw) || $raw === '') return [];
+    if (strlen($raw) > 262144) smsReply(413, ['success'=>false,'error'=>'Request body too large']);
     $decoded = json_decode($raw, true);
     if (!is_array($decoded)) smsReply(400, ['success'=>false,'error'=>'Invalid JSON body']);
     return $decoded;
@@ -30,6 +31,8 @@ try {
     require __DIR__ . '/config.php';
     $dsn = 'mysql:host='.$db_host.';dbname='.$db_name.($db_port !== '' ? ';port='.$db_port : '').';charset=utf8mb4';
     $pdo = new PDO($dsn,$db_user,$db_pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+
+    require_once __DIR__ . '/system/mobile/sms-payment-ingest.php';
 
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     $route = trim((string)($_GET['route'] ?? $_GET['path'] ?? ''),'/');
@@ -54,17 +57,82 @@ try {
         smsAuth($pdo,$deviceId);
         $messages=$body['messages']??[];
         if (!is_array($messages)) smsReply(400,['success'=>false,'error'=>'messages must be an array']);
+
+        $valid=[];
         $exists=$pdo->prepare('SELECT id FROM tbl_sms_gateway_inbox WHERE device_id=? AND local_id=? AND received_at_ms=? LIMIT 1');
-        $insert=$pdo->prepare('INSERT INTO tbl_sms_gateway_inbox (device_id,local_id,sender,message_content,received_at_ms,created_at) VALUES (?,?,?,?,?,NOW())');
-        $accepted=[];
-        foreach(array_slice($messages,0,100) as $m) {
-            if (!is_array($m)) continue;
-            $local=(int)($m['local_id']??0); $from=trim((string)($m['from']??'')); $content=trim((string)($m['message']??'')); $at=(int)($m['received_at']??0);
-            if($local<1||$from===''||$content===''||$at<1) continue;
-            $exists->execute([$deviceId,$local,$at]);
-            if(!$exists->fetchColumn()) $insert->execute([$deviceId,$local,mb_substr($from,0,64),$content,$at]);
+        foreach (array_slice($messages,0,100) as $message) {
+            if (!is_array($message)) continue;
+            $local=(int)($message['local_id']??0);
+            $from=trim((string)($message['from']??''));
+            $content=trim((string)($message['message']??''));
+            $at=(int)($message['received_at']??0);
+            if ($local<1 || $from==='' || $content==='' || $at<1) continue;
+            if (strlen($content)>2048) smsReply(413,['success'=>false,'error'=>'SMS body exceeds 2 KB']);
             $accepted[]=$local;
+            $exists->execute([$deviceId,$local,$at]);
+            if (!$exists->fetchColumn()) {
+                $valid[]=['local_id'=>$local,'sender'=>mb_substr($from,0,64),
+                    'message'=>$content,'received_at'=>$at];
+            }
         }
+
+        // Serialize rate checks and inserts per authenticated device.
+        $lockName='sms_incoming_'.substr(hash('sha256',$deviceId),0,40);
+        $lock=$pdo->prepare('SELECT GET_LOCK(?,0)');
+        $lock->execute([$lockName]);
+        if ((int)$lock->fetchColumn()!==1) smsReply(429,['success'=>false,'error'=>'Device ingest is busy; retry shortly']);
+
+        $rateLimited=false;
+        $toProcess=[];
+        $accepted=[];
+        try {
+            $count=$pdo->prepare('SELECT COUNT(*) FROM tbl_sms_gateway_inbox WHERE device_id=? AND created_at>=DATE_SUB(NOW(),INTERVAL 10 MINUTE)');
+            $count->execute([$deviceId]);
+            $recent=(int)$count->fetchColumn();
+            $rateLimited=jm_sms_rate_limit_exceeded($recent,count($valid));
+            if (!$rateLimited && $valid) {
+                $pdo->beginTransaction();
+                $insert=$pdo->prepare("INSERT INTO tbl_sms_gateway_inbox
+                    (device_id,local_id,sender,message_content,received_at_ms,created_at,payment_status)
+                    VALUES (?,?,?,?,?,NOW(),'unverified')");
+                $audit=$pdo->prepare("INSERT INTO tbl_sms_gateway_payment_audit
+                    (device_id,local_id,outcome,created_at) VALUES (?,?, 'unverified',NOW())
+                    ON DUPLICATE KEY UPDATE updated_at=NOW()");
+                foreach ($valid as $message) {
+                    $insert->execute([$deviceId,$message['local_id'],$message['sender'],
+                        $message['message'],$message['received_at']]);
+                    if ($insert->rowCount()===1) {
+                        $audit->execute([$deviceId,$message['local_id']]);
+                        $toProcess[]=$message;
+                    }
+                }
+                $pdo->commit();
+            }
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $error;
+        } finally {
+            $release=$pdo->prepare('SELECT RELEASE_LOCK(?)');
+            $release->execute([$lockName]);
+        }
+        if ($rateLimited) smsReply(429,['success'=>false,'error'=>'Device incoming rate limit exceeded']);
+
+        foreach ($toProcess as $message) {
+            $metadata=[];
+            $outcome=jm_sms_credit_payment($pdo,$deviceId,$message['local_id'],
+                $message['sender'],$message['message'],$metadata);
+            $status=$pdo->prepare('UPDATE tbl_sms_gateway_inbox
+                SET payment_status=?,payment_method=?,transaction_id=?
+                WHERE device_id=? AND local_id=? AND received_at_ms=?');
+            $status->execute([$outcome,$metadata['payment_method']??null,
+                $metadata['transaction_id']??null,$deviceId,$message['local_id'],$message['received_at']]);
+            $auditUpdate=$pdo->prepare('UPDATE tbl_sms_gateway_payment_audit
+                SET transaction_id=?,payment_method=?,outcome=?,updated_at=NOW()
+                WHERE device_id=? AND local_id=?');
+            $auditUpdate->execute([$metadata['transaction_id']??null,
+                $metadata['payment_method']??null,$outcome,$deviceId,$message['local_id']]);
+        }
+
         smsReply(200,['success'=>true,'accepted_local_ids'=>array_values(array_unique($accepted))]);
     }
 

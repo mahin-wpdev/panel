@@ -168,9 +168,9 @@ if (!function_exists('autorecharge_acquire_lock')) {
      *
      * Returns true if the lock was acquired, false otherwise.
      */
-    function autorecharge_acquire_lock($trxid)
+    function autorecharge_acquire_lock($trxid, $gateway = '')
     {
-        $lockName = 'autorecharge_' . $trxid;
+        $lockName = 'ar_' . substr(hash('sha256', strtolower($gateway . '|' . $trxid)), 0, 60);
 
         try {
             $result = ORM::for_table('tbl_appconfig')
@@ -190,9 +190,9 @@ if (!function_exists('autorecharge_acquire_lock')) {
 
 if (!function_exists('autorecharge_release_lock')) {
 
-    function autorecharge_release_lock($trxid)
+    function autorecharge_release_lock($trxid, $gateway = '')
     {
-        $lockName = 'autorecharge_' . $trxid;
+        $lockName = 'ar_' . substr(hash('sha256', strtolower($gateway . '|' . $trxid)), 0, 60);
 
         try {
             ORM::for_table('tbl_appconfig')
@@ -312,7 +312,7 @@ if (!function_exists('autoRechargeUser')) {
 
         // Acquire a per-TrxID lock so two concurrent webhook deliveries for
         // the same transaction cannot both slip past the duplicate check.
-        $locked = autorecharge_acquire_lock($trxid);
+        $locked = autorecharge_acquire_lock($trxid, $gateway);
 
         if (!$locked) {
             autorecharge_log('autorecharge.log', "LOCK BUSY for trxid={$trxid}, treating as duplicate-in-progress");
@@ -329,7 +329,8 @@ if (!function_exists('autoRechargeUser')) {
             // ---- Duplicate TrxID check ---------------------------------
 
             $duplicate = ORM::for_table('tbl_transactions')
-                ->where_like('note', '%' . $trxid . '%')
+                ->where_like('note', '%Gateway: ' . $gateway . '%')
+                ->where_like('note', '%TrxID: ' . $trxid . '%')
                 ->find_one();
 
             if ($duplicate) {
@@ -432,7 +433,7 @@ if (!function_exists('autoRechargeUser')) {
 
         } finally {
 
-            autorecharge_release_lock($trxid);
+            autorecharge_release_lock($trxid, $gateway);
 
         }
     }
