@@ -10,23 +10,49 @@ class Password
 
     public static function _crypt($password)
     {
-        return sha1($password);
+        return password_hash((string)$password, PASSWORD_DEFAULT);
     }
 
     public static function _verify($user_input, $hashed_password)
     {
-        if (sha1($user_input) == $hashed_password) {
+        $stored = (string)$hashed_password;
+        if (preg_match('/^\$2[aby]\$|^\$argon2/i', $stored)) {
+            return password_verify((string)$user_input, $stored);
+        }
+        // Backward compatibility for existing SHA-1 staff hashes.
+        return (bool)preg_match('/^[a-f0-9]{40}$/i', $stored)
+            && hash_equals(strtolower($stored), sha1((string)$user_input));
+    }
+
+    public static function _needsRehash($hashed_password)
+    {
+        $stored = (string)$hashed_password;
+        if (!preg_match('/^\$2[aby]\$|^\$argon2/i', $stored)) {
             return true;
         }
-        return false;
+        return password_needs_rehash($stored, PASSWORD_DEFAULT);
     }
+
     public static function _uverify($user_input, $hashed_password)
     {
-        if ($user_input == $hashed_password) {
-            return true;
-        }
-        return false;
+        return hash_equals((string)$hashed_password, (string)$user_input);
     }
+
+    public static function customerHash($password)
+    {
+        return password_hash((string)$password, PASSWORD_DEFAULT);
+    }
+
+    public static function customerVerify($user_input, $portal_hash, $legacy_plaintext = null)
+    {
+        $hash = (string)$portal_hash;
+        if ($hash !== '') {
+            return password_verify((string)$user_input, $hash);
+        }
+        return $legacy_plaintext !== null
+            && hash_equals((string)$legacy_plaintext, (string)$user_input);
+    }
+
     public static function _gen()
     {
         $pass = substr(str_shuffle(str_repeat('ABCDEFGHIJKLMNPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz@#!123456789', 8)), 0, 8);

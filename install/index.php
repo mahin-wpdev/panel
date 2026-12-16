@@ -1,3 +1,6 @@
+<?php
+require_once __DIR__ . '/_release_guard.php';
+?>
 <!DOCTYPE html>
 <html lang="en">
 
@@ -26,8 +29,7 @@
                 <p><strong>Informasi Aplikasi</strong><br>
                     Application Name: PHPNuxBill <br>
                     Release Date: 30/10/2015<br>
-                    By: PHPNuxBill [ <a href="https://github.com/hotspotbilling/phpnuxbill" target="_blank">https://github.com/hotspotbilling/phpnuxbill</a> ]<br>
-                    Donasi Paypal: <b>me@ibnux.et</b><br>
+                    By: JM Broadband Panel [ <a href="https://github.com/mahin-wpdev/panel" target="_blank">Project Repository</a> ]<br>
                     <br>
                     <strong>Syarat Penggunaan:</strong><br>
                     Syarat Penggunaan ini berlaku untuk semua versi.<br><br>

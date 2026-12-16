@@ -5,9 +5,9 @@ envsubst '${DB_HOST} ${DB_NAME} ${DB_USER} ${DB_PASSWORD}' < /etc/freeradius/3.0
 ln -sf ../mods-available/sql /etc/freeradius/3.0/mods-enabled/sql
 cat > /etc/freeradius/3.0/clients.conf <<EOF
 client mikrotik {
-  ipaddr = ${RADIUS_CLIENT_NETWORK:-0.0.0.0/0}
+  ipaddr = ${RADIUS_CLIENT_NETWORK:?Set RADIUS_CLIENT_NETWORK to trusted router CIDR}
   secret = ${RADIUS_SHARED_SECRET}
-  require_message_authenticator = no
+  require_message_authenticator = yes
   nas_type = mikrotik
 }
 EOF

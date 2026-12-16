@@ -39,6 +39,9 @@ services:
       WHATSAPP_INTERNAL_URL: http://whatsapp:3000
       WHATSAPP_API_KEY: ${WHATSAPP_ADMIN_API_KEY}
       TZ: ${TZ:-Asia/Dhaka}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+      RADIUS_REST_ALLOWED_IPS: ${RADIUS_REST_ALLOWED_IPS:-127.0.0.1,::1}
+      RADIUS_REST_SHARED_SECRET: ${RADIUS_REST_SHARED_SECRET:-}
     volumes:
       - panel_uploads:/var/www/html/system/uploads
       - panel_secure:/var/www/html/system/secure
@@ -126,12 +129,11 @@ services:
       DB_USER: ${DB_USER:-jm_panel}
       DB_PASSWORD: ${DB_PASSWORD}
       RADIUS_SHARED_SECRET: ${RADIUS_SHARED_SECRET}
-      RADIUS_CLIENT_NETWORK: ${RADIUS_CLIENT_NETWORK:-0.0.0.0/0}
+      RADIUS_CLIENT_NETWORK: ${RADIUS_CLIENT_NETWORK:?Set RADIUS_CLIENT_NETWORK to trusted router CIDR}
       RADIUS_DEBUG: ${RADIUS_DEBUG:-0}
     ports:
       - "1812:1812/udp"
       - "1813:1813/udp"
-      - "3799:3799/udp"
     healthcheck:
       test: ["CMD-SHELL", "freeradius -XC >/dev/null 2>&1 && mariadb --protocol=tcp -h\"$$DB_HOST\" -u\"$$DB_USER\" -p\"$$DB_PASSWORD\" \"$$DB_NAME\" -Nse \"SELECT 1 FROM radcheck LIMIT 1\" >/dev/null 2>&1"]
       interval: 30s

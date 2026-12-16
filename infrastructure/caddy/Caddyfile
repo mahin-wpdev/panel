@@ -2,7 +2,7 @@
     encode zstd gzip
 
     @sensitive {
-        path /config.php /config.sample.php /.env /.env.* /.github/* /install/* /installer/* /database/* /deploy/* /infrastructure/* /services/* /tests/* /system/secure/* /backups/* /docker-compose.yml /Dockerfile /.dockerignore
+        path /config.php /config.sample.php /.env /.env.* /.user.ini /.git/* /.github/* /install/* /installer/* /database/* /deploy/* /infrastructure/* /services/* /tests/* /system/secure/* /backups/* /docker-compose.yml /Dockerfile /.dockerignore /composer.json /composer.lock /CHANGELOG.md /radius.php /radius_backup.php /whatsapp-gateway.php /system/uploads/invoices/*
     }
     respond @sensitive 404
 
@@ -12,5 +12,7 @@
         Referrer-Policy "strict-origin-when-cross-origin"
     }
 
-    reverse_proxy panel:80
+    reverse_proxy panel:80 {
+        header_up X-Forwarded-Proto {scheme}
+    }
 }

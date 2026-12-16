@@ -33,11 +33,14 @@ switch ($do) {
         if ($username != '' and $password != '') {
             $d = ORM::for_table('tbl_customers')->where('username', $username)->find_one();
             if ($d) {
-                $d_pass = $d['password'];
+                $portalHash = (string)($d['portal_password_hash'] ?? '');
                 if ($d['status'] == 'Banned') {
                     _alert(Lang::T('This account status') . ' : ' . Lang::T($d['status']), 'danger', "");
                 }
-                if (Password::_uverify($password, $d_pass) == true) {
+                if (Password::customerVerify($password, $portalHash, $d['password']) === true) {
+                    if ($portalHash === '') {
+                        $d->portal_password_hash = Password::customerHash($password);
+                    }
                     $_SESSION['uid'] = $d['id'];
                     $token = User::setCookie($d['id']);
                     $d->last_login = date('Y-m-d H:i:s');

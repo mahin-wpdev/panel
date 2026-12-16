@@ -7,7 +7,7 @@ Status: **NOT DEPLOYED to production.** This is a version-controlled rollout and
 - Both SSH ports are reachable, but non-interactive SSH authentication failed from the authorized Windows host.
 - The cloned Panel repo is older than the known live server revision. Never overwrite the live Panel from this clone wholesale.
 - The clone has `system/devices/Radius.php`, optional separate Radius PDO connection in `init.php`, and a `radacct` schema.
-- The clone's `radius.php` is only a debug stub. Confirm whether live production differs before switching to any REST Radius integration.
+- The legacy `radius.php` debug stub has been removed; use the guarded `rad.php` REST endpoint only after setting its IP allowlist or shared secret.
 
 ## 0. Backup and read-only preflight on the *live server*
 1. Back up RouterOS with an encrypted export/backup and keep the restoration path working.

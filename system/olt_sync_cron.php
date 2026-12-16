@@ -8,14 +8,14 @@ $_SERVER['REQUEST_SCHEME'] = 'http';
 $_SERVER['SCRIPT_NAME'] = '/panel/index.php';
 $_SERVER['REQUEST_URI'] = '/panel/';
 
-require '/www/wwwroot/27.147.201.165/panel/init.php';
-require_once '/www/wwwroot/27.147.201.165/panel/system/autoload/OltManager.php';
-require_once '/www/wwwroot/27.147.201.165/panel/system/mobile/auth-core.php';
-require_once '/www/wwwroot/27.147.201.165/panel/system/mobile/panel-app.php';
-require_once '/www/wwwroot/27.147.201.165/panel/system/mobile/push.php';
+require dirname(__DIR__).'/init.php';
+require_once __DIR__.'/autoload/OltManager.php';
+require_once __DIR__.'/mobile/auth-core.php';
+require_once __DIR__.'/mobile/panel-app.php';
+require_once __DIR__.'/mobile/push.php';
 
 $db = ORM::get_db();
-$lockPath = '/www/wwwroot/27.147.201.165/panel/system/secure/olt-sync.lock';
+$lockPath = __DIR__.'/secure/olt-sync.lock';
 $lock = fopen($lockPath, 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
     exit(0);

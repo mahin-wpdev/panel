@@ -4,6 +4,13 @@
 require_once '../init.php';
 require_once __DIR__ . '/autorecharge.php';
 
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    header('Allow: POST');
+    http_response_code(405);
+    exit;
+}
+autorecharge_require_webhook_secret([]);
+
 header('Content-Type: application/json');
 
 try {

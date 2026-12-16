@@ -4,7 +4,7 @@ class OltManager {
     /* Credentials must survive service/server restarts; /tmp is deliberately
        not used because it is cleared on reboot. */
     private static function key(){
-        $dir='/www/wwwroot/27.147.201.165/panel/system/secure';$file=$dir.'/olt-encryption.key';
+        $dir=dirname(__DIR__).'/secure';$file=$dir.'/olt-encryption.key';
         if(!is_dir($dir)&&!@mkdir($dir,0700,true))throw new Exception('OLT encryption storage is unavailable');
         $key=@file_get_contents($file);
         if($key===false||strlen($key)!==32){$key=random_bytes(32);if(@file_put_contents($file,$key,LOCK_EX)===false)throw new Exception('OLT encryption storage is unavailable');@chmod($file,0600);}

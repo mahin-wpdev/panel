@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/_release_guard.php';
 
 /**
  *  PHP Mikrotik Billing (https://github.com/hotspotbilling/phpnuxbill/)

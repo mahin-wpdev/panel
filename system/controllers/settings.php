@@ -145,14 +145,7 @@ switch ($action) {
 
         $r = ORM::for_table('tbl_routers')->find_many();
         $ui->assign('r', $r);
-        if (function_exists("shell_exec")) {
-            $php = trim(shell_exec('which php'));
-            if (empty($php)) {
-                $php = 'php';
-            }
-        } else {
-            $php = 'php';
-        }
+        $php = defined('PHP_BINARY') && PHP_BINARY !== '' ? PHP_BINARY : 'php';
         if (empty($config['api_key'])) {
             $config['api_key'] = sha1(uniqid(rand(), true));
             $d = ORM::for_table('tbl_appconfig')->where('setting', 'api_key')->find_one();

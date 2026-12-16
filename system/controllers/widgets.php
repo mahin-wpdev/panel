@@ -10,6 +10,7 @@ $ui->assign('_system_menu', 'settings');
 
 $action = alphanumeric($routes['1']);
 $ui->assign('_admin', $admin);
+$isSuperAdmin = (($admin['user_type'] ?? '') === 'SuperAdmin');
 if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'])) {
     r2(getUrl('dashboard'), 'e', Lang::T('You do not have permission to access this page'));
 }
@@ -39,6 +40,9 @@ if ($action == 'add') {
         $enabled = alphanumeric($_POST['enabled']);
         $title = _post('title');
         $widget = _post('widget');
+        if (in_array($widget, ['html_php', 'html_php_card'], true) && !$isSuperAdmin) {
+            r2(getUrl('dashboard'), 'e', 'Only SuperAdmin can manage executable PHP widgets');
+        }
 
         $d = ORM::for_table('tbl_widgets')->create();
         $d->orders = $orders;
@@ -79,6 +83,9 @@ if ($action == 'add') {
         $title = _post('title');
         $widget = _post('widget');
         $d = ORM::for_table('tbl_widgets')->find_one($id);
+        if (($widget === 'html_php' || $widget === 'html_php_card' || in_array((string)($d['widget'] ?? ''), ['html_php', 'html_php_card'], true)) && !$isSuperAdmin) {
+            r2(getUrl('dashboard'), 'e', 'Only SuperAdmin can manage executable PHP widgets');
+        }
         $d->orders = $orders;
         $d->position = $position;
         $d->user = $tipeUser;
