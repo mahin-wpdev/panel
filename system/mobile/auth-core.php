@@ -5,6 +5,27 @@ function jm_mobile_token(): string { return rtrim(strtr(base64_encode(random_byt
 function jm_mobile_query(PDO $db, string $sql, array $params=[]): PDOStatement {
     $query=$db->prepare($sql); $query->execute($params); return $query;
 }
+function jm_mobile_login_attempt_keys(string $username, string $ip): array {
+    $identity = strtolower(trim($username));
+    return [
+        'ip' => hash('sha256', 'ip|' . $identity . '|' . $ip),
+        'account' => hash('sha256', 'account|' . $identity),
+    ];
+}
+
+function jm_mobile_revoke_retired_refresh_session(PDO $db, string $refreshHash): bool {
+    $retired = jm_mobile_query($db,
+        'SELECT session_id FROM tbl_mobile_auth_retired_refresh
+         WHERE refresh_hash=? AND expires_at>CURRENT_TIMESTAMP LIMIT 1',
+        [$refreshHash])->fetch(PDO::FETCH_ASSOC);
+    if (!$retired) return false;
+    jm_mobile_query($db,
+        'UPDATE tbl_mobile_auth_sessions SET revoked_at=CURRENT_TIMESTAMP
+         WHERE id=? AND revoked_at IS NULL',
+        [(int)$retired['session_id']]);
+    return true;
+}
+
 function jm_mobile_role(array $actor, string $type, ?array $reseller): ?string {
     if ($type==='customer') return ($actor['status'] ?? '') === 'Active' ? 'customer' : null;
     if (($actor['status'] ?? '') !== 'Active') return null;
