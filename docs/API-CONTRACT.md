@@ -22,3 +22,13 @@ A repeated key with the same actor and payload returns the stored result. Reusin
 the same actor-scoped key with a different payload returns HTTP 409
 IDEMPOTENCY_KEY_CONFLICT. An operation left pending after an uncertain failure
 is not executed again; the client receives a review-required 409 response.
+
+## Android SMS gateway
+
+GET /sms-gateway-api.php?route=handshake&device_id={device_id}
+
+The authenticated response retains `success`, `server_time`,
+`heartbeat_interval_seconds`, `pending_outgoing`, and `incoming_count`.
+It may additionally include `allowed_senders`, a list read from the
+PHPNuxBill appconfig setting `sms_gateway_allowed_senders`. See
+[SMS gateway sender allowlist](SMS-GATEWAY.md) for configuration.

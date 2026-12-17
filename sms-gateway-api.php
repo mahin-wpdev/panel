@@ -44,11 +44,26 @@ try {
         smsAuth($pdo,$deviceId);
         $q=$pdo->query("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_heartbeat_minutes' LIMIT 1");
         $minutes=max(1,min(1440,(int)($q->fetchColumn()?:10)));
+
+        // Optional additive sender allowlist configured in tbl_appconfig.
+        // Accept either JSON array or comma/newline-separated values.
+        $senderSetting=$pdo->prepare("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_allowed_senders' LIMIT 1");
+        $senderSetting->execute();
+        $storedSenders=$senderSetting->fetchColumn();
+        $rawSenders=$storedSenders === false ? 'bKash,NAGAD,ROCKET' : trim((string)$storedSenders);
+        $decodedSenders=json_decode($rawSenders,true);
+        $senderValues=is_array($decodedSenders) ? $decodedSenders : preg_split('/[,\r\n]+/', $rawSenders);
+        $allowedSenders=[];
+        foreach ($senderValues as $sender) {
+            if (!is_string($sender) && !is_numeric($sender)) continue;
+            $sender=trim((string)$sender);
+            if ($sender!=='' && strlen($sender)<=64) $allowedSenders[$sender]=$sender;
+        }
         $q=$pdo->prepare("SELECT COUNT(*) FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR (status='failed' AND attempts<5 AND updated_at<=DATE_SUB(NOW(),INTERVAL 10 MINUTE)))");
         $q->execute([$deviceId]); $pending=(int)$q->fetchColumn();
         $q=$pdo->prepare('SELECT COUNT(*) FROM tbl_sms_gateway_inbox WHERE device_id=?');
         $q->execute([$deviceId]); $incoming=(int)$q->fetchColumn();
-        smsReply(200,['success'=>true,'server_time'=>date('c'),'heartbeat_interval_seconds'=>$minutes*60,'pending_outgoing'=>$pending,'incoming_count'=>$incoming]);
+        smsReply(200,['success'=>true,'server_time'=>date('c'),'heartbeat_interval_seconds'=>$minutes*60,'pending_outgoing'=>$pending,'incoming_count'=>$incoming,'allowed_senders'=>array_values($allowedSenders)]);
     }
 
     if ($method==='POST' && ($parts[0]??'')==='incoming' && count($parts)===1) {
@@ -59,6 +74,7 @@ try {
         if (!is_array($messages)) smsReply(400,['success'=>false,'error'=>'messages must be an array']);
 
         $valid=[];
+        $accepted=[];
         $exists=$pdo->prepare('SELECT id FROM tbl_sms_gateway_inbox WHERE device_id=? AND local_id=? AND received_at_ms=? LIMIT 1');
         foreach (array_slice($messages,0,100) as $message) {
             if (!is_array($message)) continue;
@@ -84,7 +100,6 @@ try {
 
         $rateLimited=false;
         $toProcess=[];
-        $accepted=[];
         try {
             $count=$pdo->prepare('SELECT COUNT(*) FROM tbl_sms_gateway_inbox WHERE device_id=? AND created_at>=DATE_SUB(NOW(),INTERVAL 10 MINUTE)');
             $count->execute([$deviceId]);

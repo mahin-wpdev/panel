@@ -14,6 +14,7 @@ migrations='
 database/migrations/20261217_mobile_auth_sessions.sql
 database/migrations/20261217_mobile_payment_collections.sql
 database/migrations/20261217_sms_gateway_tables.sql
+database/migrations/20261217_sms_gateway_sender_allowlist.sql
 database/migrations/20261217_sms_payment_ingest.sql
 database/migrations/20261217_mobile_refresh_token_reuse.sql
 system/mobile/admin-recharge-idempotency-migration.sql

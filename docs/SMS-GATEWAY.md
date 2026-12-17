@@ -1,0 +1,31 @@
+# Android SMS gateway sender allowlist
+
+The Android app accepts an optional additive `allowed_senders` array from
+`GET /handshake?device_id=...`. Existing handshake fields are unchanged.
+
+The server reads `tbl_appconfig.setting='sms_gateway_allowed_senders'`.
+The migration `database/migrations/20261217_sms_gateway_sender_allowlist.sql`
+creates the setting only when it does not already exist. Default value:
+
+```
+bKash,NAGAD,ROCKET
+```
+
+Configure exact sender IDs (case-sensitive) as comma- or newline-separated
+values, or as a JSON string array. Example SQL:
+
+```sql
+UPDATE tbl_appconfig
+SET value='bKash,16247,NAGAD,16167,ROCKET'
+WHERE setting='sms_gateway_allowed_senders';
+```
+
+Use the actual sender IDs displayed by the SIM/network; the example numeric
+IDs are illustrative only. The setting is returned only after the device's
+Bearer token is authenticated. The Android app merges these server senders
+with its locally editable allowlist; it does not replace the local list.
+
+Apply the migration with `scripts/apply-mobile-migrations.sh` for the
+Docker deployment, or import the SQL file into the existing PHPNuxBill
+database. No endpoint path, authentication rule, or existing response field
+has changed.
