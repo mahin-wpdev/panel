@@ -1,6 +1,26 @@
 <?php
 declare(strict_types=1);
 /** Mobile-specific authentication helpers; never redefine legacy Password class. */
+
+/** Installation ID helpers. Bound sessions require the same ID on every request. */
+function jm_mobile_normalize_device_id($value): string {
+    $value=trim((string)$value);
+    if($value==='' ) return '';
+    if(strlen($value)>64 || !preg_match('/^[A-Za-z0-9._:-]{8,64}$/D',$value)) {
+        throw new InvalidArgumentException('Invalid device identifier.');
+    }
+    return $value;
+}
+function jm_mobile_request_device_id(array $input=[]): string {
+    $value=$input['device_id']??$input['installation_id']??$_SERVER['HTTP_X_DEVICE_ID']??$_GET['device_id']??'';
+    return jm_mobile_normalize_device_id($value);
+}
+function jm_mobile_device_matches(array $session,string $requestDeviceId): bool {
+    $bound=trim((string)($session['device_id']??''));
+    if($bound==='') return true; // Legacy sessions remain compatible until first device-aware refresh.
+    return $requestDeviceId!=='' && hash_equals($bound,$requestDeviceId);
+}
+
 function jm_mobile_token(): string { return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '='); }
 function jm_mobile_query(PDO $db, string $sql, array $params=[]): PDOStatement {
     $query=$db->prepare($sql); $query->execute($params); return $query;

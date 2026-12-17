@@ -130,9 +130,11 @@ class Message
         $client_m->sendSync($smsRequest);
     }
 
-    public static function sendWhatsapp($phone, $txt)
+    public static function sendWhatsapp($phone, $txt, array $context = [])
     {
         global $config;
+        $sourceType = (($context['source_type'] ?? 'admin') === 'reseller') ? 'reseller' : 'admin';
+        $resellerId = $sourceType === 'reseller' && !empty($context['reseller_id']) ? (int)$context['reseller_id'] : null;
         if (empty($txt)) return "";
         if (function_exists('jmapp_replace_placeholder')) $txt = jmapp_replace_placeholder($txt);
         run_hook('send_whatsapp', [$phone, $txt]); // HOOK
@@ -151,7 +153,7 @@ class Message
             curl_setopt_array($ch, [
                 CURLOPT_POST => true,
                 CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json', 'X-API-Key: ' . $apiKey],
-                CURLOPT_POSTFIELDS => json_encode(['to' => Lang::phoneFormat($phone), 'message' => $txt], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                CURLOPT_POSTFIELDS => json_encode(['to' => Lang::phoneFormat($phone), 'message' => $txt, 'source_type'=>$sourceType, 'reseller_id'=>$resellerId], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_CONNECTTIMEOUT => 3,
                 CURLOPT_TIMEOUT => 20,
@@ -162,11 +164,11 @@ class Message
             curl_close($ch);
             $decoded = is_string($response) ? json_decode($response, true) : null;
             if ($error === '' && $status >= 200 && $status < 300 && is_array($decoded) && !empty($decoded['success'])) {
-                self::logMessage('Bundled WhatsApp API', $phone, $txt, 'Success', (string) $response);
+                self::logMessage('Bundled WhatsApp API', $phone, $txt, 'Success', (string) $response, $sourceType, $resellerId);
                 return $response;
             }
             $reason = $error !== '' ? $error : (string) ($decoded['error'] ?? ('WhatsApp API HTTP ' . $status));
-            self::logMessage('Bundled WhatsApp API', $phone, $txt, 'Error', $reason);
+            self::logMessage('Bundled WhatsApp API', $phone, $txt, 'Error', $reason, $sourceType, $resellerId);
         }
 
         if (!empty($config['wa_url'])) {
@@ -176,14 +178,14 @@ class Message
                 || strtolower((string) ($urlParts['scheme'] ?? '')) !== 'https'
                 || empty($urlParts['host']) || isset($urlParts['user']) || isset($urlParts['pass'])
                 || isset($urlParts['query']) || isset($urlParts['fragment'])) {
-                self::logMessage('WhatsApp HTTP Request', $phone, $txt, 'Error', 'Legacy WhatsApp endpoint must be HTTPS, have no query string, and use the configured admin API key.');
+                self::logMessage('WhatsApp HTTP Request', $phone, $txt, 'Error', 'Legacy WhatsApp endpoint must be HTTPS, have no query string, and use the configured admin API key.', $sourceType, $resellerId);
             } elseif (function_exists('curl_init')) {
                 try {
                     $ch = curl_init($waurl);
                     curl_setopt_array($ch, [
                         CURLOPT_POST => true,
                         CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json', 'X-API-Key: ' . $apiKey],
-                        CURLOPT_POSTFIELDS => json_encode(['to' => Lang::phoneFormat($phone), 'message' => $txt], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        CURLOPT_POSTFIELDS => json_encode(['to' => Lang::phoneFormat($phone), 'message' => $txt, 'source_type'=>$sourceType, 'reseller_id'=>$resellerId], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                         CURLOPT_RETURNTRANSFER => true,
                         CURLOPT_CONNECTTIMEOUT => 3,
                         CURLOPT_TIMEOUT => 20,
@@ -199,10 +201,10 @@ class Message
                     if ($error !== '' || $status < 200 || $status >= 300 || $failedJson || $failedText) {
                         throw new RuntimeException($error !== '' ? $error : (string) ($decoded['error'] ?? ($body !== '' ? $body : 'WhatsApp gateway rejected the message')));
                     }
-                    self::logMessage('WhatsApp HTTP Response', $phone, $txt, 'Success', $body);
+                    self::logMessage('WhatsApp HTTP Response', $phone, $txt, 'Success', $body, $sourceType, $resellerId);
                     return $body;
                 } catch (Throwable $e) {
-                    self::logMessage('WhatsApp HTTP Request', $phone, $txt, 'Error', $e->getMessage());
+                    self::logMessage('WhatsApp HTTP Request', $phone, $txt, 'Error', $e->getMessage(), $sourceType, $resellerId);
                 }
             }
         }

@@ -157,7 +157,7 @@ try {
         smsAuth($pdo,$deviceId);
         $limit=max(1,min(20,(int)($_GET['limit']??20)));
         $pdo->beginTransaction();
-        $q=$pdo->prepare("SELECT id,recipient,message_content FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR (status='failed' AND attempts<5 AND updated_at<=DATE_SUB(NOW(),INTERVAL 10 MINUTE))) ORDER BY created_at ASC LIMIT ".$limit." FOR UPDATE");
+        $q=$pdo->prepare("SELECT id,recipient,message_content,source_type,reseller_id FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR (status='failed' AND attempts<5 AND updated_at<=DATE_SUB(NOW(),INTERVAL 10 MINUTE))) ORDER BY created_at ASC LIMIT ".$limit." FOR UPDATE");
         $q->execute([$deviceId]); $rows=$q->fetchAll();
         $lease=$pdo->prepare("UPDATE tbl_sms_gateway_outbox SET status='leased',attempts=attempts+1,lease_until=DATE_ADD(NOW(),INTERVAL 3 MINUTE),updated_at=NOW() WHERE id=? AND device_id=?");
         $messages=[];

@@ -42,6 +42,7 @@ try {
     }
     if ($action==='login' && $method==='POST') {
         $input=body();$username=trim((string)($input['username']??''));$password=(string)($input['password']??'');
+        try{$deviceId=jm_mobile_request_device_id($input);}catch(InvalidArgumentException $e){respond(400,['error'=>'INVALID_DEVICE_ID']);}
         if (!$username || !$password || strlen($username)>100 || strlen($password)>256) respond(400,['error'=>'INVALID_CREDENTIALS']);
         $attemptKeys=jm_mobile_login_attempt_keys($username,$remoteAddress);
         $db->beginTransaction();
@@ -74,14 +75,15 @@ try {
         jm_mobile_query($db,'DELETE FROM tbl_mobile_auth_attempts WHERE attempt_key IN (?,?)',
             [$attemptKeys['ip'],$attemptKeys['account']]);
         $access=jm_mobile_token();$refresh=jm_mobile_token();
-        jm_mobile_query($db,'INSERT INTO tbl_mobile_auth_sessions(actor_type,actor_id,access_hash,refresh_hash,access_expires_at,refresh_expires_at)
-            VALUES(?,?,?,?,DATE_ADD(NOW(),INTERVAL 15 MINUTE),DATE_ADD(NOW(),INTERVAL 30 DAY))',
-            [$identity['type'],(int)$identity['actor']['id'],hash('sha256',$access),hash('sha256',$refresh)]);
+        jm_mobile_query($db,'INSERT INTO tbl_mobile_auth_sessions(actor_type,actor_id,device_id,access_hash,refresh_hash,access_expires_at,refresh_expires_at)
+            VALUES(?,?,?,?,?,DATE_ADD(NOW(),INTERVAL 15 MINUTE),DATE_ADD(NOW(),INTERVAL 30 DAY))',
+            [$identity['type'],(int)$identity['actor']['id'],$deviceId!==''?$deviceId:null,hash('sha256',$access),hash('sha256',$refresh)]);
         $db->commit();
-        respond(200,['success'=>true,'data'=>['access_token'=>$access,'refresh_token'=>$refresh,'expires_in'=>900,'user'=>jm_mobile_public_actor($identity)]]);
+        respond(200,['success'=>true,'data'=>['access_token'=>$access,'refresh_token'=>$refresh,'expires_in'=>900,'device_bound'=>$deviceId!=='','user'=>jm_mobile_public_actor($identity)]]);
     }
     if ($action==='refresh' && $method==='POST') {
         $input=body();$token=(string)($input['refresh_token']??'');
+        try{$deviceId=jm_mobile_request_device_id($input);}catch(InvalidArgumentException $e){respond(400,['error'=>'INVALID_DEVICE_ID']);}
         if (!preg_match('/^[A-Za-z0-9_-]{43}$/',$token)) respond(401,['error'=>'INVALID_SESSION']);
         $db->beginTransaction();
         $refreshHash=hash('sha256',$token);
@@ -91,6 +93,9 @@ try {
             // invalidating both its current refresh and access tokens.
             jm_mobile_revoke_retired_refresh_session($db,$refreshHash);
             $db->commit();respond(401,['error'=>'INVALID_SESSION']);
+        }
+        if (!jm_mobile_device_matches($session,$deviceId)) {
+            $db->commit();respond(401,['error'=>'DEVICE_MISMATCH']);
         }
         if (!jm_mobile_session_allowed($db, $session)) {
             $db->commit();
@@ -102,13 +107,15 @@ try {
              VALUES(?,?,?,NOW())',
             [$refreshHash,(int)$session['id'],$session['refresh_expires_at']]);
         $access=jm_mobile_token();$refresh=jm_mobile_token();
-        jm_mobile_query($db,'UPDATE tbl_mobile_auth_sessions SET access_hash=?,refresh_hash=?,access_expires_at=DATE_ADD(NOW(),INTERVAL 15 MINUTE),last_seen_at=NOW() WHERE id=?',
-          [hash('sha256',$access),hash('sha256',$refresh),(int)$session['id']]);
+        jm_mobile_query($db,'UPDATE tbl_mobile_auth_sessions SET device_id=COALESCE(device_id,?),access_hash=?,refresh_hash=?,access_expires_at=DATE_ADD(NOW(),INTERVAL 15 MINUTE),last_seen_at=NOW() WHERE id=?',
+          [$deviceId!==''?$deviceId:null,hash('sha256',$access),hash('sha256',$refresh),(int)$session['id']]);
         $db->commit();respond(200,['success'=>true,'data'=>['access_token'=>$access,'refresh_token'=>$refresh,'expires_in'=>900]]);
     }
     $token=bearer();if (!$token) respond(401,['error'=>'LOGIN_REQUIRED']);
     $session=jm_mobile_query($db,'SELECT * FROM tbl_mobile_auth_sessions WHERE access_hash=? AND revoked_at IS NULL AND access_expires_at>NOW() LIMIT 1',[hash('sha256',$token)])->fetch(PDO::FETCH_ASSOC);
     if (!$session) respond(401,['error'=>'INVALID_SESSION']);
+    try{$requestDeviceId=jm_mobile_request_device_id();}catch(InvalidArgumentException $e){respond(400,['error'=>'INVALID_DEVICE_ID']);}
+    if (!jm_mobile_device_matches($session,$requestDeviceId)) respond(401,['error'=>'DEVICE_MISMATCH']);
     if (!jm_mobile_session_allowed($db, $session)) {
         respond(403,['error'=>'ACCOUNT_DISABLED']);
     }

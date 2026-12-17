@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../autoload/ResellerWallet.php';
 require_once __DIR__.'/../autoload/ProfitSummary.php';
 require_once __DIR__.'/../autoload/ResellerAccounting.php';
 _admin();
@@ -27,6 +28,51 @@ if($isReseller){
         $customer=ORM::for_table('tbl_customers')->where('id',(int)($routes[2]??0))->where('reseller_id',$profile['id'])->find_one();
         if(!$customer){http_response_code(404);header('Content-Type: application/json');echo json_encode(['error'=>'Customer not found']);exit;}
         header('Content-Type: application/json');echo json_encode(CustomerTraffic::json($customer));exit;
+    }
+    if($action==='wallet'){
+        ResellerWallet::ensureWallet((int)$profile['id']);
+        if($_SERVER['REQUEST_METHOD']==='POST'){
+            if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallet'),'e','Invalid or expired request token');
+            try{
+                $walletAction=(string)_post('wallet_action');
+                if($walletAction==='topup'){
+                    $topup=ResellerWallet::createTopup($profile,(float)_post('amount'),(string)_post('gateway'));
+                    $_SESSION['reseller_wallet_notice']='Top-up request created. Pay the exact amount with the reference shown below.';
+                    $_SESSION['reseller_wallet_last_ref']=$topup['ref'];
+                }elseif($walletAction==='gateway'){
+                    ResellerWallet::saveGateway((int)$profile['id'],(string)_post('gateway'),(string)_post('receiver_number'));
+                    $_SESSION['reseller_wallet_notice']='Your merchant receiver has been saved.';
+                }elseif($walletAction==='token'){
+                    $_SESSION['reseller_wallet_token_once']=ResellerWallet::issueToken((int)$profile['id']);
+                    $_SESSION['reseller_wallet_notice']='Webhook token generated. Copy it now; it will not be shown again.';
+                }elseif($walletAction==='intent'){
+                    $intent=ResellerWallet::createCustomerIntent((int)$profile['id'],(int)_post('customer_id'),(int)_post('plan_id'),(string)_post('gateway'));
+                    $_SESSION['reseller_wallet_notice']='Customer payment reference created. Give the receiver, amount and reference to the customer.';
+                    $_SESSION['reseller_wallet_last_ref']=$intent['ref'];
+                }else throw new RuntimeException('Unknown wallet action.');
+                r2(getUrl('reseller/wallet'),'s',$_SESSION['reseller_wallet_notice']);
+            }catch(Throwable $e){r2(getUrl('reseller/wallet'),'e',$e->getMessage());}
+        }
+        $wallet=ORM::for_table('tbl_reseller_wallets')->where('reseller_id',(int)$profile['id'])->find_one();
+        $gatewayConfigs=ResellerWallet::getGatewayConfig((int)$profile['id']);
+        $adminGateways=ORM::for_table('tbl_autopayment_gateway_settings')->order_by_asc('id')->find_array();
+        $ledger=ORM::for_table('tbl_reseller_wallet_transactions')->where('reseller_id',(int)$profile['id'])->order_by_desc('id')->limit(50)->find_array();
+        $topups=ORM::for_table('tbl_reseller_topup_requests')->where('reseller_id',(int)$profile['id'])->order_by_desc('id')->limit(20)->find_array();
+        $payments=ORM::for_table('tbl_reseller_customer_payments')->where('reseller_id',(int)$profile['id'])->order_by_desc('id')->limit(30)->find_array();
+        $ownedCustomers=ORM::for_table('tbl_customers')->where('reseller_id',(int)$profile['id'])->where('approval_status','approved')->order_by_asc('username')->find_many();
+        $packageOptions=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','rp.customer_price')
+            ->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_many();
+        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','wallet');$ui->assign('profile',$profile);
+        $ui->assign('wallet',$wallet);$ui->assign('wallet_gateway_configs',$gatewayConfigs);$ui->assign('wallet_admin_gateways',$adminGateways);
+        $ui->assign('wallet_ledger',$ledger);$ui->assign('wallet_topups',$topups);$ui->assign('wallet_payments',$payments);
+        $ui->assign('wallet_customers',$ownedCustomers);$ui->assign('wallet_packages',$packageOptions);
+        $ui->assign('wallet_gateways',ResellerWallet::gateways());
+        $ui->assign('wallet_webhook_url',rtrim(APP_URL,'/').'/autorecharge/reseller-wallet.php');
+        $ui->assign('wallet_once_token',$_SESSION['reseller_wallet_token_once']??'');
+        unset($_SESSION['reseller_wallet_token_once']);
+        $ui->assign('wallet_last_ref',$_SESSION['reseller_wallet_last_ref']??'');unset($_SESSION['reseller_wallet_last_ref']);
+        unset($_SESSION['reseller_wallet_notice']);
+        $ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/wallet.tpl');return;
     }
     /* A reseller can manage only the basic identity/contact data of customers it owns.
        Router, package, recharge, ownership and ONU administration remain admin-only. */
@@ -90,7 +136,7 @@ if($isReseller){
                 $welcome=Lang::getNotifText('welcome_message');
                 $welcome=str_replace(['[[company]]','[[name]]','[[username]]','[[password]]','[[url]]'],[$config['CompanyName'],$customer['fullname'],$customer['username'],$customer['password'],APP_URL.'/?_route=login'],$welcome);
                 $sent=[];
-                if(!empty($profile['allow_whatsapp'])&&isset($_POST['send_whatsapp'])&&!empty($customer['phonenumber'])){Message::sendWhatsapp($customer['phonenumber'],$welcome);$sent[]='WhatsApp';}
+                if(!empty($profile['allow_whatsapp'])&&isset($_POST['send_whatsapp'])&&!empty($customer['phonenumber'])){Message::sendWhatsapp($customer['phonenumber'],$welcome,['source_type'=>'reseller','reseller_id'=>(int)$profile['id']]);$sent[]='WhatsApp';}
                 if(!empty($profile['allow_sms'])&&isset($_POST['send_sms'])&&!empty($customer['phonenumber'])){Message::sendSMS($customer['phonenumber'],$welcome,['source_type'=>'reseller','reseller_id'=>(int)$profile['id']]);$sent[]='SMS';}
                 if(!empty($profile['allow_email'])&&isset($_POST['send_mail'])&&!empty($customer['email'])){Message::sendEmail($customer['email'],'Welcome to '.$config['CompanyName'],$welcome,$customer['email']);$sent[]='Email';}
                 if($sent)_log('Welcome message sent via '.implode(', ',$sent).' for reseller customer #'.$customer->id);
@@ -134,6 +180,44 @@ if($isReseller){
     $ui->display('admin/reseller/dashboard.tpl');return;
 }
 if(!$isAdmin)_alert('You do not have permission to access reseller management.','danger','dashboard');
+
+if($action==='wallet-webhook-config'){
+    if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
+    try{ResellerWallet::saveAdminWebhookToken((string)_post('gateway'),(string)_post('webhook_token'),(int)$admin['id']);r2(getUrl('reseller/wallets'),'s','Admin wallet webhook token saved.');}
+    catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
+}
+if($action==='wallet-adjust'){
+    if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
+    $rid=(int)_post('reseller_id');$amount=(float)_post('amount');$operation=(string)_post('operation');$note=trim((string)_post('note'));
+    try{
+        if($operation==='credit')ResellerWallet::adminCredit($rid,$amount,(int)$admin['id'],$note);
+        elseif($operation==='debit')ResellerWallet::adminDebit($rid,$amount,(int)$admin['id'],$note);
+        else throw new RuntimeException('Choose a valid wallet operation.');
+        _log('Reseller wallet '.$operation.' #'.$rid.' amount '.$amount.' by admin #'.$admin['id']);
+        r2(getUrl('reseller/wallets'),'s',$operation==='credit'?'Deposit credited with configured bonus.':'Wallet deduction recorded without bonus.');
+    }catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
+}
+if($action==='wallet-bonus'){
+    if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
+    $rid=(int)_post('reseller_id');$rate=(float)_post('topup_bonus_percent');
+    if($rate<0||$rate>100)r2(getUrl('reseller/wallets'),'e','Bonus rate must be between 0 and 100.');
+    $record=ORM::for_table('tbl_resellers')->find_one($rid);if(!$record)r2(getUrl('reseller/wallets'),'e','Reseller not found.');
+    $record->topup_bonus_percent=round($rate,2);$record->save();
+    _log('Updated reseller wallet bonus rate for reseller #'.$rid.' to '.$rate.'%');
+    r2(getUrl('reseller/wallets'),'s','Top-up bonus rate updated. New rate applies to future deposits only.');
+}
+if($action==='wallets'){
+    $walletRows=ORM::for_table('tbl_reseller_wallets')->raw_query("SELECT w.*,r.name,r.topup_bonus_percent,r.status reseller_status,u.username FROM tbl_reseller_wallets w JOIN tbl_resellers r ON r.id=w.reseller_id JOIN tbl_users u ON u.id=r.user_id ORDER BY r.name")->find_array();
+    $walletLedger=ORM::for_table('tbl_reseller_wallet_transactions')->raw_query("SELECT l.*,r.name reseller_name,u.username FROM tbl_reseller_wallet_transactions l LEFT JOIN tbl_resellers r ON r.id=l.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id ORDER BY l.id DESC LIMIT 100")->find_array();
+    $walletTopups=ORM::for_table('tbl_reseller_topup_requests')->raw_query("SELECT t.*,r.name reseller_name,u.username FROM tbl_reseller_topup_requests t JOIN tbl_resellers r ON r.id=t.reseller_id JOIN tbl_users u ON u.id=r.user_id ORDER BY t.id DESC LIMIT 60")->find_array();
+    $walletReview=ORM::for_table('tbl_reseller_customer_payments')->raw_query("SELECT p.*,r.name reseller_name,c.username customer_username FROM tbl_reseller_customer_payments p JOIN tbl_resellers r ON r.id=p.reseller_id JOIN tbl_customers c ON c.id=p.customer_id WHERE p.status IN ('review','paid','processing') ORDER BY p.id DESC LIMIT 60")->find_array();
+    $ui->assign('admin_wallet_tokens',ResellerWallet::getAdminWebhookTokens());
+    $ui->assign('admin_wallet_rows',$walletRows);$ui->assign('admin_wallet_ledger',$walletLedger);
+    $ui->assign('admin_wallet_topups',$walletTopups);$ui->assign('admin_wallet_review',$walletReview);
+    $ui->assign('app_url',rtrim(APP_URL,'/'));
+    $ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/wallets.tpl');return;
+}
+
 
 
 if($action==='customers'){
