@@ -756,6 +756,17 @@
                     </p>
                 </div>
                 <div class="form-group">
+                    <label class="col-md-3 control-label">Android SMS Gateway Heartbeat</label>
+                    <div class="col-md-5">
+                        <select class="form-control" name="sms_gateway_heartbeat_minutes">
+                            {foreach $sms_gateway_heartbeat_options as $minutes}
+                                <option value="{$minutes}" {if $minutes==$_c['sms_gateway_heartbeat_minutes']}selected{/if}>{$minutes} minute(s)</option>
+                            {/foreach}
+                        </select>
+                    </div>
+                    <p class="help-block col-md-4">Controls how often the Android SIM gateway checks in with PHPNuxBill and polls pending SMS. The new interval applies on the next handshake.</p>
+                </div>
+                <div class="form-group">
                     <label class="col-md-3 control-label">{Lang::T('Mikrotik SMS Command')}</label>
                     <div class="col-md-5">
                         <input type="text" class="form-control" id="mikrotik_sms_command" name="mikrotik_sms_command"

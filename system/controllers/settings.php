@@ -164,6 +164,8 @@ switch ($action) {
             $config['mikrotik_sms_command'] = "/tool sms send";
         }
         $ui->assign('template_files', $templates);
+        $config['sms_gateway_heartbeat_minutes'] = max(1, min(1440, (int)($config['sms_gateway_heartbeat_minutes'] ?? 10)));
+        $ui->assign('sms_gateway_heartbeat_options', [1, 2, 5, 10, 15, 30, 60, 120, 360, 720, 1440]);
         $ui->assign('_c', $config);
         $ui->assign('php', $php);
         $ui->assign('dir', str_replace('controllers', '', __DIR__));
@@ -193,6 +195,13 @@ switch ($action) {
         if (preg_match('/[^0-9.]/', $custom_tax_rate)) {
             r2(getUrl('settings/app'), 'e', 'Special characters are not allowed in tax rate');
             die();
+        }
+        if (isset($_POST['sms_gateway_heartbeat_minutes'])) {
+            $heartbeatMinutes = filter_var($_POST['sms_gateway_heartbeat_minutes'], FILTER_VALIDATE_INT);
+            if ($heartbeatMinutes === false || $heartbeatMinutes < 1 || $heartbeatMinutes > 1440) {
+                r2(getUrl('settings/app'), 'e', 'SMS gateway heartbeat must be between 1 and 1440 minutes.');
+            }
+            $_POST['sms_gateway_heartbeat_minutes'] = (string)$heartbeatMinutes;
         }
         run_hook('save_settings'); #HOOK
         if (!empty($_FILES['logo']['name'])) {

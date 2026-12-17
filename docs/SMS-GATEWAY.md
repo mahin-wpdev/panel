@@ -29,3 +29,13 @@ Apply the migration with `scripts/apply-mobile-migrations.sh` for the
 Docker deployment, or import the SQL file into the existing PHPNuxBill
 database. No endpoint path, authentication rule, or existing response field
 has changed.
+
+## Heartbeat interval
+
+SuperAdmin/Admin can select the Android gateway heartbeat in
+**Settings → App → SMS Notification → Android SMS Gateway Heartbeat**.
+Supported values are 1, 2, 5, 10, 15, 30, 60, 120, 360, 720, and 1440
+minutes. The setting is saved as
+`tbl_appconfig.sms_gateway_heartbeat_minutes`; the authenticated handshake
+returns it as `heartbeat_interval_seconds`. The Android app applies the
+new interval after its next successful handshake.
