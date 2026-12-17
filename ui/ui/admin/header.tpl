@@ -128,13 +128,48 @@
                     <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'customers'}active{/if}"><a href="{Text::url('reseller/customers')}"><i class="fa fa-users"></i><span>My Customers</span></a></li>
                     <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'customer-add'}active{/if}"><a href="{Text::url('reseller/customer-add')}"><i class="fa fa-user-plus"></i><span>Add Customer</span></a></li>
                     <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'report'}active{/if}"><a href="{Text::url('reseller/report')}"><i class="fa fa-line-chart"></i><span>Earnings &amp; Reports</span></a></li>
-                    <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet'}active{/if}"><a href="{Text::url('reseller/wallet')}"><i class="fa fa-credit-card"></i><span>My Wallet &amp; Payments</span></a></li>
+                    <li class="treeview {if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet'}active{/if}">
+                        <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                        <ul class="treeview-menu">
+                            <li><a href="{Text::url('reseller/wallet')}"><i class="fa fa-dashboard"></i> Main Dashboard / All Transactions</a></li>
+                            <li><a href="{Text::url('reseller/wallet')}&amp;gateway=bkash_personal">bKash Personal</a></li>
+                            <li><a href="{Text::url('reseller/wallet')}&amp;gateway=bkash_merchant">bKash Merchant</a></li>
+                            <li><a href="{Text::url('reseller/wallet')}&amp;gateway=nagad">Nagad</a></li>
+                            <li><a href="{Text::url('reseller/wallet')}&amp;gateway=rocket">Rocket</a></li>
+                        </ul>
+                    </li>
+                    <li class="treeview {if $_routes[0] eq 'reseller' && $_routes[1] eq 'templates'}active{/if}">
+                        <a href="#"><i class="fa fa-cog"></i><span>Reseller Settings</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                        <ul class="treeview-menu">
+                            <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i> SMS &amp; WhatsApp Templates</a></li>
+                            <li><a href="{Text::url('reseller/wallet')}#receiver-settings"><i class="fa fa-phone"></i> Payment Receiver Numbers</a></li>
+                        </ul>
+                    </li>
                     {/if}
                     {if in_array($_admin['user_type'],['SuperAdmin','Admin'])}
-                        <li class="reseller-only {if $_routes[0] eq 'reseller' }active{/if} treeview">
+                        <li class="reseller-only {if $_routes[0] eq 'reseller' && $_routes[1] neq 'wallets'}active{/if} treeview">
                             <a href="#"><i class="fa fa-sitemap"></i><span>Reseller Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
-                            <ul class="treeview-menu"><li><a href="{Text::url('reseller/dashboard')}"><i class="fa fa-dashboard"></i> Dashboard</a></li><li><a href="{Text::url('reseller/resellers')}"><i class="fa fa-users"></i> Resellers</a></li><li><a href="{Text::url('reseller/ownership')}"><i class="fa fa-exchange"></i> Customers &amp; Ownership</a></li><li><a href="{Text::url('reseller/packages')}"><i class="fa fa-cubes"></i> Packages</a></li><li><a href="{Text::url('reseller/earnings')}"><i class="fa fa-line-chart"></i> Earnings</a></li><li><a href="{Text::url('reseller/settlements')}"><i class="fa fa-money"></i> Settlements</a></li><li><a href="{Text::url('reseller/activity')}"><i class="fa fa-history"></i> Activity Logs</a></li><li><a href="{Text::url('reseller/wallets')}"><i class="fa fa-credit-card"></i> Reseller Wallets</a></li></ul>
+                            <ul class="treeview-menu">
+                                <li><a href="{Text::url('reseller/dashboard')}"><i class="fa fa-dashboard"></i> Dashboard</a></li>
+                                <li><a href="{Text::url('reseller/resellers')}"><i class="fa fa-users"></i> Resellers</a></li>
+                                <li><a href="{Text::url('reseller/ownership')}"><i class="fa fa-exchange"></i> Customers &amp; Ownership</a></li>
+                                <li><a href="{Text::url('reseller/packages')}"><i class="fa fa-cubes"></i> Assigned Packages</a></li>
+                                <li><a href="{Text::url('reseller/earnings')}"><i class="fa fa-line-chart"></i> Earnings</a></li>
+                                <li><a href="{Text::url('reseller/settlements')}"><i class="fa fa-money"></i> Settlements</a></li>
+                                <li><a href="{Text::url('reseller/activity')}"><i class="fa fa-history"></i> Activity Logs</a></li>
+                            </ul>
                         </li>
+                        <li class="treeview {if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets'}active{/if}">
+                            <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                            <ul class="treeview-menu">
+                                <li><a href="{Text::url('reseller/wallets')}"><i class="fa fa-dashboard"></i> Main Dashboard / All Transactions</a></li>
+                                <li><a href="{Text::url('reseller/wallets')}&amp;gateway=bkash_personal">bKash Personal</a></li>
+                                <li><a href="{Text::url('reseller/wallets')}&amp;gateway=bkash_merchant">bKash Merchant</a></li>
+                                <li><a href="{Text::url('reseller/wallets')}&amp;gateway=nagad">Nagad</a></li>
+                                <li><a href="{Text::url('reseller/wallets')}&amp;gateway=rocket">Rocket</a></li>
+                            </ul>
+                        </li>
+                        <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i><span>Global Notification Templates</span></a></li>
                     {/if}
                     {if $_admin['user_type'] neq 'Agent'}
                     <li {if $_system_menu eq 'customers' }class="active" {/if}>
