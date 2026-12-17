@@ -1,159 +1,142 @@
-# Phase 0 — Baseline audit (preliminary; staging gate not passed)
+# Phase 0 — Baseline audit (reconciled; staging gate not passed)
 
 **Audit date:** 2026-12-18 (+06)
-**Scope:** read-only review of repository history/source and local test prerequisites.
-**Feature changes:** none. No migration, deployment, live database operation, or production mutation was performed.
-**Audit branch:** `audit/phase0-baseline-2026-12-18`, based on Panel `master` at `7b077745ae75694102853a0aa3b66c545507d7c8`.
-**Status:** **BLOCKED / INCOMPLETE**. This report is not production approval and does not authorize Phase 1.
+**Scope:** documentation-only reconciliation of branch inventory, source evidence, and test environment.
+**Feature/code changes:** none. No migrations, live deployment, production data, or service settings were changed. No branch was merged, rebased, force-pushed, or overwritten.
+**Audit branch:** `audit/phase0-baseline-2026-12-18`, based on Panel `origin/master` at `7b077745ae75694102853a0aa3b66c545507d7c8`.
+**Status:** **BLOCKED / INCOMPLETE**. This is not production approval and does not authorize Phase 1.
 
-## 1. Branch decision
+## 1. Canonical branch decisions
 
-### Panel
+- Panel base: `origin/master`, version `v1.1.28`. Do not use stale `main` or `next-release` as the production base.
+- Android base: `origin/main`. `origin/fix/outbox-and-ci` is an ancestor of main, not the base.
+- Android tag discrepancy: the local tag refs show `origin/main` at `v0.1.12+13`; `v0.1.9+10` exists but is an older tag. The user-supplied “latest tag v0.1.9+10” note does not match the fetched repository refs. The canonical branch SHA remains `f85278b5809dd8188a36eea11f511292c20a208e`.
+- Review-only security work was not merged:
+  - `fix/security-audit-2026-12` / PR #22 work has five unique commits relative to master: `6301e13`, `7ba839b`, `f5c9d01`, `29d49a7`, `7e8959b`.
+  - PR #23 commit `e6c291caf8a4337eba42ce6424611bcb270ffc55` is already reachable from `origin/master`; no additional merge was performed. Confirm PR #23's live GitHub state if needed.
+  - `arivo-rebrand` has three unique commits: `8f50a4c`, `806ee57`, `5de8e0a` (2026-09-27/28). Not merged during this audit.
+- The production deployment SHA remains unconfirmed. A development branch does not establish the deployed site-specific tree.
 
-- Development base: `master`, HEAD `7b077745ae75694102853a0aa3b66c545507d7c8` (2026-12-18 03:00:58 +06); `version.json` is `v1.1.28`.
-- `main` is 32 commits behind master and contributes no unique commits. Do not use it as a base.
-- `next-release` is divergent: 66 commits behind master and one unique merge commit (`5f5fe4d`). Its readiness document was read. It is a historical release candidate, not a merge target.
-- Reviewed branch divergence (unique commits relative to master):
-  - `fix/security-audit-2026-12`: 5 unique commits; 32 behind. Includes security hardening, CSRF/session/password/RADIUS work and removal of the old radius backup endpoint. Not merged; requires individual review against current master before cherry-picking.
-  - `fix/autorecharge-reliability`: 1 unique commit; 71 behind. Adds safer ambiguous customer matching and retry boundaries plus tests. Not merged; the patch references an external production-only payment-claim integration and must be adapted/reviewed, not blindly merged.
-  - `next-release`: one unique merge commit; 66 behind. Not merged.
-  - `bkash`, `bkash-and-nogod`, `reseller-management&rocket-integration`, `feature/mobile-foundation`, `feature/monthly-bandwidth-usage`, `feature/github-managed-mobile-updates-20260924`, `fix/restore-mobile-work`, `fix/admin-profit-columns`, `fix/admin-profit-history`, `fix/reseller-history-snapshot`, `fix/settlement-history-header`, and `fix/security-hardening`: no unique commits relative to master in the fetched refs; these are historical ancestors or contain no branch-only commits.
-- Local Panel checkout was clean before this audit and matched `origin/master`.
-- **Production branch/commit is not confirmed.** The readiness report explicitly describes a site-specific deployed tree. The live tree's `git rev-parse HEAD` (or equivalent source fingerprint) was not available. Owner confirmation is required before calling any branch the production branch.
+Full commit-by-commit inventory and changed-file lists: [`docs/audit/feature-inventory.md`](feature-inventory.md).
 
-### Android
+## 2. Corrected gap matrix
 
-- Selected current development base: `main`, HEAD `f85278b5809dd8188a36eea11f511292c20a208e` (2026-12-18); tag `v0.1.12+13`.
-- `fix/outbox-and-ci` at `33a1c1c` is an ancestor of main and 13 commits behind; it has no commits absent from main. Main adds device/installation binding, current SPKI pin rotation, signed update verification, local retention, retry/outbox hardening, and tests. Use `main`, not `fix/outbox-and-ci`.
-- Local Android checkout was clean before this audit and matched `origin/main`.
+“Partial” and “Missing” describe source findings only; they are not staging acceptance results.
 
-## 2. Gap matrix
-
-Status means source-level evidence only unless a test or staging run is explicitly recorded. **Unverified is not a pass.**
-
-### Existing panel features (brief §3.1)
-
-| Item | Status | Evidence / finding |
+| Item | Corrected status | Evidence / finding |
 |---|---|---|
-| Reseller dashboard summaries | Partial | `ui/ui/admin/reseller/dashboard.tpl` exists; controller `system/controllers/reseller.php`. Complete metric coverage (expiry buckets, reserved/available wallet, bonus history, gateways, SMS/WhatsApp, monthly/lifetime reports) not validated against a restored database or screenshots. |
-| Admin dashboard summaries and queue monitor | Unverified | Relevant controllers/templates exist, but all required admin dashboard summaries and pending/failed queue states were not proven. |
-| Reseller customer add/edit/update | Partial | `system/controllers/reseller.php:143-228`; edit/update routes exist. Ownership and editable/locked field policy require route-level tests; no owner-isolation test baseline was run. |
-| Admin-assigned package / Admin price policy | Partial | `customer-recharge` exists around `reseller.php:233`; legacy reseller package/earning schema remains in `system/reseller/migration.sql:34-74`. Need prove every reseller route/API cannot create or re-price packages. |
-| No new reseller profit on package recharge; legacy shown separately | Unverified | `ResellerProfit.php`, balance/profit reporting and legacy earnings tables exist. No complete snapshot/report test was run. |
-| Top-up bonus configurable; default 0% | **Partial / policy conflict** | Configurable per reseller in `reseller.php:366-369,483`; wallet applies `topup_bonus_percent` in `ResellerWallet.php:67,114,203`. But `system/updates.json:220` adds the column with **DEFAULT 50.00**, conflicting with required 0%. Do not run or alter live data until the owner-approved correction/rollout is prepared. |
-| Customer↔reseller wallet mirroring | Partial | `ResellerCustomerWallet.php:8-92` uses transaction, lock, operation key, row locks, available-balance and customer-balance checks. End-to-end parallel/idempotency/owner-isolation tests remain unverified. |
-| Expiry extension | Partial | `ResellerExpiryExtension.php:30-127` uses operation key, customer lock, records before/after expiry and moves uncertain outcomes to `review`. Router/RADIUS failure recovery and complete audit/wallet-before-after fields were not proven. |
-| Notification templates | Partial | `ResellerNotificationTemplates.php` and template UI exist. Required category coverage and OTP/password exclusion were not verified. |
-| Durable recharge outbox | Partial | `RechargeOutbox.php:3-123` implements provisioning/provisioned/completed/manual_review and a 30-minute stale sweep. Worker crash/replay, max attempts/dead-letter and monitoring behavior need tests. |
-| SMS gateway API | Partial | `sms-gateway-api.php:70-102,114-187,190-225`: device owner lookup, installation binding via auth helper, duplicate lookup, GET_LOCK rate serialization, 3-minute leases and status route exist. Retry cooldown/max-attempt semantics and all owner cases remain unverified; current query includes failed rows without an evident 10-minute cooldown. |
-| Legacy payment webhooks removed | Partial | `autorecharge/` contains only `autorecharge.php`, `db_check.php`, `migration.sql`; no bKash/Nagad webhook PHP files are tracked on master. Old paths should naturally 404 if no rewrite maps them, but there is no demonstrated 410 handler or attempt audit. Nginx routing must be tested on staging. |
-| Mobile API/auth | Unverified | `mobile-api.php` and `system/mobile/*` exist. Refresh-token reuse protection, account-disabled checks on every action and login rate limiting were not exhaustively verified by tests. |
+| Reseller dashboard summaries | Partial | `ui/ui/admin/reseller/dashboard.tpl`, `system/controllers/reseller.php`; complete metric coverage and screenshots remain unverified. |
+| Admin dashboard summaries / queue monitor | Unverified | Relevant controllers/templates exist; full metric and queue-state coverage not proven. |
+| Reseller customer add/edit/update | Partial | `system/controllers/reseller.php:143-228`; ownership and locked fields require route tests. |
+| Admin-assigned package / Admin price | Partial | `reseller/customer-recharge` exists; all write paths and assigned-only listing need tests. |
+| No new reseller profit; legacy shown separately | Unverified | Profit/report classes exist; no snapshot/report acceptance test run. |
+| Top-up bonus default | Partial / policy conflict | `system/updates.json:220` sets DEFAULT 50.00; policy default is 0%. Do not change until owner confirms and rollout is designed. |
+| Customer↔reseller wallet mirroring | Partial | `ResellerCustomerWallet.php` has transaction, row-lock, operation-key and balance checks; end-to-end concurrency/isolation tests not run. |
+| Expiry extension | Partial | `ResellerExpiryExtension.php` has idempotency and review state; router/RADIUS failure recovery needs staging proof. |
+| Notification templates | Partial | `ResellerNotificationTemplates.php` supports owner templates and SMS/WhatsApp channels; complete categories and secret exclusion not tested. |
+| Durable recharge outbox | Partial | `RechargeOutbox.php` has provisioning/provisioned/completed/manual_review; worker replay and stale sweep not tested. |
+| SMS gateway API | Partial | Device owner, installation binding, incoming dedupe, sender allowlist and outbox lease exist; cooldown/max-attempt/retry acceptance not complete. |
+| Legacy webhook retirement | Partial | Current master tree has no `autorecharge/bkash.php`, `bkash_merchant.php`, or `nogad.php`; old URLs' 410/404 and audit behavior remain unverified. |
+| Mobile API/auth | Partial / unverified | Auth/session code and tests exist; every-action disabled-account checks and rate limiting need full test coverage. |
+| WhatsApp per-message owner metadata | Partial | PHP `Message::sendWhatsapp()` carries `source_type`/`reseller_id` in its internal request and PHP `tbl_message_logs`; Node message schema/repository does not persist/filter owner fields. |
+| Receiver-number placeholders | **Partial** | Resolver exists; SMS/WhatsApp dispatch, invoice and expiry reminders use it through owner context. Separate payment reminder and manual WhatsApp path are not fully covered; see §3. |
+| Payment dashboard parity | Partial | Dedicated bKash/Nagad/Rocket reseller dashboard commits are present; exact same menu and All Transactions parity across both roles not proven. |
+| Reseller SMS/WhatsApp log scoping | Partial | SMS queue owner filter exists; WhatsApp cannot be owner-scoped until message ownership is stored. |
+| Handshake v2 | Partial | Existing `device_owner_type` and `device_owner_label` are present. `api_version: 2` and requested pending/status/version fields are missing. |
+| Heartbeat setting UI | Working at source level | `settings.php` clamps 1–1440 and handshake returns configured interval; browser/UI propagation not staged. |
+| Audit categories / append-only tables | Missing / Partial | Existing logs/audit tables cover some events, not full required category/append-only contract. |
+| Ledger reconciliation view | Missing | No verified view/test found. |
+| Bulk customer operations | Partial | `bulk-assign` and `ownership-bulk` routes exist; cross-reseller isolation needs tests. |
+| Reseller feature restoration checklist | Partial | Several screens/routes exist; full ownership and functionality matrix not accepted. |
 
-### Known gaps / required additions (brief §3.2)
+## 3. Corrected PR #24 findings
 
-| Item | Status | Evidence / finding |
+### 3.1 Receiver placeholders — Partial (previous “Missing” was wrong)
+
+`system/autoload/ResellerNotificationTemplates.php:46-66` implements the four required receiver tokens:
+- `[[bkash_personal_receiver]]`
+- `[[bkash_merchant_receiver]]`
+- `[[nagad_receiver]]`
+- `[[rocket_receiver]]`
+
+It selects reseller receiver numbers from `tbl_reseller_gateway_configs` for the supplied reseller ID, or admin receiver numbers from `tbl_autopayment_gateway_settings` for admin-owned customers. Missing reseller configuration does not fall back to another owner. Unknown tokens remain unchanged.
+
+Channel/flow coverage:
+- SMS: `Message::sendSMS` calls resolver (`system/autoload/Message.php:62-71`).
+- WhatsApp: `Message::sendWhatsapp` calls resolver (`Message.php:161-170`).
+- Paid invoice: `Message::sendInvoice` uses owner-specific invoice template and sends with `customerOwnershipContext` (`Message.php:430-483`).
+- Balance invoice: `Package.php:609-634,677-700` sends through SMS/WhatsApp with owner context.
+- Expiry reminders: `cron_reminder.php:52-84` chooses owner template; package notification dispatches through the owner-context send path.
+- Separate pending-payment reminder: no dedicated template/dispatch path confirmed; not marked Working.
+- Manual message controller's direct WhatsApp call does not pass customer ownership context; that path is not proven owner-aware.
+- Template preview rendering and unknown-placeholder warning logging were not found.
+
+Overall status remains **Partial**, not Missing or fully Working.
+
+### 3.2 Handshake — Partial
+
+Existing handshake response already includes `device_owner_type` and `device_owner_label` in `sms-gateway-api.php`. Missing v2 behavior: explicit `api_version: 2` gating, pending incoming count, failed message count, last successful sync, app version, and API version negotiation. Existing v1 response remains the only verified payload.
+
+### 3.3 WhatsApp ownership — Partial; durable Node ownership is missing
+
+The PHP layer does carry owner context:
+- `system/autoload/Message.php:164-169` derives `source_type` and `reseller_id` and resolves receiver placeholders.
+- `Message.php:186-187` passes `source_type` and `reseller_id` in the request body to the bundled Node service (and the legacy HTTPS path); `Message.php:197-201,234-237` writes those values to PHP `tbl_message_logs` through `logMessage()`.
+- `Message.php:518-528` persists `source_type` and `reseller_id` in PHP message-log rows.
+
+However, the Node layer does not persist or filter those fields:
+- `services/whatsapp/src/db/database.js` message schema has no `owner_type`, `owner_id`, or `reseller_id` columns.
+- `services/whatsapp/src/services/message-repository.js` INSERT/SELECT/list/count paths do not accept, persist, or filter owner metadata.
+- `system/controllers/whatsapp.php` reads the Node `/api/messages?limit=25` endpoint without an owner filter; the shared session/admin log view is not reseller-scoped by this code.
+
+Thus PHP transport/log metadata exists, but the required durable per-message owner metadata and Node-side tenant filtering are not implemented. `api_key_id` is not an owner ID. Status: **Partial** (required Node persistence/isolation remains missing).
+
+### 3.4 Top-up bonus default
+
+`system/updates.json:220` currently adds `topup_bonus_percent DECIMAL(7,2) NOT NULL DEFAULT 50.00`. Required policy default is 0%. This remains a recorded migration conflict only; no change was made.
+
+### 3.5 Destructive migration classification
+
+| Line | Statement | Class | Reconciliation |
+|---|---|---|---|
+| 22 | `DROP TABLE tbl_language` (`2023.9.5`) | (b) Not required by webhook removal | Remove from any unapplied migration path; verify historical applied state first. |
+| 67 | `DROP TABLE IF EXISTS tbl_customers_meta` (`2024.2.20.1`) | (b) Not required by webhook removal | Potential customer metadata loss; remove from unapplied path and preserve/verify data. |
+| 115 | Drop `tbl_plans.pool_expired` and `list_expired` (`2024.6.11`) | (c) Needs non-destructive alternative | Archive/copy values or retain columns until a proven mapping to `plan_expired` is complete. |
+| 265 | Drop `tbl_reseller_wallet_admin_webhook_tokens` | (b) Not required; must be removed from unapplied path | Brief says retire UI/config but keep DB rows. |
+| 266 | Drop `tbl_reseller_wallet_webhook_events` | (c) Archive/rename alternative required | Preserve historical webhook event/audit rows. |
+| 267 | Drop `tbl_resellers.wallet_webhook_token_hash` | (b) Not required; must be removed from unapplied path | UI/config retirement does not authorize dropping stored values. |
+| 268 | Drop `webhook_token` and `webhook_token_required` from `tbl_autopayment_gateway_settings` | (b) Not required; must be removed from unapplied path | Keep DB rows/columns per brief; retire behavior/UI separately. |
+| 269 | Delete `tbl_appconfig.auto_payment_sms_secret` | (b) Not required as a migration delete | Retire/rotate secret through separately approved secret procedure; no migration row deletion. |
+
+No destructive SQL was run or changed.
+
+## 4. Test status (report only)
+
+| Command | Result | Exact error/output |
 |---|---|---|
-| WhatsApp per-message owner metadata | **Missing** | `services/whatsapp/src/db/database.js:25-38` creates `messages` without owner fields; `message-repository.js:12-36` inserts/selects by API key/status only. Shared session exists, but admin/reseller ownership is not persisted in the message repository. |
-| Receiver-number placeholders | **Missing** | `system/controllers/message.php:73-90` resolves name/user/phone/company/payment_link only. No resolver for the four required receiver placeholders was found. |
-| Admin/reseller payment dashboard parity | Partial | Admin payment list/audit templates exist in `ui/ui/admin/paymentgateway/`; reseller wallet gateway views exist. Full same-menu parity including Rocket history and All Transactions was not established. |
-| Reseller SMS/WhatsApp log scoping | Partial | `reseller.php:35-47` applies server-side device-owner filtering to reseller SMS queue. WhatsApp message repository has no owner field, so owner-scoped WhatsApp history cannot be established. |
-| Handshake v2 | **Missing** | `sms-gateway-api.php:102` returns v1 fields (server time, interval, outgoing/incoming counts, senders, owner display); no api_version-gated v2 payload was found. |
-| Heartbeat setting UI | Working (source-level) | `system/controllers/settings.php:57-59,108-112` clamps 1–1440 and persists the setting; handshake reads it at `sms-gateway-api.php:75-76`. UI/browser verification still pending. |
-| Audit categories / append-only audit | Missing / Partial | Existing reseller activity, SMS payment audit and WhatsApp logs exist, but the required unified category coverage and append-only enforcement/test are not present as verified. |
-| Ledger reconciliation view | Missing | No reconciliation view/test was found in the audited routes/templates. |
-| Bulk customer operations | Partial | `reseller.php:497-503` contains `bulk-assign` and `ownership-bulk`; owner isolation and preview/confirm behavior need explicit tests. |
-| Reseller feature restoration checklist | Partial | Customer, wallet, settlements, templates, invoice, SMS queue and dashboard code exists. Full scope (dues, reports/export, support, login security, bandwidth/live PPPoE, assigned-only package list) and ownership for each route remains unverified. |
+| `php tests/security/security_hardening_test.php` | PASS | `PASS: panel security regression checks` (exit 0). |
+| `vendor/bin/phpunit --configuration phpunit.xml.dist` | Not run — environment gap | `/bin/bash: line 1: vendor/bin/phpunit: No such file or directory` |
+| `./vendor/bin/phpunit --configuration phpunit.xml.dist` | Not run — environment gap | `/bin/bash: line 1: ./vendor/bin/phpunit: No such file or directory` |
+| `phpunit --configuration phpunit.xml.dist` | Not run — environment gap | `/bin/bash: line 1: phpunit: command not found` |
+| `./gradlew testDebugUnitTest --no-daemon` | Not run — environment gap, not Kotlin test failure | `Could not determine the dependencies of task ':app:testDebugUnitTest'. > SDK location not found. Define a valid SDK location with an ANDROID_HOME environment variable or by setting the sdk.dir path in your project's local properties file at '/home/mahin-linux/jm-sms-gateway-android/local.properties'.` (exit 1). `ANDROID_HOME`/`ANDROID_SDK_ROOT` unset; `local.properties` absent. |
 
-### Android (brief §6)
+PHP CLI is 8.5.9. JDK 17 and Gradle 8.14.8 are present; Android SDK is not. No PHPUnit/Android unit-test code failure was observed because those suites did not start. No staging integration, schema dump, backup/restore, Nginx validation or screenshot tests were run.
 
-| Item | Status | Evidence / finding |
-|---|---|---|
-| Durable outgoing outbox/status retry | Partial | `GatewayStore.kt:217-284` persists statuses and unreported status rows; `GatewaySyncWorker.kt:89` reports then marks reported only after successful HTTP call. Existing reliability tests cover several state transitions, but reboot/offline end-to-end tests were not run. |
-| Incoming save-before-upload/dedupe | Partial | `GatewayStore.kt:15,53,138-144`; `IncomingSmsWorker.kt:15`; worker only marks accepted IDs uploaded. Server key is device/local_id/received_at_ms in `sms-gateway-api.php:114-128`. Offline/restart test not executed. |
-| Installation ID / device token | Implemented in source; migration unverified | `GatewayConfig.kt`, `GatewaySyncWorker.kt:78`, and `docs/API-CONTRACT.md` describe installation binding and Bearer token. Legacy install migration needs device-backed tests. |
-| Heartbeat reschedule / reboot | Partial | `GatewaySyncWorker.kt:36-38,54-56`; `BootReceiver.kt:5-10`; `GatewaySyncScheduler.kt:7-25`. Scheduler uses `APPEND_OR_REPLACE`; behavior when a server interval changes while an older delayed work item is queued needs a deterministic test. |
-| Handshake v2 client fields | Missing | Current worker reads existing heartbeat/sender/owner fields; app version and pending local counts are not sent as v2 fields. |
-| SPKI pinning | Implemented in source; rotation documentation missing | `CertificatePins.kt:6-30`, `GatewaySyncWorker.kt:59-80`; API contract documents SPKI and legacy migration. No dedicated pin-rotation procedure was found in `docs/`. |
-| Signed GitHub update flow | Implemented in source; runtime test unverified | `GitHubUpdateWorker.kt:50`, `UpdateSignatureVerifier.kt`, existing verifier test. Do not weaken it. |
-| UI/navigation/theme/SIM/list parity | Unverified | MainActivity and existing UI code present; no device/emulator screenshots or visual comparison were possible. |
-| Required tests | Partial | Existing tests: CertificatePinsTest, GatewayStoreReliabilityTest, UpdateSignatureVerifierTest. Required offline/reboot/restart/duplicate-upload cases are not all explicitly covered by the visible test names. |
+## 5. Open blockers
 
-## 3. Schema and migration snapshot
+1. Production deployed SHA/tree is unknown.
+2. Isolated staging host and sanitized production-like database/site backup are unavailable in this audit.
+3. Actual migration-applied state/schema snapshot is unknown.
+4. Destructive statements and 50% top-up default conflict with the data/policy requirements.
+5. PHPUnit and Android SDK are missing from the audit workstation.
+6. Live Nginx rules and installer guard were not tested on staging.
+7. Historic public Git exposure review and credential-rotation ownership remain unconfirmed.
 
-### Environment limitation
+## 6. Questions for owner
 
-No local `config.php`, `.env`, running Docker stack, staging database credentials, or authorized database connection was present in the inspected checkout. Therefore **no live/staging schema dump was taken**, no table row counts were queried, and the set/order of migrations actually applied in production is unknown. The following is a source-DDL inventory, not a production schema snapshot.
+1. What exact commit SHA is currently deployed on production?
+2. Is an isolated staging server and sanitized production-like database available?
+3. Confirm that the top-up bonus default should be 0%.
+4. May webhook tables be dropped, or must they be archived first?
 
-### Source-declared tables in scope
-
-- **Reseller wallets/payments:** `tbl_resellers`, `tbl_reseller_wallets`, `tbl_reseller_wallet_transactions`, `tbl_reseller_topup_requests`, `tbl_reseller_customer_payments`, `tbl_reseller_gateway_configs`, `tbl_reseller_wallet_admin_webhook_tokens`, `tbl_reseller_wallet_webhook_events`, `tbl_reseller_wallet_payment_events`, `tbl_reseller_customer_wallet_ledger`, `tbl_reseller_earnings`, `tbl_reseller_settlements`, `tbl_reseller_debts`, `tbl_reseller_balance_history`.
-- **Expiry/recharge:** `tbl_reseller_expiry_extension_operations`, `tbl_recharge_provisioning_outbox`, `tbl_user_recharges`, `tbl_autorecharge_receipts`.
-- **SMS/devices:** `tbl_sms_gateway_devices`, `tbl_sms_gateway_inbox`, `tbl_sms_gateway_outbox`, `tbl_sms_gateway_payment_audit`, `tbl_mobile_payment_receipts`.
-- **Mobile/payment collections:** `tbl_mobile_auth_sessions`, `tbl_mobile_auth_attempts`, `tbl_mobile_payment_collections`, `tbl_mobile_admin_recharge_requests`, `tbl_mobile_admin_recharge_idempotency`, `tbl_mobile_push_tokens`, `tbl_mobile_app_notifications`, `tbl_mobile_support_tickets`, `tbl_mobile_support_events`, `tbl_mobile_support_notifications`, `tbl_mobile_radius_speed_state`, `tbl_mobile_radius_speed_peaks`.
-- **Logs/templates:** `tbl_reseller_activity_logs`, `tbl_reseller_notification_templates`, `tbl_sms_gateway_payment_audit`.
-- **WhatsApp SQLite:** `messages`, `logs`, `api_keys`, `settings`, `whatsapp_auth` in `services/whatsapp/src/db/database.js`. Message rows currently have no owner columns.
-
-### Migration files / source order and safety notes
-
-- Versioned updates in `system/updates.json`: 2025.11.17; 2026.9.27; 2026.12.17.1; 2026.12.18.1 through 2026.12.18.11. Applied state is unknown.
-- Standalone SQL files found: `autorecharge/migration.sql`; `system/reseller/migration.sql`; `system/mobile/migration.sql`; `system/mobile/admin-recharge-migration.sql`; `system/mobile/admin-recharge-idempotency-migration.sql`; `system/mobile/push-migration.sql`; `system/mobile/support-tickets-migration.sql`; `system/mobile/traffic-peaks-migration.sql`.
-- Many CREATE TABLE / ADD COLUMN statements use `IF NOT EXISTS`; this does **not** make every file fully idempotent. `autorecharge/migration.sql:22-24` uses ALTER/MODIFY. `system/reseller/migration.sql:125-127,168-169` uses MODIFY statements. `system/updates.json:217` has an ADD COLUMN without IF NOT EXISTS. The two admin-recharge migration files define overlapping tables with different column layouts; do not apply both without reconciling the intended schema.
-- **Critical data-safety conflict:** `system/updates.json:264-269` contains DROP TABLE, DROP COLUMN and DELETE statements in update `2026.12.18.10`. This violates the task's non-negotiable no-delete migration rule. It was not run. No rollback SQL files were found alongside the listed migration files.
-- **Policy conflict:** `system/updates.json:220` defaults top-up bonus to 50.00, not the required 0.00.
-- No migration was executed during this audit.
-
-## 4. Test baseline
-
-| Suite | Result |
-|---|---|
-| Panel PHPUnit (`phpunit.xml.dist`) | **Blocked:** neither `vendor/bin/phpunit` nor global `phpunit` is installed in the local checkout. PHP CLI is 8.5.9. |
-| Panel standalone security regression | **PASS:** `php tests/security/security_hardening_test.php` → “PASS: panel security regression checks”. |
-| Android `./gradlew testDebugUnitTest --no-daemon` | **Blocked:** Android SDK location missing; no `ANDROID_HOME` or `local.properties` SDK path. JDK 17 and Gradle wrapper 8.14.8 are present. |
-| Android assembleDebug | Not run; same SDK prerequisite is missing. |
-| Staging integration/payment/RouterOS tests | Not run; no staging environment/database or sandbox credentials supplied. |
-| UI screenshot parity | Not run; no staging login/database or emulator available. |
-
-Do not interpret blocked suites as passing.
-
-## 5. Backup / restore drill
-
-**Not performed.** No authorized staging database, production-like DB snapshot, site archive, or restore target was available. No production or customer data was accessed or changed. The 2026-09-27 readiness document describes a previous restore exercise on its then-current release-candidate stack, but it does not prove the current master/live site can be restored.
-
-Required before Phase 0 can pass:
-1. Owner identifies the live deployment commit/tree and approves read-only inspection.
-2. Provide/authorize a staging host and production-like sanitized database + site files, or the owner performs the backup and supplies the restore target.
-3. Dump schema and data, record hashes/counts, restore to isolated staging, and verify table/ledger/customer counts and selected checksums.
-4. Record backup paths, retention, encryption, and rollback operator. Do not expose secrets in the report.
-
-## 6. Security review
-
-- `deploy/security/nginx-panel-deny.conf` exists and denies installer paths, sensitive extensions, config, internal directories and legacy `radius_backup.php`. It is a repository template; no staging Nginx config was available and `nginx -t` was not run.
-- Installer guard exists at `install/_release_guard.php:5-20`; it checks root and parent `config.php`. Guard execution tests were not run.
-- Current master has no tracked bKash/Nagad/Rocket webhook PHP files under `autorecharge/`. Legacy URL 404 behavior and request logging remain unverified; the Nginx sample's comment still describes webhook endpoints as accessible behind secret verification.
-- Payment ingest has sender allowlists, a unique receipt reservation and owner-based admin/reseller credit routing (`system/mobile/sms-payment-ingest.php:13-39,116-184`). Rocket is included as a candidate sender/method but has no parser branch in `jm_sms_parse_payment`; it therefore cannot parse/credit via this parser and should remain history-only until a real redacted sample is approved.
-- Incoming SMS content is stored and processed; do not log or expose full SMS bodies, sender values, transaction IDs or references in operational logs/screenshots. `autorecharge_log` redacts Sender/Ref values (`autorecharge/autorecharge.php:10-20`). WhatsApp logger redacts API key/auth/token/QR paths (`services/whatsapp/src/logger.js:11-22`), but full-message and recipient redaction/rotation still need review.
-- Readiness document identifies historic public Git commits containing payment/SMS logs and possible secrets. This is an outstanding incident-response blocker. Authorized history review and credential rotation are owner-controlled; no force-push or secret rotation was performed.
-- `install/radius.sql` must not be run on production.
-- **Critical:** migration `2026.12.18.10` deletes existing webhook token tables/config and drops columns. It is unsafe under this brief and must be replaced with a non-destructive retirement approach before any migration path can be approved.
-- **Critical:** current default top-up bonus of 50% conflicts with required 0%; do not assume this is safe for existing reseller wallets.
-- No secrets, tokens, passwords, OTPs, or runtime logs were copied into this report.
-
-## 7. Phase 0 exit blockers
-
-1. Live production commit/tree and production DB identity not confirmed by owner.
-2. No staging environment or production-like database/site archive; backup/restore drill and schema snapshot incomplete.
-3. PHP PHPUnit and Android Gradle test suites could not run due missing PHPUnit and Android SDK.
-4. Current migration stream contains destructive DROP/DELETE statements and non-idempotent MODIFY/ADD statements; no rollback files were found.
-5. Top-up bonus migration default is 50%, not the required 0%.
-6. Live Nginx rules and installer guard not validated with `nginx -t`/HTTP probes on staging.
-7. Historic public Git exposure incident review/credential rotation remains outstanding.
-8. Android visual parity and restart/reboot/offline acceptance tests remain unverified.
-
-## 8. Required owner inputs to finish Phase 0
-
-- Confirm the live server's deployed commit SHA or authorize a read-only command to capture it; also confirm which site-specific directory/database is the live deployment.
-- Provide/authorize isolated staging access and a sanitized production-like DB + site backup/restore target. Do not send passwords or tokens in chat; use the approved secret channel.
-- Make PHPUnit 11.5 available in the local test environment and provide an Android SDK installation path (or an authorized build runner).
-- Confirm who will conduct the historic Git exposure review and credential rotation, and record rotated credential categories only (never values).
-
-**No Phase 1 work should begin until these blockers are resolved, the report is updated with actual schema/restore/test evidence, and the owner accepts the Phase 0 baseline.**
+**Phase 0 remains blocked. No Phase 1 work should start until the owner questions and staging/test/restore blockers are resolved.**
