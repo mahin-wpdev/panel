@@ -12,6 +12,21 @@ $ui->assign('_title',$isReseller?'Reseller Dashboard':'Reseller Management');
 $ui->assign('_system_menu','reseller');
 $ui->assign('_admin',$admin);
 $action=$routes[1] ?? 'list';
+if($action==='whatsapp-log'){
+    if(!$isReseller)_alert('This log is available to resellers. Admins use Logs > Message Log.','danger','dashboard');
+    $waProfile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
+    if(!$waProfile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
+    $waRows=ORM::for_table('tbl_message_logs')
+        ->where('source_type','reseller')
+        ->where('reseller_id',(int)$waProfile['id'])
+        ->where_like('message_type','%WhatsApp%')
+        ->order_by_desc('id')->limit(100)->find_array();
+    $ui->assign('is_reseller_view',true);
+    $ui->assign('reseller_screen','whatsapp-log');
+    $ui->assign('profile',$waProfile);
+    $ui->assign('wa_logs',$waRows);
+    $ui->display('admin/reseller/whatsapp-log.tpl');return;
+}
 
 if($isReseller){
     $profile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();

@@ -89,5 +89,8 @@ export const createDatabase = file => {
   db.pragma('busy_timeout = 5000')
   db.exec(schema)
   addColumnIfMissing(db, 'messages', 'message_json', 'TEXT')
+  addColumnIfMissing(db, 'messages', 'owner_type', "TEXT NOT NULL DEFAULT 'admin'")
+  addColumnIfMissing(db, 'messages', 'owner_reseller_id', 'INTEGER NULL')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_owner ON messages(owner_type, owner_reseller_id, created_at)')
   return db
 }

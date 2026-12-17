@@ -259,14 +259,14 @@ export class WhatsAppService {
     return result.jid || jid
   }
 
-  async send({ to, type, content, payload, apiKeyId }) {
+  async send({ to, type, content, payload, apiKeyId, owner = null }) {
     await this.ensureConnected()
     const limit = this.cfg.dailySendLimit ?? 0
     if (limit > 0 && this.sentToday() >= limit) {
       throw new AppError(429, 'DAILY_LIMIT_REACHED', `Daily send limit (${limit}) reached — protects the number from bans; resets at midnight UTC. Raise DAILY_SEND_LIMIT in .env if needed.`)
     }
     const recipient = await this.resolveRecipient(to)
-    const record = this.messages.create({ recipient, type, payload, apiKeyId })
+    const record = this.messages.create({ recipient, type, payload, apiKeyId, owner })
     const queuedBehind = this.queue.size + this.queue.pending
 
     const markFailed = error => {

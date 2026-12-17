@@ -20,9 +20,18 @@ const boolFromForm = z.preprocess(value => {
   return false
 }, z.boolean())
 
+const ownerFields = {
+  source_type: z.enum(['admin', 'reseller']).optional().default('admin'),
+  reseller_id: z.union([z.null(), z.coerce.number().int().positive()]).optional().nullable()
+}
+
 const textSchema = z.object({
   to: recipient,
-  message: z.string().trim().min(1).max(4096)
+  message: z.string().trim().min(1).max(4096),
+  ...ownerFields
+}).refine(d => d.source_type !== 'reseller' || Number.isInteger(d.reseller_id), {
+  message: 'reseller_id is required when source_type is reseller',
+  path: ['reseller_id']
 })
 
 const imageSchema = z.object({
@@ -62,13 +71,14 @@ export const createMessagingRouter = (service, cfg) => {
   })
 
   router.post('/send-message', validate(textSchema), asyncHandler(async (req, res) => {
-    const { to, message } = req.body
+    const { to, message, source_type, reseller_id } = req.body
     const result = await service.send({
       to,
       type: 'text',
       content: { text: message },
       payload: { text: message },
-      apiKeyId: req.apiKey.id
+      apiKeyId: req.apiKey.id,
+      owner: { type: source_type, resellerId: source_type === 'reseller' ? reseller_id : null }
     })
     ok(res, result, 201)
   }))

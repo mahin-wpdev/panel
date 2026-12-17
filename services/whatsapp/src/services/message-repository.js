@@ -11,8 +11,8 @@ export class MessageRepository {
   constructor(db) {
     this.insert = db.prepare(`
       INSERT INTO messages
-        (id, recipient, type, payload_json, status, api_key_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)
+        (id, recipient, type, payload_json, status, api_key_id, created_at, updated_at, owner_type, owner_reseller_id)
+      VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)
     `)
     this.sent = db.prepare(`
       UPDATE messages SET wa_message_id = ?, message_json = ?, status = 'sent', updated_at = ?
@@ -25,13 +25,14 @@ export class MessageRepository {
     this.sinceCount = db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE created_at >= ? AND status != 'failed'`)
 
     // queue page: queued drains FIFO (ASC), history newest first (DESC)
-    const COLS = 'id, wa_message_id, recipient, type, payload_json, status, error, api_key_id, created_at, updated_at'
+    const COLS = 'id, wa_message_id, recipient, type, payload_json, status, error, api_key_id, created_at, updated_at, owner_type, owner_reseller_id'
     this.listQ = {
       all: db.prepare(`SELECT ${COLS} FROM messages ORDER BY created_at DESC LIMIT ?`),
       status: db.prepare(`SELECT ${COLS} FROM messages WHERE status = ? ORDER BY CASE WHEN status = 'queued' THEN created_at END ASC, created_at DESC LIMIT ?`),
       key: db.prepare(`SELECT ${COLS} FROM messages WHERE api_key_id = ? ORDER BY created_at DESC LIMIT ?`),
       keyStatus: db.prepare(`SELECT ${COLS} FROM messages WHERE api_key_id = ? AND status = ? ORDER BY CASE WHEN status = 'queued' THEN created_at END ASC, created_at DESC LIMIT ?`)
     }
+    this.listQ.owner = db.prepare(`SELECT ${COLS} FROM messages WHERE owner_type = 'reseller' AND owner_reseller_id = ? ORDER BY created_at DESC LIMIT ?`)
     this.countsAll = db.prepare('SELECT status, COUNT(*) AS n FROM messages GROUP BY status')
     this.countsKey = db.prepare('SELECT status, COUNT(*) AS n FROM messages WHERE api_key_id = ? GROUP BY status')
   }
@@ -44,8 +45,10 @@ export class MessageRepository {
     } catch { return '' }
   }
 
-  list({ status = null, apiKeyId = null, limit = 50 } = {}) {
-    const rows = apiKeyId
+  list({ status = null, apiKeyId = null, limit = 50, ownerResellerId = null } = {}) {
+    const rows = ownerResellerId !== null
+      ? this.listQ.owner.all(ownerResellerId, limit)
+      : apiKeyId
       ? (status ? this.listQ.keyStatus.all(apiKeyId, status, limit) : this.listQ.key.all(apiKeyId, limit))
       : (status ? this.listQ.status.all(status, limit) : this.listQ.all.all(limit))
     return rows.map(row => ({
@@ -56,6 +59,8 @@ export class MessageRepository {
       preview: this.preview(row),
       status: row.status,
       error: row.error,
+      ownerType: row.owner_type,
+      ownerResellerId: row.owner_reseller_id,
       createdAt: row.created_at,
       updatedAt: row.updated_at
     }))
@@ -66,10 +71,12 @@ export class MessageRepository {
     return Object.fromEntries(rows.map(row => [row.status, row.n]))
   }
 
-  create({ recipient, type, payload, apiKeyId }) {
+  create({ recipient, type, payload, apiKeyId, owner = null }) {
     const id = randomUUID()
     const now = new Date().toISOString()
-    this.insert.run(id, recipient, type, JSON.stringify(payload), apiKeyId === 'bootstrap' ? null : apiKeyId, now, now)
+    const ownerType = owner?.type === 'reseller' ? 'reseller' : 'admin'
+    const ownerResellerId = ownerType === 'reseller' ? Number(owner.resellerId) : null
+    this.insert.run(id, recipient, type, JSON.stringify(payload), apiKeyId === 'bootstrap' ? null : apiKeyId, now, now, ownerType, ownerResellerId)
     return { id, status: 'queued', createdAt: now }
   }
 
