@@ -94,7 +94,7 @@ EOT;
 
             //Send the message
             if ($via == 'sms' || $via == 'both') {
-                $smsSent = Message::sendSMS($c['phonenumber'], $message);
+                $smsSent = Message::sendSMS($c['phonenumber'], $message, Message::customerOwnershipContext($c));
             }
 
             if ($via == 'wa' || $via == 'both') {
@@ -329,7 +329,7 @@ EOT;
                 ];
             } else {
                 if ($via == 'sms' || $via == 'both') {
-                    if (Message::sendSMS($customer['phonenumber'], $currentMessage)) {
+                    if (Message::sendSMS($customer['phonenumber'], $currentMessage, Message::customerOwnershipContext($customer))) {
                         $totalSMSSent++;
                         $batchStatus[] = ['name' => $customer['fullname'], 'phone' => $customer['phonenumber'], 'status' => 'SMS Sent', 'message' => $currentMessage];
                     } else {
@@ -339,7 +339,7 @@ EOT;
                 }
 
                 if ($via == 'wa' || $via == 'both') {
-                    if (Message::sendWhatsapp($customer['phonenumber'], $currentMessage)) {
+                    if (Message::sendWhatsapp($customer['phonenumber'], $currentMessage, Message::customerOwnershipContext($customer))) {
                         $totalWhatsappSent++;
                         $batchStatus[] = ['name' => $customer['fullname'], 'phone' => $customer['phonenumber'], 'status' => 'WhatsApp Sent', 'message' => $currentMessage];
                     } else {
@@ -438,10 +438,10 @@ EOT;
                     // Check the message type and send accordingly
                     try {
                         if ($via === 'sms' || $via === 'all') {
-                            $messageSent = Message::sendSMS($customer['phonenumber'], $currentMessage);
+                            $messageSent = Message::sendSMS($customer['phonenumber'], $currentMessage, Message::customerOwnershipContext($customer));
                         }
                         if (!$messageSent && ($via === 'wa' || $via === 'all')) {
-                            $messageSent = Message::sendWhatsapp($customer['phonenumber'], $currentMessage);
+                            $messageSent = Message::sendWhatsapp($customer['phonenumber'], $currentMessage, Message::customerOwnershipContext($customer));
                         }
                         if (!$messageSent && ($via === 'inbox' || $via === 'all')) {
                             Message::addToInbox($customer['id'], $subject, $currentMessage, $form);
