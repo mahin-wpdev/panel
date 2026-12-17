@@ -1,12 +1,14 @@
 {include file="sections/header.tpl"}
 {if $wallet_last_ref}<div class="alert alert-success"><b>New payment reference:</b> <code>{$wallet_last_ref|escape}</code></div>{/if}
-<div class="btn-group" style="margin:10px 0">
-<a class="btn btn-default" href="{Text::url('reseller/wallet')}">Dashboard / All Transactions</a>
-<a class="btn btn-default" href="{Text::url('reseller/wallet')}&amp;gateway=bkash_personal">bKash Personal</a>
-<a class="btn btn-default" href="{Text::url('reseller/wallet')}&amp;gateway=bkash_merchant">bKash Merchant</a>
-<a class="btn btn-default" href="{Text::url('reseller/wallet')}&amp;gateway=nagad">Nagad</a>
-<a class="btn btn-default" href="{Text::url('reseller/wallet')}&amp;gateway=rocket">Rocket</a>
+<div class="box box-default"><div class="box-header"><h3 class="box-title"><i class="fa fa-dashboard"></i> Payment Dashboard</h3><span class="pull-right text-muted">{if $wallet_gateway_filter neq 'all'}Filtered: {$wallet_gateway_filter|escape}{else}All payment channels{/if}</span></div><div class="box-body">
+<div class="btn-group" style="margin:4px 0 12px;flex-wrap:wrap">
+<a class="btn {if $wallet_gateway_filter eq 'all'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet')}">Main Dashboard / All Transactions</a>
+<a class="btn {if $wallet_gateway_filter eq 'bkash_personal'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet')}&amp;gateway=bkash_personal">bKash Personal</a>
+<a class="btn {if $wallet_gateway_filter eq 'bkash_merchant'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet')}&amp;gateway=bkash_merchant">bKash Merchant</a>
+<a class="btn {if $wallet_gateway_filter eq 'nagad'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet')}&amp;gateway=nagad">Nagad</a>
+<a class="btn {if $wallet_gateway_filter eq 'rocket'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet')}&amp;gateway=rocket">Rocket</a>
 </div>
+</div></div>
 <div class="row">
 {foreach $gateway_options as $gw=>$label}
 <div class="col-sm-3"><div class="info-box"><span class="info-box-icon bg-aqua"><i class="fa fa-credit-card"></i></span><div class="info-box-content"><span class="info-box-text">{$label}</span><span class="info-box-number">{Lang::moneyFormat($gateway_summary[$gw]['success_amount']|default:0)}</span><small>Successful: {$gateway_summary[$gw]['success_count']|default:0} | Pending: {$gateway_summary[$gw]['pending_count']|default:0}</small></div></div></div>
