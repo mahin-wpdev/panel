@@ -15,11 +15,43 @@
  </div>
  <div class="col-md-5">
   <div class="box box-info"><div class="box-header"><h3 class="box-title"><i class="fa fa-comments"></i> Notification Templates</h3></div><div class="box-body"><p>SMS এবং WhatsApp message template নিজের মতো করে সেট করুন। Admin-এর default template-এর বদলে আপনার customer-দের জন্য আপনার template ব্যবহার হবে।</p><a class="btn btn-info btn-block" href="{Text::url('reseller/templates')}">Manage Custom SMS &amp; WhatsApp Templates</a></div></div>
-  <div class="box box-default"><div class="box-header"><h3 class="box-title"><i class="fa fa-mobile"></i> SMS Gateway Device</h3></div><div class="box-body">
-   {if $reseller_sms_issued_credential}<div class="alert alert-success"><b>New device credential — copy now</b><div class="form-group"><label>Device ID</label><input class="form-control" readonly value="{$reseller_sms_issued_credential.device_id|escape}" onclick="this.select()"></div><div class="form-group"><label>Bearer Token</label><input class="form-control" readonly value="{$reseller_sms_issued_credential.token|escape}" onclick="this.select()"></div><small>Update the JM SMS Gateway Android app with this token. It will not be displayed again.</small></div>{/if}
-   {if $reseller_sms_devices}
-   {foreach $reseller_sms_devices as $device}<div class="well well-sm"><b>{$device['label']|escape}</b><br><small>Device ID: <code>{$device['device_id']|escape}</code><br>Last seen: {$device['last_seen_at']|default:'Never'}<br>{if $device['is_enabled']}<span class="text-success">Enabled</span>{else}<span class="text-danger">Disabled</span>{/if}</small><form method="post" action="{Text::url('reseller/settings')}" style="margin-top:8px"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="rotate_device_id" value="{$device['id']}"><button class="btn btn-warning btn-xs" onclick="return confirm('Rotate this device token? The Android app must be updated immediately.');">Rotate Device Credential</button></form></div>{/foreach}
-   {else}<p class="text-muted">No Android SMS Gateway device is assigned to this reseller yet. Ask Admin to assign a device and issue its app credential.</p>{/if}<a class="btn btn-default btn-block" href="{Text::url('reseller/sms-queue')}">View SMS Queue</a></div></div>
+  <div class="box box-default">
+   <div class="box-header with-border"><h3 class="box-title"><i class="fa fa-mobile"></i> My SMS Gateway Devices &amp; Credentials</h3></div>
+   <div class="box-body">
+    <p class="text-muted">Here you can see every Android SMS Gateway device assigned to your reseller account. Existing bearer tokens are stored securely as hashes and cannot be viewed again. Rotate a credential to issue a new token.</p>
+    {if $reseller_sms_issued_credential}
+     <div class="alert alert-success">
+      <h4><i class="fa fa-check-circle"></i> New credential issued — copy now</h4>
+      <div class="form-group"><label>Device ID</label><input class="form-control" readonly value="{$reseller_sms_issued_credential.device_id|escape}" onclick="this.select()"></div>
+      <div class="form-group"><label>Bearer Token</label><input class="form-control" readonly value="{$reseller_sms_issued_credential.token|escape}" onclick="this.select()"></div>
+      <small>Paste this token into the JM SMS Gateway Android app. It will not be displayed again.</small>
+     </div>
+    {/if}
+    {if $reseller_sms_devices}
+     <div class="row">
+      {foreach $reseller_sms_devices as $device}
+       <div class="col-md-6">
+        <div class="well">
+         <h4>{$device['label']|escape}</h4>
+         <p><b>Device ID:</b> <code>{$device['device_id']|escape}</code></p>
+         <p><b>Credential:</b> <span class="text-success">Configured — secure hash stored</span></p>
+         <p><b>Last handshake:</b> {$device['last_seen_at']|default:'Never'|escape}</p>
+         <p><b>Status:</b> {if $device['is_enabled']}<span class="label label-success">Enabled</span>{else}<span class="label label-danger">Disabled</span>{/if}</p>
+         <form method="post" action="{Text::url('reseller/settings')}">
+          <input type="hidden" name="csrf_token" value="{$csrf_token}">
+          <input type="hidden" name="rotate_device_id" value="{$device['id']}">
+          <button class="btn btn-warning btn-block" type="submit" onclick="return confirm('Rotate this device token? Update the Android app immediately.');"><i class="fa fa-refresh"></i> Rotate Device Credential</button>
+         </form>
+        </div>
+       </div>
+      {/foreach}
+     </div>
+    {else}
+     <div class="alert alert-warning"><i class="fa fa-info-circle"></i> No Android SMS Gateway device is assigned to your reseller account. Ask Admin to assign a device from Settings → SMS Gateway Devices.</div>
+    {/if}
+    <a class="btn btn-default btn-block" href="{Text::url('reseller/sms-queue')}"><i class="fa fa-list"></i> View My SMS Queue</a>
+   </div>
+  </div>
  </div>
 </div>
 </div>

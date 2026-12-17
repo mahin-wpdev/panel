@@ -52,6 +52,71 @@ switch ($action) {
         $ui->assign('devices', $devices);
         $ui->display('admin/settings/devices.tpl');
         break;
+    case 'sms-gateway':
+        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) _alert('You do not have permission to access this page', 'danger', 'dashboard');
+        $config['sms_gateway_heartbeat_minutes'] = max(1, min(1440, (int)($config['sms_gateway_heartbeat_minutes'] ?? 10)));
+        $ui->assign('_c', $config);
+        $ui->assign('sms_gateway_heartbeat_options', [1, 2, 5, 10, 15, 30, 60, 120, 360, 720, 1440]);
+        $ui->assign('sms_gateway_devices', ORM::for_table('tbl_sms_gateway_devices')->order_by_asc('id')->find_array());
+        $ui->assign('sms_gateway_resellers', ORM::for_table('tbl_resellers')->where('status', 'active')->order_by_asc('name')->find_array());
+        $issued = $_SESSION['sms_gateway_issued_credential'] ?? null; unset($_SESSION['sms_gateway_issued_credential']);
+        $ui->assign('sms_gateway_issued_credential', $issued);
+        $ui->assign('csrf_token', Csrf::generateAndStoreToken());
+        $ui->display('admin/settings/sms-gateway.tpl');
+        break;
+
+    case 'sms-gateway-post':
+        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) _alert('You do not have permission to access this page', 'danger', 'dashboard');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) r2(getUrl('settings/sms-gateway'), 'e', 'Invalid or expired request token.');
+        try {
+            if (isset($_POST['create_sms_device_credential']) || isset($_POST['rotate_sms_device_credential'])) {
+                $rawId = trim((string)($_POST['new_sms_device_id'] ?? '')); $label = trim((string)($_POST['new_sms_device_label'] ?? ''));
+                if (isset($_POST['rotate_sms_device_credential'])) {
+                    $device = ORM::for_table('tbl_sms_gateway_devices')->find_one((int)$_POST['rotate_sms_device_credential']);
+                    if (!$device) throw new RuntimeException('SMS gateway device was not found.');
+                    $deviceId = (string)$device['device_id'];
+                } else {
+                    if ($label === '') throw new RuntimeException('Enter a device label.');
+                    if ($rawId === '') $rawId = 'JM-' . strtoupper(bin2hex(random_bytes(6)));
+                    if (!preg_match('/^[A-Za-z0-9._:-]{8,64}$/D', $rawId)) throw new RuntimeException('Device ID must be 8–64 characters.');
+                    if (ORM::for_table('tbl_sms_gateway_devices')->where('device_id', $rawId)->find_one()) throw new RuntimeException('That device ID already exists.');
+                    $device = ORM::for_table('tbl_sms_gateway_devices')->create(); $device->device_id = $rawId; $device->label = mb_substr($label, 0, 120);
+                    $device->owner_type = 'admin'; $device->reseller_id = null; $device->installation_id = null; $device->is_enabled = 1;
+                }
+                $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '='); $device->token_hash = hash('sha256', $token); $device->save();
+                $_SESSION['sms_gateway_issued_credential'] = ['device_id' => $deviceId ?? $rawId, 'token' => $token];
+                _log((isset($_POST['rotate_sms_device_credential']) ? 'Rotated' : 'Created') . ' Android SMS gateway credential for device ' . ($deviceId ?? $rawId));
+                r2(getUrl('settings/sms-gateway'), 's', 'Device credential issued. Copy the token now; it is shown only once.');
+            }
+            if (isset($_POST['save_sms_device_owners'])) {
+                foreach ((array)($_POST['sms_device_owner'] ?? []) as $rawDeviceId => $owner) {
+                    $deviceId = filter_var($rawDeviceId, FILTER_VALIDATE_INT); if (!$deviceId || !is_string($owner)) continue;
+                    $device = ORM::for_table('tbl_sms_gateway_devices')->find_one($deviceId); if (!$device) continue;
+                    if ($owner === 'admin') { $device->owner_type = 'admin'; $device->reseller_id = null; }
+                    elseif (preg_match('/^reseller:([1-9][0-9]*)$/', $owner, $m)) {
+                        $reseller = ORM::for_table('tbl_resellers')->where('id', (int)$m[1])->where('status', 'active')->find_one();
+                        if (!$reseller) throw new RuntimeException('Selected reseller is not active.');
+                        $device->owner_type = 'reseller'; $device->reseller_id = (int)$reseller['id'];
+                    } else throw new RuntimeException('Invalid device owner selection.');
+                    if (!empty($_POST['reset_sms_device_installation'][$deviceId])) $device->installation_id = null;
+                    $device->save();
+                }
+                _log('Admin saved Android SMS gateway device ownership assignments');
+                r2(getUrl('settings/sms-gateway'), 's', 'Android device ownership saved.');
+            }
+            if (isset($_POST['save_sms_gateway_heartbeat'])) {
+                $minutes = filter_var($_POST['sms_gateway_heartbeat_minutes'] ?? null, FILTER_VALIDATE_INT);
+                if ($minutes === false || $minutes < 1 || $minutes > 1440) throw new RuntimeException('Heartbeat must be between 1 and 1440 minutes.');
+                $setting = ORM::for_table('tbl_appconfig')->where('setting', 'sms_gateway_heartbeat_minutes')->find_one();
+                if (!$setting) $setting = ORM::for_table('tbl_appconfig')->create();
+                $setting->setting = 'sms_gateway_heartbeat_minutes'; $setting->value = (string)$minutes; $setting->save();
+                _log('Admin changed Android SMS gateway heartbeat interval to ' . $minutes . ' minutes');
+                r2(getUrl('settings/sms-gateway'), 's', 'SMS gateway heartbeat interval saved.');
+            }
+        } catch (Throwable $e) { r2(getUrl('settings/sms-gateway'), 'e', $e->getMessage()); }
+        r2(getUrl('settings/sms-gateway'));
+        break;
+
     case 'app':
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'])) {
             _alert(Lang::T('You do not have permission to access this page'), 'danger', "dashboard");
@@ -164,15 +229,6 @@ switch ($action) {
             $config['mikrotik_sms_command'] = "/tool sms send";
         }
         $ui->assign('template_files', $templates);
-        $config['sms_gateway_heartbeat_minutes'] = max(1, min(1440, (int)($config['sms_gateway_heartbeat_minutes'] ?? 10)));
-        $ui->assign('sms_gateway_heartbeat_options', [1, 2, 5, 10, 15, 30, 60, 120, 360, 720, 1440]);
-        $smsGatewayDevices = ORM::for_table('tbl_sms_gateway_devices')->order_by_asc('id')->find_array();
-        $smsGatewayResellers = ORM::for_table('tbl_resellers')->where('status', 'active')->order_by_asc('name')->find_array();
-        $ui->assign('sms_gateway_devices', $smsGatewayDevices);
-        $ui->assign('sms_gateway_resellers', $smsGatewayResellers);
-        $issuedCredential = $_SESSION['sms_gateway_issued_credential'] ?? null;
-        unset($_SESSION['sms_gateway_issued_credential']);
-        $ui->assign('sms_gateway_issued_credential', $issuedCredential);
         $ui->assign('_c', $config);
         $ui->assign('php', $php);
         $ui->assign('dir', str_replace('controllers', '', __DIR__));
@@ -197,77 +253,11 @@ switch ($action) {
         if (!Csrf::check($csrf_token)) {
             r2(getUrl('settings/app'), 'e', Lang::T('Invalid or Expired CSRF Token') . ".");
         }
-        if (isset($_POST['create_sms_device_credential']) || isset($_POST['rotate_sms_device_credential'])) {
-            try {
-                $rawId = trim((string)($_POST['new_sms_device_id'] ?? ''));
-                $label = trim((string)($_POST['new_sms_device_label'] ?? ''));
-                if (isset($_POST['rotate_sms_device_credential'])) {
-                    $device = ORM::for_table('tbl_sms_gateway_devices')->find_one((int)$_POST['rotate_sms_device_credential']);
-                    if (!$device) throw new RuntimeException('SMS gateway device was not found.');
-                    $deviceId = (string)$device['device_id'];
-                } else {
-                    if ($label === '') throw new RuntimeException('Enter a device label.');
-                    if ($rawId === '') $rawId = 'JM-' . strtoupper(bin2hex(random_bytes(6)));
-                    if (!preg_match('/^[A-Za-z0-9._:-]{8,64}$/D', $rawId)) throw new RuntimeException('Device ID must be 8–64 characters (letters, numbers, dot, underscore, colon or hyphen).');
-                    $exists = ORM::for_table('tbl_sms_gateway_devices')->where('device_id', $rawId)->find_one();
-                    if ($exists) throw new RuntimeException('That device ID already exists. Use Rotate credential for the existing device.');
-                    $device = ORM::for_table('tbl_sms_gateway_devices')->create();
-                    $device->device_id = $rawId;
-                    $device->label = mb_substr($label, 0, 120);
-                    $device->owner_type = 'admin';
-                    $device->reseller_id = null;
-                    $device->installation_id = null;
-                    $device->is_enabled = 1;
-                }
-                $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-                $device->token_hash = hash('sha256', $token);
-                $device->save();
-                $_SESSION['sms_gateway_issued_credential'] = ['device_id' => $deviceId ?? $rawId, 'token' => $token];
-                _log((isset($_POST['rotate_sms_device_credential']) ? 'Rotated' : 'Created') . ' Android SMS gateway credential for device ' . ($deviceId ?? $rawId));
-                r2(getUrl('settings/app'), 's', 'Device credential issued. Copy the token now; it is shown only once.');
-            } catch (Throwable $e) {
-                r2(getUrl('settings/app'), 'e', $e->getMessage());
-            }
-        }
-        if (isset($_POST['save_sms_device_owners'])) {
-            $assignments = $_POST['sms_device_owner'] ?? [];
-            if (!is_array($assignments)) r2(getUrl('settings/app'), 'e', 'Invalid device assignment.');
-            foreach ($assignments as $rawId => $owner) {
-                $deviceId = filter_var($rawId, FILTER_VALIDATE_INT);
-                if (!$deviceId || !is_string($owner)) continue;
-                $device = ORM::for_table('tbl_sms_gateway_devices')->find_one($deviceId);
-                if (!$device) continue;
-                if ($owner === 'admin') {
-                    $device->owner_type = 'admin';
-                    $device->reseller_id = null;
-                } elseif (preg_match('/^reseller:([1-9][0-9]*)$/', $owner, $match)) {
-                    $reseller = ORM::for_table('tbl_resellers')->where('id', (int)$match[1])->where('status', 'active')->find_one();
-                    if (!$reseller) r2(getUrl('settings/app'), 'e', 'Selected reseller is not active.');
-                    $device->owner_type = 'reseller';
-                    $device->reseller_id = (int)$reseller['id'];
-                } else {
-                    r2(getUrl('settings/app'), 'e', 'Invalid device owner selection.');
-                }
-                if (isset($_POST['reset_sms_device_installation']) && is_array($_POST['reset_sms_device_installation'])
-                    && !empty($_POST['reset_sms_device_installation'][$deviceId])) {
-                    $device->installation_id = null;
-                }
-                $device->save();
-            }
-            r2(getUrl('settings/app'), 's', 'Android SMS device ownership saved.');
-        }
         $company = _post('CompanyName');
         $custom_tax_rate = filter_var(_post('custom_tax_rate'), FILTER_SANITIZE_SPECIAL_CHARS);
         if (preg_match('/[^0-9.]/', $custom_tax_rate)) {
             r2(getUrl('settings/app'), 'e', 'Special characters are not allowed in tax rate');
             die();
-        }
-        if (isset($_POST['sms_gateway_heartbeat_minutes'])) {
-            $heartbeatMinutes = filter_var($_POST['sms_gateway_heartbeat_minutes'], FILTER_VALIDATE_INT);
-            if ($heartbeatMinutes === false || $heartbeatMinutes < 1 || $heartbeatMinutes > 1440) {
-                r2(getUrl('settings/app'), 'e', 'SMS gateway heartbeat must be between 1 and 1440 minutes.');
-            }
-            $_POST['sms_gateway_heartbeat_minutes'] = (string)$heartbeatMinutes;
         }
         run_hook('save_settings'); #HOOK
         if (!empty($_FILES['logo']['name'])) {

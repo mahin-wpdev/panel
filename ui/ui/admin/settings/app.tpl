@@ -756,60 +756,6 @@
                     </p>
                 </div>
                 <div class="form-group">
-                    <label class="col-md-3 control-label">Android SMS Gateway Heartbeat</label>
-                    <div class="col-md-5">
-                        <select class="form-control" name="sms_gateway_heartbeat_minutes">
-                            {foreach $sms_gateway_heartbeat_options as $minutes}
-                                <option value="{$minutes}" {if $minutes==$_c['sms_gateway_heartbeat_minutes']}selected{/if}>{$minutes} minute(s)</option>
-                            {/foreach}
-                        </select>
-                    </div>
-                    <p class="help-block col-md-4">Controls how often the Android SIM gateway checks in with PHPNuxBill and polls pending SMS. The new interval applies on the next handshake.</p>
-                </div>
-                <hr>
-                <h4>Android SMS Gateway Device Credentials</h4>
-                <p class="help-block">Create a device ID and bearer token for the JM SMS Gateway Android app. Tokens are stored as hashes and cannot be recovered later. Create or rotate to issue a new token; copy it immediately because it is shown only once.</p>
-                {if $sms_gateway_issued_credential}
-                    <div class="alert alert-success">
-                        <b>New device credential — copy now</b>
-                        <div class="form-group"><label>Device ID</label><input class="form-control" readonly value="{$sms_gateway_issued_credential.device_id|escape}" onclick="this.select()"></div>
-                        <div class="form-group"><label>Bearer Token</label><input class="form-control" readonly value="{$sms_gateway_issued_credential.token|escape}" onclick="this.select()"></div>
-                        <small>Enter these values in the Android app's gateway connection settings. The token will not be displayed again.</small>
-                    </div>
-                {/if}
-                <div class="row">
-                    <div class="col-md-5"><label>Device label</label><input class="form-control" name="new_sms_device_label" placeholder="e.g. Office SIM Gateway"></div>
-                    <div class="col-md-5"><label>Device ID (optional)</label><input class="form-control" name="new_sms_device_id" placeholder="Auto-generate if blank"></div>
-                    <div class="col-md-2"><label>&nbsp;</label><button class="btn btn-success btn-block" type="submit" name="create_sms_device_credential" value="1">Create Device</button></div>
-                </div>
-                <hr>
-                <h4>Registered Android SMS Gateway Devices</h4>
-                <p class="help-block">Assign each physical SIM gateway to Admin or one Reseller. Outgoing SMS and incoming payment processing are routed using this server-side assignment; the Android app cannot override it.</p>
-                {if $sms_gateway_devices}
-                    {foreach $sms_gateway_devices as $gateway_device}
-                        <div class="form-group">
-                            <label class="col-md-3 control-label">{$gateway_device['label']|escape} ({$gateway_device['device_id']|escape})</label>
-                            <div class="col-md-5">
-                                <select class="form-control" name="sms_device_owner[{$gateway_device['id']}]">
-                                    <option value="admin" {if $gateway_device['owner_type']=='admin'}selected{/if}>Admin</option>
-                                    {foreach $sms_gateway_resellers as $gateway_reseller}
-                                        <option value="reseller:{$gateway_reseller['id']}" {if $gateway_device['owner_type']=='reseller' && $gateway_device['reseller_id']==$gateway_reseller['id']}selected{/if}>Reseller: {$gateway_reseller['name']|escape}</option>
-                                    {/foreach}
-                                </select>
-                                <small class="text-muted">Device ID: <code>{$gateway_device['device_id']|escape}</code><br>Last seen: {$gateway_device['last_seen_at']|default:'Never'}<br>Credential: <span class="text-success">Configured (hash stored)</span></small><br>
-                                <button class="btn btn-warning btn-xs" type="submit" name="rotate_sms_device_credential" value="{$gateway_device['id']}" onclick="return confirm('Rotate this device token? The Android app will need the new token immediately.');">Rotate Credential</button>
-                                <label class="text-warning"><input type="checkbox" name="reset_sms_device_installation[{$gateway_device['id']}]" value="1"> Reset installation binding (only when moving/reinstalling this gateway)</label>
-                            </div>
-                            <div class="col-md-4">
-                                {if $gateway_device['is_enabled']}<span class="label label-success">Enabled</span>{else}<span class="label label-default">Disabled</span>{/if}
-                            </div>
-                        </div>
-                    {/foreach}
-                    <button class="btn btn-primary btn-block" type="submit" name="save_sms_device_owners" value="1">Save Android Device Ownership</button>
-                {else}
-                    <p class="text-muted">No Android SMS gateway devices registered yet. Register a device before assigning ownership.</p>
-                {/if}
-                <div class="form-group">
                     <label class="col-md-3 control-label">{Lang::T('Mikrotik SMS Command')}</label>
                     <div class="col-md-5">
                         <input type="text" class="form-control" id="mikrotik_sms_command" name="mikrotik_sms_command"
