@@ -22,12 +22,7 @@ if ($action === 'remove-from-olt') {
         r2(getUrl($base), 'e', 'OLT not available');
     }
     // Same lock as the active once-per-minute OLT sync. Never race a sync.
-    $secureDir = trim((string)getenv('JM_OLT_SECURE_DIR'));
-    if ($secureDir === '') $secureDir = dirname(__DIR__) . '/secure';
-    if (!is_dir($secureDir) && !@mkdir($secureDir, 0700, true) && !is_dir($secureDir)) {
-        r2(getUrl($base), 'e', 'OLT secure storage is unavailable');
-    }
-    $lock = @fopen(rtrim($secureDir, '/') . '/olt-sync.lock', 'c');
+    $lock = @fopen($root_path . 'system/secure/olt-sync.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
         if ($lock) fclose($lock);
         r2(getUrl($base), 'e', 'OLT sync is running. Retry in a moment');
@@ -98,7 +93,7 @@ if(in_array($statusFilter,['online','offline','los'],true))$q->where('o.status',
 if($statusFilter==='unassigned')$q->where_null('o.customer_id');
 if($oltFilter>0)$q->where('o.olt_id',$oltFilter);
 if($search!==''){$like='%'.$search.'%';$q->where_raw('(o.mac_address LIKE ? OR o.serial_number LIKE ? OR c.fullname LIKE ? OR c.username LIKE ? OR c.pppoe_username LIKE ?)',[$like,$like,$like,$like,$like]);}
-$availableCustomers=ORM::for_table('tbl_customers')->table_alias('c')->select_many('c.id','c.fullname','c.username','c.pppoe_username')->select('r.name','reseller_name')->left_outer_join('tbl_onus',['c.id','=','mapped.customer_id'],'mapped')->left_outer_join('tbl_resellers',['c.reseller_id','=','r.id'],'r')->where_null('mapped.id')->where('c.approval_status','approved')->order_by_asc('c.fullname')->find_many();
+$availableCustomers=ORM::for_table('tbl_customers')->table_alias('c')->select_many('c.id','c.fullname','c.username','c.pppoe_username')->select('r.name','reseller_name')->left_outer_join('tbl_onus',['c.id','=','mapped.customer_id'],'mapped')->left_outer_join('tbl_resellers',['c.reseller_id','=','r.id'],'r')->where_null('mapped.id')->where_raw('TRIM(c.approval_status) = ?', ['approved'])->order_by_asc('c.fullname')->find_many();
 $ui->assign('onus',$q->order_by_desc('o.updated_at')->find_many());
 $ui->assign('customers',$availableCustomers);$ui->assign('olts',ORM::for_table('tbl_olts')->order_by_asc('name')->find_many());
 $ui->assign('onu_total',$totalOnus);$ui->assign('onu_online',$onlineOnus);$ui->assign('onu_offline',$offlineOnus);$ui->assign('onu_los',$losOnus);$ui->assign('onu_unassigned',$unassignedOnus);

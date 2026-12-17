@@ -18,14 +18,41 @@ class Package
      * @param array $pgids payment gateway ids
      * @return boolean
      */
-    public static function rechargeUser($id_customer, $router_name, $plan_id, $gateway, $channel, $note = '')
+    public static function rechargeUser($id_customer, $router_name, $plan_id, $gateway, $channel, $note = '', $taxAmount = 0, $priceOverride = null, ?string $operationKey = null, bool $skipProvisioning = false, ?string $invoiceOverride = null)
+    {
+        // Every channel funnels through this lock, so web, mobile, cron and
+        // gateway callbacks cannot mutate one customer's entitlement together.
+        $id = (int)$id_customer;
+        $key = $id > 0 ? (string)$id : 'voucher-' . substr(hash('sha256', (string)$channel), 0, 32);
+        $lockName = 'jm_recharge_' . $key;
+        $db = ORM::get_db();
+        $operationKey = $operationKey ?: bin2hex(random_bytes(16));
+        $lock = $db->prepare('SELECT GET_LOCK(?, 0)');
+        $lock->execute([$lockName]);
+        if ((int)$lock->fetchColumn() !== 1) return false;
+        try {
+            if ($id > 0 && !$skipProvisioning && class_exists('RechargeOutbox')) {
+                RechargeOutbox::processProvisioned(10, $id);
+                if (RechargeOutbox::hasOutstandingCustomer($db, $id)) {
+                    throw new RuntimeException('A previous recharge for this customer needs reconciliation before another recharge can run.');
+                }
+            }
+            return self::rechargeUserLocked($id_customer, $router_name, $plan_id, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $skipProvisioning, $invoiceOverride);
+        } finally {
+            $release = $db->prepare('SELECT RELEASE_LOCK(?)');
+            $release->execute([$lockName]);
+        }
+    }
+
+    private static function rechargeUserLocked($id_customer, $router_name, $plan_id, $gateway, $channel, $note = '', $taxAmount = 0, $priceOverride = null, ?string $operationKey = null, bool $skipProvisioning = false, ?string $invoiceOverride = null)
     {
         global $config, $admin, $c, $p, $b, $t, $d, $zero, $trx, $_app_stage, $isChangePlan;
         $date_only = date("Y-m-d");
         $time_only = date("H:i:s");
         $time = date("H:i:s");
-        $inv = "";
+        $inv = $invoiceOverride ?: "INV-" . Package::_raid();
         $isVoucher = false;
+        $d = null;
         $c = [];
         if ($trx && $trx['status'] == 2) {
             // if its already paid, return it
@@ -40,6 +67,13 @@ class Package
         }
 
         $p = ORM::for_table('tbl_plans')->where('id', $plan_id)->find_one();
+        if ($p && $priceOverride !== null) {
+            $priceOverride = round((float)$priceOverride, 2);
+            if (!is_finite($priceOverride) || $priceOverride < 0) {
+                throw new InvalidArgumentException('Recharge price override must be a finite non-negative amount.');
+            }
+            $p['price'] = $priceOverride;
+        }
 
         // RADIUS plans are independent of the incoming MikroTik/router label.
         // Normalize all recharge paths (SMS, gateway, admin and app).
@@ -210,7 +244,9 @@ class Package
         if ($b) {
             $lastExpired = Lang::dateAndTimeFormat($b['expiration'], $b['time']);
             $isChangePlan = false;
-            if ($b['namebp'] == $p['name_plan'] && $b['status'] == 'on' && $config['extend_expiry'] == 'yes') {
+            $existingExpiry = strtotime($b['expiration'] . ' ' . $b['time']);
+            if ($b['namebp'] == $p['name_plan'] && $b['status'] == 'on'
+                && $config['extend_expiry'] == 'yes' && $existingExpiry !== false && $existingExpiry > time()) {
                 // if it same internet plan, expired will extend
                 switch ($p['validity_unit']) {
                     case 'Months':
@@ -241,34 +277,13 @@ class Package
             }
 
             //if ($b['status'] == 'on') {
-            $dvc = Package::getDevice($p);
-            if ($_app_stage != 'Demo') {
-                try {
-                    if (file_exists($dvc)) {
-                        require_once $dvc;
-                        (new $p['device'])->add_customer($c, $p);
-                    } else {
-                        new Exception(Lang::T("Devices Not Found"));
-                    }
-                } catch (Throwable $e) {
-                    Message::sendTelegram(
-                        "System Error. When activate Package. You need to sync manually\n" .
-                            "Router: $router_name\n" .
-                            "Customer: u$c[username]\n" .
-                            "Plan: p$p[name_plan]\n" .
-                            $e->getMessage() . "\n" .
-                            $e->getTraceAsString()
-                    );
-                } catch (Exception $e) {
-                    Message::sendTelegram(
-                        "System Error. When activate Package. You need to sync manually\n" .
-                            "Router: $router_name\n" .
-                            "Customer: u$c[username]\n" .
-                            "Plan: p$p[name_plan]\n" .
-                            $e->getMessage() . "\n" .
-                            $e->getTraceAsString()
-                    );
-                }
+            self::prepareRechargeProvisioning($id_customer, $p, $router_name, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $inv, $skipProvisioning);
+            try {
+                if (!$skipProvisioning) self::provisionCustomer($c, $p, $router_name, $_app_stage, $date_exp . ' ' . $time);
+                self::finishRechargeProvisioning($operationKey, $skipProvisioning);
+            } catch (Throwable $error) {
+                if (!$skipProvisioning) RechargeOutbox::manualReview(ORM::get_db(), $operationKey, $error);
+                throw $error;
             }
             //}
 
@@ -291,14 +306,16 @@ class Package
                 } else {
                     $b->admin_id = '0';
                 }
-                $b->save();
             }
 
             // insert table transactions
             $t = ORM::for_table('tbl_transactions')->create();
-            $t->invoice = $inv = "INV-" . Package::_raid();
+            $t->invoice = $inv;
+            $t->recharge_operation_key = $operationKey;
             $t->username = $c['username'];
             $t->user_id = $id_customer;
+            $t->owner_reseller_id = (int)($c['reseller_id'] ?? 0);
+            $t->owner_snapshot_saved = 1;
             $t->plan_name = $p['name_plan'];
             if ($gateway == 'Voucher' && User::isUserVoucher($channel)) {
                 //its already paid
@@ -307,7 +324,9 @@ class Package
                 if ($p['validity_unit'] == 'Period') {
                     // Postpaid price from field
                     $add_inv = User::getAttribute("Invoice", $id_customer);
-                    if (empty($add_inv) or $add_inv == 0) {
+                    if ($priceOverride !== null) {
+                        $t->price = $priceOverride + $add_cost;
+                    } elseif (empty($add_inv) or $add_inv == 0) {
                         $t->price = $p['price'] + $add_cost;
                     } else {
                         $t->price = $add_inv + $add_cost;
@@ -316,6 +335,7 @@ class Package
                     $t->price = $p['price'] + $add_cost;
                 }
             }
+            $t->tax_amount = round(max(0, (float)$taxAmount), 2);
             $t->recharged_on = $date_only;
             $t->recharged_time = $time_only;
             $t->expiration = $date_exp;
@@ -329,10 +349,9 @@ class Package
             } else {
                 $t->admin_id = '0';
             }
-            $t->save();
+            self::saveRechargeProfit($t, $c, $p, $bills, (int)$id_customer, $b, $operationKey);
 
-            ResellerProfit::record($c, $t, $p);
-
+            try {
             if ($p['validity_unit'] == 'Period') {
                 // insert price to fields for invoice next month
                 $fl = ORM::for_table('tbl_customers_fields')->where('field_name', 'Invoice')->where('customer_id', $c['id'])->find_one();
@@ -357,36 +376,18 @@ class Package
                 "\nNew Expired: " . Lang::dateAndTimeFormat($date_exp, $time) .
                 "\nPrice: " . Lang::moneyFormat($p['price'] + $add_cost) .
                 "\nNote:\n" . $note);
+            } catch (Throwable $error) {
+                _log('Recharge follow-up warning for invoice '.$inv.': '.$error->getMessage());
+            }
         } else {
             // active plan not exists
-            $dvc = Package::getDevice($p);
-            if ($_app_stage != 'Demo') {
-                try {
-                    if (file_exists($dvc)) {
-                        require_once $dvc;
-                        (new $p['device'])->add_customer($c, $p);
-                    } else {
-                        new Exception(Lang::T("Devices Not Found"));
-                    }
-                } catch (Throwable $e) {
-                    Message::sendTelegram(
-                        "System Error. When activate Package. You need to sync manually\n" .
-                            "Router: $router_name\n" .
-                            "Customer: u$c[username]\n" .
-                            "Plan: p$p[name_plan]\n" .
-                            $e->getMessage() . "\n" .
-                            $e->getTraceAsString()
-                    );
-                } catch (Exception $e) {
-                    Message::sendTelegram(
-                        "System Error. When activate Package. You need to sync manually\n" .
-                            "Router: $router_name\n" .
-                            "Customer: u$c[username]\n" .
-                            "Plan: p$p[name_plan]\n" .
-                            $e->getMessage() . "\n" .
-                            $e->getTraceAsString()
-                    );
-                }
+            self::prepareRechargeProvisioning($id_customer, $p, $router_name, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $inv, $skipProvisioning);
+            try {
+                if (!$skipProvisioning) self::provisionCustomer($c, $p, $router_name, $_app_stage, $date_exp . ' ' . $time);
+                self::finishRechargeProvisioning($operationKey, $skipProvisioning);
+            } catch (Throwable $error) {
+                if (!$skipProvisioning) RechargeOutbox::manualReview(ORM::get_db(), $operationKey, $error);
+                throw $error;
             }
 
             // if contains 'mikrotik', 'hotspot', 'pppoe', 'radius' then recharge it
@@ -409,14 +410,16 @@ class Package
                 } else {
                     $d->admin_id = '0';
                 }
-                $d->save();
             }
 
             // insert table transactions
             $t = ORM::for_table('tbl_transactions')->create();
-            $t->invoice = $inv = "INV-" . Package::_raid();
+            $t->invoice = $inv;
+            $t->recharge_operation_key = $operationKey;
             $t->username = $c['username'];
             $t->user_id = $id_customer;
+            $t->owner_reseller_id = (int)($c['reseller_id'] ?? 0);
+            $t->owner_snapshot_saved = 1;
             $t->plan_name = $p['name_plan'];
             if ($gateway == 'Voucher' && User::isUserVoucher($channel)) {
                 $t->price = 0;
@@ -431,6 +434,7 @@ class Package
                     $t->price = $p['price'] + $add_cost;
                 }
             }
+            $t->tax_amount = round(max(0, (float)$taxAmount), 2);
             $t->recharged_on = $date_only;
             $t->recharged_time = $time_only;
             $t->expiration = $date_exp;
@@ -444,11 +448,10 @@ class Package
                 $t->admin_id = '0';
             }
             $t->type = $p['type'];
-            $t->save();
-            // Keep reseller profit separate from billing.  A unique ledger key
-            // prevents duplicate earnings if a gateway/webhook retries.
-            ResellerProfit::record($c, $t, $p);
+            // Keep the billing transaction and its profit snapshot atomic.
+            self::saveRechargeProfit($t, $c, $p, $bills, (int)$id_customer, $d, $operationKey);
 
+            try {
             if ($p['validity_unit'] == 'Period' && $p['price'] != 0) {
                 // insert price to fields for invoice next month
                 $fl = ORM::for_table('tbl_customers_fields')->where('field_name', 'Invoice')->where('customer_id', $c['id'])->find_one();
@@ -482,17 +485,90 @@ class Package
                 "\nExpired: " . Lang::dateAndTimeFormat($date_exp, $time) .
                 "\nPrice: " . Lang::moneyFormat($p['price'] + $add_cost) .
                 "\nNote:\n" . $note);
+            } catch (Throwable $error) {
+                _log('Recharge follow-up warning for invoice '.$inv.': '.$error->getMessage());
+            }
         }
 
-        if (is_array($bills) && count($bills) > 0) {
-            User::billsPaid($bills, $id_customer);
-        }
-        run_hook("recharge_user_finish");
-        Message::sendInvoice($c, $t);
+        try { run_hook("recharge_user_finish"); }
+        catch (Throwable $error) { _log('Recharge hook warning for invoice '.$inv.': '.$error->getMessage()); }
+        try { Message::sendInvoice($c, $t); }
+        catch (Throwable $error) { _log('Recharge invoice-notification warning for invoice '.$inv.': '.$error->getMessage()); }
         if ($trx) {
             $trx->trx_invoice = $inv;
         }
         return $inv;
+    }
+
+    private static function prepareRechargeProvisioning(int $customerId, $plan, string $router, string $gateway, string $channel, string $note, $taxAmount, $priceOverride, ?string $operationKey, string $invoice, bool $skipProvisioning): void
+    {
+        if (!$operationKey || $customerId <= 0 || !class_exists('RechargeOutbox')) return;
+        $db = ORM::get_db();
+        if ($skipProvisioning) {
+            $entry = RechargeOutbox::find($db, $operationKey);
+            if (!$entry || $entry['status'] !== 'provisioned') {
+                throw new RuntimeException('Recharge cannot be replayed because network provisioning is not confirmed.');
+            }
+            return;
+        }
+        global $admin;
+        RechargeOutbox::begin($db, [
+            'operation_key' => $operationKey,
+            'customer_id' => $customerId,
+            'plan_id' => (int)$plan['id'],
+            'router' => $router,
+            'gateway' => $gateway,
+            'channel' => $channel,
+            'note' => $note,
+            'tax_amount' => $taxAmount,
+            'price_override' => $priceOverride,
+            'invoice' => $invoice,
+            'admin_id' => (int)($admin['id'] ?? 0),
+        ]);
+    }
+
+    private static function finishRechargeProvisioning(?string $operationKey, bool $skipProvisioning): void
+    {
+        if ($operationKey && !$skipProvisioning && class_exists('RechargeOutbox')) {
+            RechargeOutbox::markProvisioned(ORM::get_db(), $operationKey);
+        }
+    }
+
+    /** Replay the accounting half for a router operation already confirmed as provisioned. */
+    public static function replayProvisionedOperation(array $entry): string
+    {
+        $invoice = self::rechargeUser(
+            (int)$entry['customer_id'], (string)$entry['router'], (int)$entry['plan_id'],
+            (string)$entry['gateway'], (string)$entry['channel'], (string)$entry['note'],
+            (float)$entry['tax_amount'], $entry['price_override'] === null ? null : (float)$entry['price_override'],
+            (string)$entry['operation_key'], true, (string)$entry['invoice']
+        );
+        if (!is_string($invoice) || $invoice === '') throw new RuntimeException('Recharge ledger replay failed.');
+        return $invoice;
+    }
+
+    private static function saveRechargeProfit($transaction, $customer, $plan, array $bills = [], int $customerId = 0, $rechargeRow = null, ?string $operationKey = null): int
+    {
+        $db = ORM::get_db();
+        if ($db->inTransaction()) {
+            throw new RuntimeException('Recharge save started inside another database transaction.');
+        }
+        $db->beginTransaction();
+        try {
+            if ($rechargeRow) $rechargeRow->save();
+            $transaction->save();
+            ResellerProfit::record($customer, $transaction, $plan);
+            if ($bills && $customerId > 0) User::billsPaid($bills, $customerId);
+            if ($operationKey && class_exists('RechargeOutbox')) {
+                RechargeOutbox::complete($db, $operationKey, (int)$transaction->id(), (string)$transaction->invoice);
+            }
+            $id = (int)$transaction->id();
+            $db->commit();
+            return $id;
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $error;
+        }
     }
 
     public static function rechargeBalance($customer, $plan, $gateway, $channel, $note = '')
@@ -503,6 +579,8 @@ class Package
         $t->invoice = $inv = "INV-" . Package::_raid();
         $t->username = $customer['username'];
         $t->user_id = $customer['id'];
+        $t->owner_reseller_id = (int)($customer['reseller_id'] ?? 0);
+        $t->owner_snapshot_saved = 1;
         $t->plan_name = $plan['name_plan'];
         $t->price = $plan['price'];
         $t->recharged_on = date("Y-m-d");
@@ -569,6 +647,8 @@ class Package
         $t->invoice = $inv = "INV-" . Package::_raid();
         $t->username = $customer['username'];
         $t->user_id = $customer['id'];
+        $t->owner_reseller_id = (int)($customer['reseller_id'] ?? 0);
+        $t->owner_snapshot_saved = 1;
         $t->plan_name = 'Custom Balance';
         $t->price = $plan['price'];
         $t->recharged_on = date("Y-m-d");
@@ -671,7 +751,12 @@ class Package
                 }
             }
         }
-        $invoice .= Lang::pads(Lang::T('Total'), Lang::moneyFormat($in['price']), ' ') . "\n";
+        $taxAmount = round((float)($in['tax_amount'] ?? 0), 2);
+        if ($taxAmount > 0) {
+            $invoice .= Lang::pads(Lang::T('Subtotal'), Lang::moneyFormat($in['price']), ' ') . "\n";
+            $invoice .= Lang::pads(Lang::T('Tax'), Lang::moneyFormat($taxAmount), ' ') . "\n";
+        }
+        $invoice .= Lang::pads(Lang::T('Total'), Lang::moneyFormat((float)$in['price'] + $taxAmount), ' ') . "\n";
         $method = explode("-", $in['method']);
         $invoice .= Lang::pads($method[0], $method[1], ' ') . "\n";
         if (!empty($note)) {
@@ -716,7 +801,11 @@ class Package
                 }
             }
         }
-        $invoice .= Lang::pads(Lang::T('Total'), Lang::moneyFormat($in['price']), ' ') . "\n";
+        if ($taxAmount > 0) {
+            $invoice .= Lang::pads(Lang::T('Subtotal'), Lang::moneyFormat($in['price']), ' ') . "\n";
+            $invoice .= Lang::pads(Lang::T('Tax'), Lang::moneyFormat($taxAmount), ' ') . "\n";
+        }
+        $invoice .= Lang::pads(Lang::T('Total'), Lang::moneyFormat((float)$in['price'] + $taxAmount), ' ') . "\n";
         $invoice .= Lang::pads($method[0], $method[1], ' ') . "\n";
         if (!empty($note)) {
             $invoice .= Lang::pad("", '=') . "\n";
@@ -743,6 +832,42 @@ class Package
         $tax_rate_decimal = $tax_rate / 100;
         $tax = $price * $tax_rate_decimal;
         return $tax;
+    }
+
+    private static function provisionCustomer($customer, $plan, string $routerName, $stage, string $expiresAt): void
+    {
+        if (strtolower((string)$stage) === 'demo') return;
+        $deviceFile = self::getDevice($plan);
+        try {
+            if (!is_file($deviceFile)) {
+                throw new RuntimeException(Lang::T('Devices Not Found'));
+            }
+            require_once $deviceFile;
+            $deviceClass = (string)$plan['device'];
+            if (!class_exists($deviceClass)) {
+                throw new RuntimeException('Configured device driver is unavailable.');
+            }
+            $device = new $deviceClass();
+            if (strcasecmp($deviceClass, 'Radius') === 0) {
+                // The RADIUS expiry must match the entitlement we are about
+                // to persist. Recomputing from today can shorten an existing
+                // subscription when extend_expiry is enabled.
+                $device->add_customer($customer, $plan, $expiresAt);
+            } else {
+                $device->add_customer($customer, $plan);
+            }
+        } catch (Throwable $error) {
+            try {
+                Message::sendTelegram(
+                    "System Error. Package recharge was not recorded; verify router state before retrying.\n" .
+                    "Router: {$routerName}\nCustomer: " . (string)($customer['username'] ?? '') .
+                    "\nPlan: " . (string)($plan['name_plan'] ?? '') . "\n" . $error->getMessage()
+                );
+            } catch (Throwable $notificationError) {
+                // A notification failure must not turn a failed provision into a paid recharge.
+            }
+            throw new RuntimeException('Package provisioning failed: ' . $error->getMessage(), 0, $error);
+        }
     }
 
     public static function getDevice($plan)

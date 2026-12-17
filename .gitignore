@@ -60,20 +60,31 @@ docs/**
 system/uploads/invoices/**
 
 system/secure/
-
 # Per-host PHP runtime configuration
 .user.ini*
-
 # Retired legacy Nagad webhook runtime files
 autorecharge/nogod.php
 autorecharge/nogod-webhook.log
 autorecharge/nogod-debug.log
-
 # Local deployment configuration and generated test cache
 .env
 .env.*
 !.env.example
 .phpunit.cache/
-
 # Local WhatsApp gateway URL
 .phpnuxbill-whatsapp-url
+# Runtime payment/identity data must never be committed.
+autorecharge/*.log
+autorecharge/*.log.*
+autorecharge/**/*.log
+*.log
+*.log.*
+*.sql.gz
+*.sql.zip
+*.bak*
+install-credentials.txt
+backup-before-update-*.sql.gz
+backups/
+.env.restored
+.env.before-restore-*
+services/whatsapp/node_modules/

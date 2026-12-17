@@ -1,0 +1,31 @@
+sql {
+  dialect = "mysql"
+  driver = "rlm_sql_${dialect}"
+  server = "${DB_HOST}"
+  port = 3306
+  login = "${DB_USER}"
+  password = "${DB_PASSWORD}"
+  radius_db = "${DB_NAME}"
+  acct_table1 = "radacct"
+  acct_table2 = "radacct"
+  postauth_table = "radpostauth"
+  authcheck_table = "radcheck"
+  groupcheck_table = "radgroupcheck"
+  authreply_table = "radreply"
+  groupreply_table = "radgroupreply"
+  usergroup_table = "radusergroup"
+  client_table = "nas"
+  group_attribute = "SQL-Group"
+  delete_stale_sessions = yes
+  pool {
+    start = 1
+    min = 1
+    max = 16
+    spare = 3
+    uses = 0
+    retry_delay = 1
+    lifetime = 0
+    idle_timeout = 60
+  }
+  $INCLUDE ${modconfdir}/sql/main/${dialect}/queries.conf
+}

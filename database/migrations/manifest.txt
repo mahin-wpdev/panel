@@ -1,0 +1,15 @@
+2026092601|autorecharge/migration.sql
+2026092602|system/reseller/migration.sql
+2026092603|system/mobile/migration.sql
+2026092604|system/mobile/admin-recharge-migration.sql
+2026092605|system/mobile/push-migration.sql
+2026092606|system/mobile/support-tickets-migration.sql
+2026092607|system/mobile/traffic-peaks-migration.sql
+2026092608|system/mobile/session-revocation.sql
+2026092701|database/migrations/2026092701_olt_onu.sql
+2026092702|database/migrations/2026092702_customer_approval_status.sql
+2026101301|database/migrations/2026101301_profit_events.sql
+2026101401|database/migrations/2026101401_password_hashes.sql
+2026101402|database/migrations/2026101402_transaction_tax.sql
+2026101403|database/migrations/2026101403_transaction_reseller_owner.sql
+2026101404|database/migrations/2026101404_recharge_provisioning_outbox.sql

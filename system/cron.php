@@ -37,6 +37,13 @@ while ($row = $statement->fetch(PDO::FETCH_ASSOC)) {
 
 $_c = $config;
 
+try {
+    $recovered = RechargeOutbox::processProvisioned(10);
+    if ($recovered > 0) echo "Recovered $recovered provisioned recharge ledger entry(ies)\n";
+} catch (Throwable $error) {
+    _log('Recharge outbox worker warning: ' . $error->getMessage());
+}
+
 
 $textExpired = Lang::getNotifText('expired');
 
@@ -81,7 +88,9 @@ foreach ($d as $ds) {
                 }
             }
 
-            // Send notification and update user status
+            // Persist the expired state independently of optional notification delivery.
+            $u->status = 'off';
+            $u->save();
             try {
                 echo Message::sendPackageNotification(
                     $c,
@@ -90,8 +99,6 @@ foreach ($d as $ds) {
                     Message::getMessageType($p['type'], $textExpired),
                     $config['user_notification_expired']
                 ) . "\n";
-                $u->status = 'off';
-                $u->save();
             } catch (Throwable $e) {
                 _log($e->getMessage());
                 sendTelegram($e->getMessage());
@@ -105,9 +112,11 @@ foreach ($d as $ds) {
                     $p['price'] += $add_cost;
                 }
 
-                if ($p && $c['balance'] >= $p['price']) {
-                    if (Package::rechargeUser($ds['customer_id'], $ds['routers'], $p['id'], 'Customer', 'Balance')) {
-                        Balance::min($ds['customer_id'], $p['price']);
+                if ($p) {
+                    $renewed = Balance::purchase($ds['customer_id'], $p['price'], function () use ($ds, $p) {
+                        return Package::rechargeUser($ds['customer_id'], $ds['routers'], $p['id'], 'Customer', 'Balance');
+                    });
+                    if ($renewed) {
                         echo "plan enabled: " . (string) $p['enabled'] . " | User balance: " . (string) $c['balance'] . " | price " . (string) $p['price'] . "\n";
                         echo "auto renewal Success\n";
                     } else {
@@ -160,7 +169,14 @@ if ($config['router_check']) {
         flock($lock, LOCK_UN);
         fclose($lock);
         unlink($lockFile);
-        exit;
+        $timestampFile = "$UPLOAD_PATH/cron_last_run.txt";
+        if (file_put_contents($timestampFile, time()) === false) {
+            fwrite(STDERR, "Failed to update cron health marker.\n");
+            exit(1);
+        }
+        run_hook('cronjob_end'); #HOOK
+        echo "Cron job finished and completed successfully.\n";
+        exit(0);
     }
 
     $offlineRouters = [];
@@ -246,7 +262,10 @@ fclose($lock);
 unlink($lockFile);
 
 $timestampFile = "$UPLOAD_PATH/cron_last_run.txt";
-file_put_contents($timestampFile, time());
+if (file_put_contents($timestampFile, time()) === false) {
+    fwrite(STDERR, "Failed to update cron health marker.\n");
+    exit(1);
+}
 
 run_hook('cronjob_end'); #HOOK
 echo "Cron job finished and completed successfully.\n";
