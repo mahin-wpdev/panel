@@ -34,21 +34,23 @@ if($isReseller){
     }
     if($action==='sms-queue'){
     $db=ORM::get_db();
-    $counts=$db->query("SELECT status,COUNT(*) total FROM tbl_sms_gateway_outbox WHERE status IN ('queued','leased','failed','manual_review') GROUP BY status")->fetchAll(PDO::FETCH_KEY_PAIR);
-    $rows=$db->query("SELECT o.*,d.owner_type,d.reseller_id,r.name reseller_name
+    $countQuery=$db->prepare("SELECT o.status,COUNT(*) total FROM tbl_sms_gateway_outbox o INNER JOIN tbl_sms_gateway_devices d ON d.device_id=o.device_id WHERE d.owner_type='reseller' AND d.reseller_id=? AND o.status IN ('queued','leased','failed','manual_review') GROUP BY o.status");
+    $countQuery->execute([(int)$profile['id']]);$counts=$countQuery->fetchAll(PDO::FETCH_KEY_PAIR);
+    $rowQuery=$db->prepare("SELECT o.*,d.owner_type,d.reseller_id,r.name reseller_name
         FROM tbl_sms_gateway_outbox o
-        LEFT JOIN tbl_sms_gateway_devices d ON d.device_id=o.device_id
+        INNER JOIN tbl_sms_gateway_devices d ON d.device_id=o.device_id
         LEFT JOIN tbl_resellers r ON r.id=d.reseller_id
-        WHERE o.status IN ('queued','leased','failed','manual_review')
-        ORDER BY o.created_at DESC LIMIT 250")->fetchAll(PDO::FETCH_ASSOC);
+        WHERE d.owner_type='reseller' AND d.reseller_id=? AND o.status IN ('queued','leased','failed','manual_review')
+        ORDER BY o.created_at DESC LIMIT 250");
+    $rowQuery->execute([(int)$profile['id']]);$rows=$rowQuery->fetchAll(PDO::FETCH_ASSOC);
     $ui->assign('queue_counts',$counts);$ui->assign('queue_rows',$rows);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
     $ui->display('admin/reseller/sms-queue.tpl');return;
 }
 if($action==='sms-queue-retry'){
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/sms-queue'),'e','Invalid or expired request token');
     $id=trim((string)_post('id'));
-    $q=ORM::get_db()->prepare("UPDATE tbl_sms_gateway_outbox SET status='queued',lease_until=NULL,error_message=NULL,updated_at=NOW() WHERE id=? AND status='manual_review'");
-    $q->execute([$id]);
+    $q=ORM::get_db()->prepare("UPDATE tbl_sms_gateway_outbox o INNER JOIN tbl_sms_gateway_devices d ON d.device_id=o.device_id SET o.status='queued',o.lease_until=NULL,o.error_message=NULL,o.updated_at=NOW() WHERE o.id=? AND o.status='manual_review' AND d.owner_type='reseller' AND d.reseller_id=?");
+    $q->execute([$id,(int)$profile['id']]);
     if($q->rowCount()!==1)r2(getUrl('reseller/sms-queue'),'e','Only a manual-review SMS can be reset for retry.');
     _log('Admin manually requeued uncertain Android SMS operation '.$id);
     r2(getUrl('reseller/sms-queue'),'s','SMS returned to queue. It will be sent on the next device handshake.');
@@ -63,6 +65,29 @@ if($action==='templates'){
         $ui->assign('is_reseller_view',true);$ui->assign('template_keys',ResellerNotificationTemplates::keys());
         $ui->assign('template_values',ResellerNotificationTemplates::listForOwner($ownerId));$ui->assign('template_channels',['sms'=>'SMS','whatsapp'=>'WhatsApp']);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
         $ui->display('admin/reseller/templates.tpl');return;
+    }
+    if($action==='settings'){
+        if($_SERVER['REQUEST_METHOD']==='POST'){
+            if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/settings'),'e','Invalid or expired request token');
+            try{
+                if(_post('rotate_device_id')!==''){
+                    $device=ORM::for_table('tbl_sms_gateway_devices')->where('id',(int)_post('rotate_device_id'))->where('owner_type','reseller')->where('reseller_id',(int)$profile['id'])->find_one();
+                    if(!$device)throw new RuntimeException('This SMS gateway device is not assigned to your reseller account.');
+                    $token=rtrim(strtr(base64_encode(random_bytes(32)),'+/','-_'),'=');$device->token_hash=hash('sha256',$token);$device->save();
+                    $_SESSION['reseller_sms_issued_credential']=['device_id'=>(string)$device['device_id'],'token'=>$token];
+                    _log('Reseller #'.(int)$profile['id'].' rotated own Android SMS gateway credential for device '.(string)$device['device_id']);
+                    r2(getUrl('reseller/settings'),'s','New device credential issued. Copy the token now; it is shown only once.');
+                }
+                ResellerWallet::saveGateway((int)$profile['id'],(string)_post('gateway'),(string)_post('receiver_number'));
+                _log('Reseller #'.(int)$profile['id'].' updated payment receiver for '.(string)_post('gateway'));
+                r2(getUrl('reseller/settings'),'s','Payment receiver account saved.');
+            }catch(Throwable $e){r2(getUrl('reseller/settings'),'e',$e->getMessage());}
+        }
+        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','settings');$ui->assign('profile',$profile);
+        $ui->assign('wallet_gateway_configs',ResellerWallet::getGatewayConfig((int)$profile['id']));
+        $ui->assign('reseller_sms_devices',ORM::for_table('tbl_sms_gateway_devices')->where('owner_type','reseller')->where('reseller_id',(int)$profile['id'])->find_array());
+        $ui->assign('wallet_gateways',ResellerWallet::gateways());$ui->assign('reseller_sms_issued_credential',$_SESSION['reseller_sms_issued_credential']??null);unset($_SESSION['reseller_sms_issued_credential']);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
+        $ui->display('admin/reseller/settings.tpl');return;
     }
     if($action==='wallet'){
         ResellerWallet::ensureWallet((int)$profile['id']);

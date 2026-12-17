@@ -170,6 +170,9 @@ switch ($action) {
         $smsGatewayResellers = ORM::for_table('tbl_resellers')->where('status', 'active')->order_by_asc('name')->find_array();
         $ui->assign('sms_gateway_devices', $smsGatewayDevices);
         $ui->assign('sms_gateway_resellers', $smsGatewayResellers);
+        $issuedCredential = $_SESSION['sms_gateway_issued_credential'] ?? null;
+        unset($_SESSION['sms_gateway_issued_credential']);
+        $ui->assign('sms_gateway_issued_credential', $issuedCredential);
         $ui->assign('_c', $config);
         $ui->assign('php', $php);
         $ui->assign('dir', str_replace('controllers', '', __DIR__));
@@ -193,6 +196,38 @@ switch ($action) {
 
         if (!Csrf::check($csrf_token)) {
             r2(getUrl('settings/app'), 'e', Lang::T('Invalid or Expired CSRF Token') . ".");
+        }
+        if (isset($_POST['create_sms_device_credential']) || isset($_POST['rotate_sms_device_credential'])) {
+            try {
+                $rawId = trim((string)($_POST['new_sms_device_id'] ?? ''));
+                $label = trim((string)($_POST['new_sms_device_label'] ?? ''));
+                if (isset($_POST['rotate_sms_device_credential'])) {
+                    $device = ORM::for_table('tbl_sms_gateway_devices')->find_one((int)$_POST['rotate_sms_device_credential']);
+                    if (!$device) throw new RuntimeException('SMS gateway device was not found.');
+                    $deviceId = (string)$device['device_id'];
+                } else {
+                    if ($label === '') throw new RuntimeException('Enter a device label.');
+                    if ($rawId === '') $rawId = 'JM-' . strtoupper(bin2hex(random_bytes(6)));
+                    if (!preg_match('/^[A-Za-z0-9._:-]{8,64}$/D', $rawId)) throw new RuntimeException('Device ID must be 8–64 characters (letters, numbers, dot, underscore, colon or hyphen).');
+                    $exists = ORM::for_table('tbl_sms_gateway_devices')->where('device_id', $rawId)->find_one();
+                    if ($exists) throw new RuntimeException('That device ID already exists. Use Rotate credential for the existing device.');
+                    $device = ORM::for_table('tbl_sms_gateway_devices')->create();
+                    $device->device_id = $rawId;
+                    $device->label = mb_substr($label, 0, 120);
+                    $device->owner_type = 'admin';
+                    $device->reseller_id = null;
+                    $device->installation_id = null;
+                    $device->is_enabled = 1;
+                }
+                $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+                $device->token_hash = hash('sha256', $token);
+                $device->save();
+                $_SESSION['sms_gateway_issued_credential'] = ['device_id' => $deviceId ?? $rawId, 'token' => $token];
+                _log((isset($_POST['rotate_sms_device_credential']) ? 'Rotated' : 'Created') . ' Android SMS gateway credential for device ' . ($deviceId ?? $rawId));
+                r2(getUrl('settings/app'), 's', 'Device credential issued. Copy the token now; it is shown only once.');
+            } catch (Throwable $e) {
+                r2(getUrl('settings/app'), 'e', $e->getMessage());
+            }
         }
         if (isset($_POST['save_sms_device_owners'])) {
             $assignments = $_POST['sms_device_owner'] ?? [];

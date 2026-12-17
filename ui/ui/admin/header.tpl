@@ -26,7 +26,27 @@
     <script src="{$app_url}/ui/ui/scripts/sweetalert2.all.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@3.5.1/dist/chart.min.js"></script>
     <style>
-
+        {literal}
+        body.reseller-ui .content-wrapper{background:#f4f7fb}
+        body.reseller-ui .content-header{padding:18px 22px 8px}
+        body.reseller-ui .content{padding:12px 22px 24px}
+        body.reseller-ui .content .box{border:1px solid #e5ebf2;border-top:3px solid #d7e2ef;border-radius:12px;box-shadow:0 5px 18px rgba(26,45,70,.055);overflow:hidden}
+        body.reseller-ui .content .box-primary{border-top-color:#3c8dbc}
+        body.reseller-ui .content .box-success{border-top-color:#00a65a}
+        body.reseller-ui .content .box-info{border-top-color:#00c0ef}
+        body.reseller-ui .content .box-warning{border-top-color:#f39c12}
+        body.reseller-ui .content .box-header{padding:15px 18px;border-bottom:1px solid #edf1f5}
+        body.reseller-ui .content .box-body{padding:18px}
+        body.reseller-ui .content .box-footer{padding:14px 18px;background:#fafbfd;border-top:1px solid #edf1f5}
+        body.reseller-ui .content .form-control{border-radius:7px;box-shadow:none;border-color:#dce4ed;min-height:38px}
+        body.reseller-ui .content .btn{border-radius:7px;font-weight:600}
+        body.reseller-ui .content .table{margin-bottom:0}
+        body.reseller-ui .content .table>thead>tr>th{background:#f5f8fc;color:#43536a;border-bottom:1px solid #e4ebf3}
+        body.reseller-ui .content .table>tbody>tr:hover{background:#f8fbff}
+        body.reseller-ui .main-sidebar .sidebar-menu>li>a{padding-top:12px;padding-bottom:12px}
+        body.reseller-ui .main-sidebar .treeview-menu>li>a{padding-top:9px;padding-bottom:9px}
+        @media(max-width:767px){body.reseller-ui .content{padding:8px 10px 18px}body.reseller-ui .content .box-body{padding:13px}body.reseller-ui .content-header{padding:12px 12px 4px}}
+        {/literal}
     </style>
     {if isset($xheader)}
         {$xheader}
@@ -34,7 +54,7 @@
 
 </head>
 
-<body class="hold-transition modern-skin-dark sidebar-mini {if $_kolaps}sidebar-collapse{/if}">
+<body class="hold-transition modern-skin-dark sidebar-mini {if $_kolaps}sidebar-collapse{/if} {if $_admin['user_type'] eq 'Agent'}reseller-ui{/if}">
     <div class="wrapper">
         <header class="main-header">
             <a href="{Text::url('dashboard')}" class="logo">
@@ -132,17 +152,17 @@
                         <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
                             <li><a href="{Text::url('reseller/wallet')}"><i class="fa fa-dashboard"></i> Main Dashboard / All Transactions</a></li>
-                            <li><a href="{Text::url('reseller/wallet')}&amp;gateway=bkash_personal">bKash Personal</a></li>
-                            <li><a href="{Text::url('reseller/wallet')}&amp;gateway=bkash_merchant">bKash Merchant</a></li>
-                            <li><a href="{Text::url('reseller/wallet')}&amp;gateway=nagad">Nagad</a></li>
-                            <li><a href="{Text::url('reseller/wallet')}&amp;gateway=rocket">Rocket</a></li>
+                            <li><a href="{Text::url('reseller/wallet&gateway=bkash_personal')}">bKash Personal</a></li>
+                            <li><a href="{Text::url('reseller/wallet&gateway=bkash_merchant')}">bKash Merchant</a></li>
+                            <li><a href="{Text::url('reseller/wallet&gateway=nagad')}">Nagad</a></li>
+                            <li><a href="{Text::url('reseller/wallet&gateway=rocket')}">Rocket</a></li>
                         </ul>
                     </li>
-                    <li class="treeview {if $_routes[0] eq 'reseller' && $_routes[1] eq 'templates'}active{/if}">
-                        <a href="#"><i class="fa fa-cog"></i><span>Reseller Settings</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                    <li class="treeview {if $_routes[0] eq 'reseller' && ($_routes[1] eq 'templates' || $_routes[1] eq 'settings')}active{/if}">
+                        <a href="#"><i class="fa fa-cog"></i><span>Settings</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
                             <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i> SMS &amp; WhatsApp Templates</a></li>
-                            <li><a href="{Text::url('reseller/wallet')}#receiver-settings"><i class="fa fa-phone"></i> Payment Receiver Numbers</a></li>
+                            <li><a href="{Text::url('reseller/settings')}"><i class="fa fa-phone"></i> Payment Receiver Numbers</a></li>
                         </ul>
                     </li>
                     {/if}
@@ -163,10 +183,10 @@
                             <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
                                 <li><a href="{Text::url('reseller/wallets')}"><i class="fa fa-dashboard"></i> Main Dashboard / All Transactions</a></li>
-                                <li><a href="{Text::url('reseller/wallets')}&amp;gateway=bkash_personal">bKash Personal</a></li>
-                                <li><a href="{Text::url('reseller/wallets')}&amp;gateway=bkash_merchant">bKash Merchant</a></li>
-                                <li><a href="{Text::url('reseller/wallets')}&amp;gateway=nagad">Nagad</a></li>
-                                <li><a href="{Text::url('reseller/wallets')}&amp;gateway=rocket">Rocket</a></li>
+                                <li><a href="{Text::url('reseller/wallets&gateway=bkash_personal')}">bKash Personal</a></li>
+                                <li><a href="{Text::url('reseller/wallets&gateway=bkash_merchant')}">bKash Merchant</a></li>
+                                <li><a href="{Text::url('reseller/wallets&gateway=nagad')}">Nagad</a></li>
+                                <li><a href="{Text::url('reseller/wallets&gateway=rocket')}">Rocket</a></li>
                             </ul>
                         </li>
                         <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i><span>Global Notification Templates</span></a></li>

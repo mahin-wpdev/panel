@@ -4,10 +4,10 @@
 
 <div class="btn-group" style="margin:10px 0">
 <a class="btn btn-default" href="{Text::url('reseller/wallets')}">Dashboard / All Transactions</a>
-<a class="btn btn-default" href="{Text::url('reseller/wallets')}&amp;gateway=bkash_personal">bKash Personal</a>
-<a class="btn btn-default" href="{Text::url('reseller/wallets')}&amp;gateway=bkash_merchant">bKash Merchant</a>
-<a class="btn btn-default" href="{Text::url('reseller/wallets')}&amp;gateway=nagad">Nagad</a>
-<a class="btn btn-default" href="{Text::url('reseller/wallets')}&amp;gateway=rocket">Rocket</a>
+<a class="btn btn-default" href="{Text::url('reseller/wallets&gateway=bkash_personal')}">bKash Personal</a>
+<a class="btn btn-default" href="{Text::url('reseller/wallets&gateway=bkash_merchant')}">bKash Merchant</a>
+<a class="btn btn-default" href="{Text::url('reseller/wallets&gateway=nagad')}">Nagad</a>
+<a class="btn btn-default" href="{Text::url('reseller/wallets&gateway=rocket')}">Rocket</a>
 </div>
 <div class="row">
 {foreach $gateway_options as $gw=>$label}

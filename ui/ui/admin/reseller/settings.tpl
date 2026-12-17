@@ -1,0 +1,26 @@
+{include file="sections/header.tpl"}
+<div class="reseller-shell">
+<div class="row">
+ <div class="col-md-7">
+  <div class="box box-primary"><div class="box-header"><h3 class="box-title"><i class="fa fa-credit-card"></i> Payment Receiver Accounts</h3></div>
+   <div class="box-body"><p class="text-muted">এখানে আপনার reseller account-এর প্রতিটি payment gateway-এর receiver number আলাদাভাবে সংরক্ষণ করুন। Admin-এর receiver number থেকে এটি আলাদা।</p>
+    {foreach $wallet_gateways as $gateway=>$label}
+    <form method="post" action="{Text::url('reseller/settings')}" class="form-horizontal" style="padding:12px 0;border-bottom:1px solid #edf1f5">
+     <input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="gateway" value="{$gateway|escape}">
+     <div class="form-group" style="margin-bottom:8px"><label class="col-sm-4 control-label">{$label|escape}</label><div class="col-sm-6"><input class="form-control" name="receiver_number" value="{foreach $wallet_gateway_configs as $cfg}{if $cfg['gateway']==$gateway}{$cfg['receiver_number']|escape}{/if}{/foreach}" placeholder="Your {$label|escape} account number" required></div><div class="col-sm-2"><button class="btn btn-primary btn-block">Save</button></div></div>
+    </form>
+    {/foreach}
+   </div>
+  </div>
+ </div>
+ <div class="col-md-5">
+  <div class="box box-info"><div class="box-header"><h3 class="box-title"><i class="fa fa-comments"></i> Notification Templates</h3></div><div class="box-body"><p>SMS এবং WhatsApp message template নিজের মতো করে সেট করুন। Admin-এর default template-এর বদলে আপনার customer-দের জন্য আপনার template ব্যবহার হবে।</p><a class="btn btn-info btn-block" href="{Text::url('reseller/templates')}">Manage Custom SMS &amp; WhatsApp Templates</a></div></div>
+  <div class="box box-default"><div class="box-header"><h3 class="box-title"><i class="fa fa-mobile"></i> SMS Gateway Device</h3></div><div class="box-body">
+   {if $reseller_sms_issued_credential}<div class="alert alert-success"><b>New device credential — copy now</b><div class="form-group"><label>Device ID</label><input class="form-control" readonly value="{$reseller_sms_issued_credential.device_id|escape}" onclick="this.select()"></div><div class="form-group"><label>Bearer Token</label><input class="form-control" readonly value="{$reseller_sms_issued_credential.token|escape}" onclick="this.select()"></div><small>Update the JM SMS Gateway Android app with this token. It will not be displayed again.</small></div>{/if}
+   {if $reseller_sms_devices}
+   {foreach $reseller_sms_devices as $device}<div class="well well-sm"><b>{$device['label']|escape}</b><br><small>Device ID: <code>{$device['device_id']|escape}</code><br>Last seen: {$device['last_seen_at']|default:'Never'}<br>{if $device['is_enabled']}<span class="text-success">Enabled</span>{else}<span class="text-danger">Disabled</span>{/if}</small><form method="post" action="{Text::url('reseller/settings')}" style="margin-top:8px"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="rotate_device_id" value="{$device['id']}"><button class="btn btn-warning btn-xs" onclick="return confirm('Rotate this device token? The Android app must be updated immediately.');">Rotate Device Credential</button></form></div>{/foreach}
+   {else}<p class="text-muted">No Android SMS Gateway device is assigned to this reseller yet. Ask Admin to assign a device and issue its app credential.</p>{/if}<a class="btn btn-default btn-block" href="{Text::url('reseller/sms-queue')}">View SMS Queue</a></div></div>
+ </div>
+</div>
+</div>
+{include file="sections/footer.tpl"}
