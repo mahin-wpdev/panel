@@ -166,6 +166,10 @@ switch ($action) {
         $ui->assign('template_files', $templates);
         $config['sms_gateway_heartbeat_minutes'] = max(1, min(1440, (int)($config['sms_gateway_heartbeat_minutes'] ?? 10)));
         $ui->assign('sms_gateway_heartbeat_options', [1, 2, 5, 10, 15, 30, 60, 120, 360, 720, 1440]);
+        $smsGatewayDevices = ORM::for_table('tbl_sms_gateway_devices')->order_by_asc('id')->find_array();
+        $smsGatewayResellers = ORM::for_table('tbl_resellers')->where('status', 'active')->order_by_asc('name')->find_array();
+        $ui->assign('sms_gateway_devices', $smsGatewayDevices);
+        $ui->assign('sms_gateway_resellers', $smsGatewayResellers);
         $ui->assign('_c', $config);
         $ui->assign('php', $php);
         $ui->assign('dir', str_replace('controllers', '', __DIR__));
@@ -189,6 +193,29 @@ switch ($action) {
 
         if (!Csrf::check($csrf_token)) {
             r2(getUrl('settings/app'), 'e', Lang::T('Invalid or Expired CSRF Token') . ".");
+        }
+        if (isset($_POST['save_sms_device_owners'])) {
+            $assignments = $_POST['sms_device_owner'] ?? [];
+            if (!is_array($assignments)) r2(getUrl('settings/app'), 'e', 'Invalid device assignment.');
+            foreach ($assignments as $rawId => $owner) {
+                $deviceId = filter_var($rawId, FILTER_VALIDATE_INT);
+                if (!$deviceId || !is_string($owner)) continue;
+                $device = ORM::for_table('tbl_sms_gateway_devices')->find_one($deviceId);
+                if (!$device) continue;
+                if ($owner === 'admin') {
+                    $device->owner_type = 'admin';
+                    $device->reseller_id = null;
+                } elseif (preg_match('/^reseller:([1-9][0-9]*)$/', $owner, $match)) {
+                    $reseller = ORM::for_table('tbl_resellers')->where('id', (int)$match[1])->where('status', 'active')->find_one();
+                    if (!$reseller) r2(getUrl('settings/app'), 'e', 'Selected reseller is not active.');
+                    $device->owner_type = 'reseller';
+                    $device->reseller_id = (int)$reseller['id'];
+                } else {
+                    r2(getUrl('settings/app'), 'e', 'Invalid device owner selection.');
+                }
+                $device->save();
+            }
+            r2(getUrl('settings/app'), 's', 'Android SMS device ownership saved.');
         }
         $company = _post('CompanyName');
         $custom_tax_rate = filter_var(_post('custom_tax_rate'), FILTER_SANITIZE_SPECIAL_CHARS);

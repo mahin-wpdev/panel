@@ -16,16 +16,45 @@ function smsBody(): array {
     if (!is_array($decoded)) smsReply(400, ['success'=>false,'error'=>'Invalid JSON body']);
     return $decoded;
 }
-function smsAuth(PDO $pdo, string $deviceId): void {
+function smsAuth(PDO $pdo, string $deviceId): array {
     $header = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
     if (!preg_match('/^Bearer\s+(.+)$/i', trim($header), $m)) smsReply(401, ['success'=>false,'error'=>'Bearer token required']);
     $hash = hash('sha256', trim($m[1]));
-    $q = $pdo->prepare('SELECT id FROM tbl_sms_gateway_devices WHERE device_id=? AND token_hash=? AND is_enabled=1 LIMIT 1');
+    $q = $pdo->prepare('SELECT d.id,d.owner_type,d.reseller_id,d.installation_id,r.name AS reseller_name,r.status AS reseller_status FROM tbl_sms_gateway_devices d LEFT JOIN tbl_resellers r ON r.id=d.reseller_id WHERE d.device_id=? AND d.token_hash=? AND d.is_enabled=1 LIMIT 1');
     $q->execute([$deviceId,$hash]);
-    $id = $q->fetchColumn();
-    if (!$id) smsReply(401, ['success'=>false,'error'=>'Invalid device credentials']);
+    $device = $q->fetch();
+    if (!$device) smsReply(401, ['success'=>false,'error'=>'Invalid device credentials']);
+    if (($device['owner_type'] ?? 'admin') === 'reseller' && (empty($device['reseller_id']) || ($device['reseller_status'] ?? '') !== 'active')) {
+        smsReply(403, ['success'=>false,'error'=>'DEVICE_OWNER_INVALID']);
+    }
+    if (($device['owner_type'] ?? 'admin') === 'admin' && !empty($device['reseller_id'])) {
+        smsReply(403, ['success'=>false,'error'=>'DEVICE_OWNER_INVALID']);
+    }
+    $installationId = trim((string)($_SERVER['HTTP_X_INSTALLATION_ID'] ?? ''));
+    if ($installationId !== '') {
+        if (!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $installationId)) {
+            smsReply(400, ['success'=>false,'error'=>'Invalid installation ID']);
+        }
+        if (!empty($device['installation_id']) && !hash_equals((string)$device['installation_id'], $installationId)) {
+            smsReply(403, ['success'=>false,'error'=>'DEVICE_MISMATCH']);
+        }
+        if (empty($device['installation_id'])) {
+            $bind = $pdo->prepare('UPDATE tbl_sms_gateway_devices SET installation_id=?,last_seen_at=NOW(),updated_at=NOW() WHERE id=? AND installation_id IS NULL');
+            $bind->execute([$installationId,(int)$device['id']]);
+            if ($bind->rowCount() !== 1) {
+                $check = $pdo->prepare('SELECT installation_id FROM tbl_sms_gateway_devices WHERE id=?');
+                $check->execute([(int)$device['id']]);
+                $stored = (string)$check->fetchColumn();
+                if (!hash_equals($stored, $installationId)) smsReply(403, ['success'=>false,'error'=>'DEVICE_MISMATCH']);
+            }
+            $device['installation_id'] = $installationId;
+        }
+    } elseif (!empty($device['installation_id'])) {
+        smsReply(403, ['success'=>false,'error'=>'INSTALLATION_ID_REQUIRED']);
+    }
     $u = $pdo->prepare('UPDATE tbl_sms_gateway_devices SET last_seen_at=NOW(), updated_at=NOW() WHERE id=?');
-    $u->execute([(int)$id]);
+    $u->execute([(int)$device['id']]);
+    return $device;
 }
 try {
     require __DIR__ . '/config.php';
@@ -41,7 +70,7 @@ try {
     if ($method==='GET' && ($parts[0]??'')==='handshake' && count($parts)===1) {
         $deviceId=trim((string)($_GET['device_id']??''));
         if ($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);
-        smsAuth($pdo,$deviceId);
+        $device=smsAuth($pdo,$deviceId);
         $q=$pdo->query("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_heartbeat_minutes' LIMIT 1");
         $minutes=max(1,min(1440,(int)($q->fetchColumn()?:10)));
 
@@ -63,13 +92,13 @@ try {
         $q->execute([$deviceId]); $pending=(int)$q->fetchColumn();
         $q=$pdo->prepare('SELECT COUNT(*) FROM tbl_sms_gateway_inbox WHERE device_id=?');
         $q->execute([$deviceId]); $incoming=(int)$q->fetchColumn();
-        smsReply(200,['success'=>true,'server_time'=>date('c'),'heartbeat_interval_seconds'=>$minutes*60,'pending_outgoing'=>$pending,'incoming_count'=>$incoming,'allowed_senders'=>array_values($allowedSenders)]);
+        smsReply(200,['success'=>true,'server_time'=>date('c'),'heartbeat_interval_seconds'=>$minutes*60,'pending_outgoing'=>$pending,'incoming_count'=>$incoming,'allowed_senders'=>array_values($allowedSenders),'device_owner_type'=>(string)$device['owner_type'],'device_owner_label'=>((string)$device['owner_type']==='reseller'?'Reseller: '.(string)($device['reseller_name']?:'Assigned reseller'):'Admin')]);
     }
 
     if ($method==='POST' && ($parts[0]??'')==='incoming' && count($parts)===1) {
         $body=smsBody(); $deviceId=trim((string)($body['device_id']??''));
         if ($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);
-        smsAuth($pdo,$deviceId);
+        $device=smsAuth($pdo,$deviceId);
         $messages=$body['messages']??[];
         if (!is_array($messages)) smsReply(400,['success'=>false,'error'=>'messages must be an array']);
 
@@ -135,7 +164,7 @@ try {
         foreach ($toProcess as $message) {
             $metadata=[];
             $outcome=jm_sms_credit_payment($pdo,$deviceId,$message['local_id'],
-                $message['sender'],$message['message'],$metadata);
+                $message['sender'],$message['message'],$metadata,$device);
             $status=$pdo->prepare('UPDATE tbl_sms_gateway_inbox
                 SET payment_status=?,payment_method=?,transaction_id=?
                 WHERE device_id=? AND local_id=? AND received_at_ms=?');

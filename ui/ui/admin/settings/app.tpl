@@ -766,6 +766,31 @@
                     </div>
                     <p class="help-block col-md-4">Controls how often the Android SIM gateway checks in with PHPNuxBill and polls pending SMS. The new interval applies on the next handshake.</p>
                 </div>
+                <hr>
+                <h4>Android SMS Gateway Device Ownership</h4>
+                <p class="help-block">Assign each physical SIM gateway to Admin or one Reseller. Outgoing SMS and incoming payment processing are routed using this server-side assignment; the Android app cannot override it.</p>
+                {if $sms_gateway_devices}
+                    {foreach $sms_gateway_devices as $gateway_device}
+                        <div class="form-group">
+                            <label class="col-md-3 control-label">{$gateway_device['label']|escape} ({$gateway_device['device_id']|escape})</label>
+                            <div class="col-md-5">
+                                <select class="form-control" name="sms_device_owner[{$gateway_device['id']}]">
+                                    <option value="admin" {if $gateway_device['owner_type']=='admin'}selected{/if}>Admin</option>
+                                    {foreach $sms_gateway_resellers as $gateway_reseller}
+                                        <option value="reseller:{$gateway_reseller['id']}" {if $gateway_device['owner_type']=='reseller' && $gateway_device['reseller_id']==$gateway_reseller['id']}selected{/if}>Reseller: {$gateway_reseller['name']|escape}</option>
+                                    {/foreach}
+                                </select>
+                                <small class="text-muted">Last seen: {$gateway_device['last_seen_at']|default:'Never'}</small>
+                            </div>
+                            <div class="col-md-4">
+                                {if $gateway_device['is_enabled']}<span class="label label-success">Enabled</span>{else}<span class="label label-default">Disabled</span>{/if}
+                            </div>
+                        </div>
+                    {/foreach}
+                    <button class="btn btn-primary btn-block" type="submit" name="save_sms_device_owners" value="1">Save Android Device Ownership</button>
+                {else}
+                    <p class="text-muted">No Android SMS gateway devices registered yet. Register a device before assigning ownership.</p>
+                {/if}
                 <div class="form-group">
                     <label class="col-md-3 control-label">{Lang::T('Mikrotik SMS Command')}</label>
                     <div class="col-md-5">

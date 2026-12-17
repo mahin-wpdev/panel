@@ -128,7 +128,7 @@ function jm_sms_reserve_payment_receipt(PDO $pdo, string $method, string $trxid,
  * A failed/uncertain recharge remains reserved for manual reconciliation;
  * it is never retried automatically and therefore cannot double-credit.
  */
-function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string $smsSender, string $message, ?array &$metadata = null): string {
+function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string $smsSender, string $message, ?array &$metadata = null, array $device = []): string {
     $metadata = ['payment_method' => null, 'transaction_id' => null];
     $methods = ['bkash_personal', 'bkash_merchant', 'nagad'];
     $method = null;
@@ -151,9 +151,26 @@ function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string 
 
     try {
         require_once dirname(__DIR__, 2) . '/init.php';
-        require_once dirname(__DIR__, 2) . '/autorecharge/autorecharge.php';
-        $result = autoRechargeUser($payment);
-        $outcome = (($result['status'] ?? '') === 'success') ? 'credited' : 'failed';
+        if (($device['owner_type'] ?? 'admin') === 'reseller') {
+            $resellerId = (int)($device['reseller_id'] ?? 0);
+            $reseller = $resellerId > 0 ? ORM::for_table('tbl_resellers')->where('id', $resellerId)->where('status', 'active')->find_one() : null;
+            if (!$reseller) throw new RuntimeException('SMS gateway reseller owner is missing or inactive.');
+            require_once dirname(__DIR__, 2) . '/system/autoload/ResellerWallet.php';
+            $walletPayment = ResellerWallet::parseSms($method, $message);
+            if (!$walletPayment) throw new RuntimeException('Reseller payment SMS format was not recognized.');
+            $incomingRef = strtolower(trim((string)($walletPayment['ref'] ?? '')));
+            if (preg_match('/^[a-z0-9_-]{2,64}\.reseller$/', $incomingRef)) {
+                $result = ResellerWallet::creditTopupByResellerReference($method, $walletPayment, $message, $resellerId);
+            } else {
+                $result = ResellerWallet::processCustomerPayment($reseller, $method, $walletPayment, $message);
+            }
+            if (!is_array($result) || ($result['status'] ?? '') !== 'success') throw new RuntimeException('Reseller payment was not credited.');
+            $outcome = 'credited';
+        } else {
+            require_once dirname(__DIR__, 2) . '/autorecharge/autorecharge.php';
+            $result = autoRechargeUser($payment);
+            $outcome = (($result['status'] ?? '') === 'success') ? 'credited' : 'failed';
+        }
         $detail = (string)($result['message'] ?? 'No result');
         $update = $pdo->prepare(
             'UPDATE tbl_mobile_payment_receipts SET status=?,outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE payment_method=? AND transaction_id=?'

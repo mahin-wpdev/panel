@@ -19,16 +19,24 @@ class OltManager {
             && ($vendor==='vsol' || in_array($vendor,['c-data','cdata','c data'],true));
     }
     private static function cdataRead($socket,$pattern,$seconds=8){
-        $out='';$end=microtime(true)+$seconds;stream_set_blocking($socket,false);
-        while(microtime(true)<$end && strlen($out)<131072){
+        $raw='';$end=microtime(true)+$seconds;stream_set_blocking($socket,false);
+        while(microtime(true)<$end && strlen($raw)<131072){
             $part=fread($socket,8192);
             if($part===false)throw new Exception('OLT read failed');
-            if($part!=='')$out.=$part;
-            if(stripos($out,'Press any key to continue')!==false){
-                $out=preg_replace('/Press any key to continue[^\r\n]*/i','',$out);
-                if(fwrite($socket,' ')===false)throw new Exception('OLT pager failed');
+            if($part!=='')$raw.=$part;
+            if(strpos($raw,"\xff\xfa\x18\x01\xff\xf0")!==false){
+                fwrite($socket,"\xff\xfa\x18\x00VT100\xff\xf0");
+                $raw=str_replace("\xff\xfa\x18\x01\xff\xf0",'',$raw);
             }
-            if(preg_match($pattern,$out))return $out;
+            $clean=preg_replace('/\xff[\xfb\xfc\xfd\xfe]./s','',$raw);
+            $clean=preg_replace('/\xff\xfa.*?\xff\xf0/s','',$clean);
+            $clean=preg_replace('/\xff./s','',$clean);
+            $clean=preg_replace('/\x1b\[[0-9;?]*[ -\/]*[@-~]/','',$clean);
+            if(stripos($clean,'Press any key to continue')!==false){
+                $clean=preg_replace('/Press any key to continue[^\r\n]*/i','',$clean);
+                fwrite($socket,' ');
+            }
+            if(preg_match($pattern,$clean))return $clean;
             usleep(50000);
         }
         throw new Exception('OLT response incomplete or timed out');
@@ -45,17 +53,24 @@ class OltManager {
         if(!$socket)throw new Exception($errno===110?'Timeout':'Connection Failed');
         stream_set_timeout($socket,1);
         try{
-            self::cdataRead($socket,'/Username:\s*$/i',8);
+            fwrite($socket,"\xff\xfb\x18\xff\xfb\x01\xff\xfd\x03");
+            try { self::cdataRead($socket,'/Username:\s*$/i',12); } catch (Throwable $e) { throw new Exception('OLT username prompt timeout'); }
             if(fwrite($socket,$user."\r\n")===false)throw new Exception('OLT username write failed');
-            self::cdataRead($socket,'/Password:\s*$/i',8);
+            try { self::cdataRead($socket,'/Password:\s*$/i',8); } catch (Throwable $e) { throw new Exception('OLT password prompt timeout'); }
             if(fwrite($socket,self::decrypt($encrypted)."\r\n")===false)throw new Exception('OLT password write failed');
-            self::cdataRead($socket,'/epon(?:\([^)]*\))?[>#]\s*$/i',10);
+            try {
+                $authResponse=self::cdataRead($socket,'/(?:Username:\s*$|[A-Za-z0-9_.()\/-]+[>#]\s*$)/i',10);
+                if (stripos($authResponse,'User name or password invalid')!==false || preg_match('/Username:\s*$/i',$authResponse)) throw new Exception('Authentication Failed');
+            } catch (Throwable $e) {
+                if ($e->getMessage()==='Authentication Failed') throw $e;
+                throw new Exception('OLT CLI authentication failed or prompt unsupported');
+            }
             return $socket;
         }catch(Throwable $e){fclose($socket);throw $e;}
     }
     private static function cdataCommand($socket,$command,$seconds=15){
         if(fwrite($socket,$command."\r\n")===false)throw new Exception('OLT command write failed');
-        return self::cdataRead($socket,'/epon(?:\([^)]*\))?[>#]\s*$/i',$seconds);
+        return self::cdataRead($socket,'/[A-Za-z0-9_.()\/-]+[>#]\s*$/i',$seconds);
     }
     public static function parseCdataOnlineOnus($output,$ponPort){
         if(preg_match('/(?:bad command|unknown command|invalid command|error:)/i',(string)$output))throw new Exception('C-DATA OLT rejected the ONU inventory command');

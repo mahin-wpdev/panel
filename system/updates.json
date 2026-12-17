@@ -228,5 +228,10 @@
         "CREATE TABLE IF NOT EXISTS tbl_reseller_gateway_configs (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,reseller_id INT NOT NULL,gateway VARCHAR(40) NOT NULL,receiver_number VARCHAR(32) NOT NULL,is_enabled TINYINT(1) NOT NULL DEFAULT 1,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(id),UNIQUE KEY uq_reseller_gateway(reseller_id,gateway),KEY idx_reseller_gateway_enabled(gateway,is_enabled)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         "CREATE TABLE IF NOT EXISTS tbl_reseller_wallet_admin_webhook_tokens (gateway VARCHAR(40) NOT NULL,webhook_token VARCHAR(128) NOT NULL,is_enabled TINYINT(1) NOT NULL DEFAULT 1,updated_by INT NULL,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(gateway)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         "CREATE TABLE IF NOT EXISTS tbl_reseller_wallet_webhook_events (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,gateway VARCHAR(40) NOT NULL,gateway_trxid VARCHAR(100) NOT NULL,reseller_id INT NULL,event_type VARCHAR(32) NOT NULL,reference_code VARCHAR(32) NOT NULL,sms_hash CHAR(64) NOT NULL,status VARCHAR(24) NOT NULL,message VARCHAR(255) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id),UNIQUE KEY uq_wallet_webhook_event(gateway,gateway_trxid),KEY idx_wallet_webhook_ref(reference_code)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    ],
+    "2026.12.18.2": [
+        "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS owner_type ENUM('admin','reseller') NOT NULL DEFAULT 'admin' AFTER label",
+        "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS reseller_id BIGINT UNSIGNED NULL AFTER owner_type",
+        "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS installation_id CHAR(36) NULL AFTER reseller_id"
     ]
 }

@@ -622,9 +622,9 @@ class Package
         $textInvoice = str_replace('[[balance]]', Lang::moneyFormat($balance), $textInvoice);
 
         if ($config['user_notification_payment'] == 'sms') {
-            Message::sendSMS($customer['phonenumber'], $textInvoice);
+            Message::sendSMS($customer['phonenumber'], $textInvoice, Message::customerOwnershipContext($customer));
         } else if ($config['user_notification_payment'] == 'wa') {
-            Message::sendWhatsapp($customer['phonenumber'], $textInvoice);
+            Message::sendWhatsapp($customer['phonenumber'], $textInvoice, Message::customerOwnershipContext($customer));
         } else if ($config['user_notification_payment'] == 'email') {
             Message::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' ' . $inv, $textInvoice);
         }
@@ -690,9 +690,9 @@ class Package
         $textInvoice = str_replace('[[balance]]', Lang::moneyFormat($balance), $textInvoice);
 
         if ($config['user_notification_payment'] == 'sms') {
-            Message::sendSMS($customer['phonenumber'], $textInvoice);
+            Message::sendSMS($customer['phonenumber'], $textInvoice, Message::customerOwnershipContext($customer));
         } else if ($config['user_notification_payment'] == 'wa') {
-            Message::sendWhatsapp($customer['phonenumber'], $textInvoice);
+            Message::sendWhatsapp($customer['phonenumber'], $textInvoice, Message::customerOwnershipContext($customer));
         } else if ($config['user_notification_payment'] == 'email') {
             Message::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' ' . $inv, $textInvoice);
         }

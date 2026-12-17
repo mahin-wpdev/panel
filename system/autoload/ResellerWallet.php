@@ -175,7 +175,7 @@ class ResellerWallet
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 
-    public static function creditTopupByResellerReference($gateway, array $payment, $sms)
+    public static function creditTopupByResellerReference($gateway, array $payment, $sms, ?int $expectedResellerId = null)
     {
         $incomingRef = strtolower(trim((string)($payment['ref'] ?? '')));
         if (!preg_match('/^([a-z0-9_-]{2,64})\.reseller$/', $incomingRef, $match)) {
@@ -189,7 +189,11 @@ class ResellerWallet
         if (count($resellers) !== 1) {
             throw new RuntimeException(count($resellers) ? 'Reseller reference is ambiguous; Admin review required.' : 'No active reseller matches Ref '.$incomingRef);
         }
-        $reseller=$resellers[0];$amount=round((float)($payment['amount']??0),2);$trxid=trim((string)($payment['trxid']??''));
+        $reseller=$resellers[0];
+        if ($expectedResellerId !== null && (int)$reseller['id'] !== $expectedResellerId) {
+            throw new RuntimeException('SMS gateway device is not assigned to the reseller in this payment reference.');
+        }
+        $amount=round((float)($payment['amount']??0),2);$trxid=trim((string)($payment['trxid']??''));
         if($amount<=0||$trxid==='')throw new RuntimeException('Invalid amount or missing gateway TrxID.');
         $db=self::db();$db->beginTransaction();
         try{

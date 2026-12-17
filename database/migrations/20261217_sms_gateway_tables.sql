@@ -2,7 +2,10 @@ CREATE TABLE IF NOT EXISTS tbl_sms_gateway_devices (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     device_id VARCHAR(64) NOT NULL,
     token_hash CHAR(64) NOT NULL,
-    device_name VARCHAR(120) NOT NULL DEFAULT '',
+    label VARCHAR(120) NOT NULL DEFAULT '',
+    owner_type ENUM('admin','reseller') NOT NULL DEFAULT 'admin',
+    reseller_id BIGINT UNSIGNED NULL,
+    installation_id CHAR(36) NULL,
     is_enabled TINYINT(1) NOT NULL DEFAULT 1,
     last_seen_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -10,7 +13,8 @@ CREATE TABLE IF NOT EXISTS tbl_sms_gateway_devices (
     PRIMARY KEY (id),
     UNIQUE KEY uq_sms_gateway_device_id (device_id),
     UNIQUE KEY uq_sms_gateway_token_hash (token_hash),
-    KEY idx_sms_gateway_device_enabled (is_enabled,last_seen_at)
+    KEY idx_sms_gateway_device_enabled (is_enabled,last_seen_at),
+    KEY idx_sms_gateway_device_owner (owner_type,reseller_id,is_enabled)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS tbl_sms_gateway_inbox (

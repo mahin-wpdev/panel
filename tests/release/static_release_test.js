@@ -227,4 +227,21 @@ assert.match(read('system/controllers/order.php'), /getAttribute\("Invoice", \$i
   'customer wallet recharge must charge the same postpaid invoice amount that Package records');
 assert.match(resellerController, /in_array\(\$operation,\['assign','unassign'\],true\)/,
   'bulk ownership must reject unknown operations instead of assigning arbitrary reseller IDs');
+const smsApi = read('sms-gateway-api.php');
+assert.match(smsApi, /HTTP_X_INSTALLATION_ID/);
+assert.match(smsApi, /DEVICE_MISMATCH/);
+assert.match(smsApi, /device_owner_label/);
+assert.match(smsApi, /owner_type/);
+const messageSource = read('system/autoload/Message.php');
+assert.match(messageSource, /findSmsGatewayDevice[\s\S]*where\('owner_type', \$sourceType\)/);
+assert.match(messageSource, /customerOwnershipContext/);
+assert.match(messageSource, /No enabled Android SMS gateway device is assigned to this owner/);
+const smsIngest = read('system/mobile/sms-payment-ingest.php');
+assert.match(smsIngest, /creditTopupByResellerReference\(\$method, \$walletPayment, \$message, \$resellerId\)/);
+assert.match(smsIngest, /processCustomerPayment\(\$reseller, \$method, \$walletPayment, \$message\)/);
+assert.match(read('system/controllers/settings.php'), /save_sms_device_owners/);
+assert.match(read('ui/ui/admin/settings/app.tpl'), /sms_device_owner/);
+assert.match(read('system/updates.json'), /installation_id CHAR\(36\)/);
+assert.match(read('database/migrations/20261217_sms_gateway_tables.sql'), /owner_type ENUM\('admin','reseller'\)/);
+assert.match(read('system/autoload/OltManager.php'), /cdataConnect/);
 console.log('PASS: installer, webhook auth, receipts, billing snapshots, reseller pricing, mobile recovery, ownership validation, security, ONU, setup, WhatsApp, sessions, and traffic invariants');

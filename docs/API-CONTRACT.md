@@ -1,55 +1,34 @@
-# Mobile API contract
+# JM SMS Gateway HTTPS API v1
 
-The mobile API keeps its existing JSON response envelopes and data fields.
+Base URL: https://160.236.59.73/api/sms-gateway/v1/
 
-## Admin manual recharge
+All requests require a unique per-device Bearer token and HTTPS. New Android builds also send a persistent X-Installation-ID UUID. The first authenticated request binds the UUID to the registered device; later requests must match. Legacy installations remain temporarily compatible until first binding.
 
-POST /mobile-api.php?action=admin-recharge
+## GET handshake
+Path: /handshake?device_id=01
 
-Required headers:
+Authenticates the device, updates last_seen_at, and returns server time, heartbeat interval (600 seconds), pending outgoing count, incoming message count, allowed_senders, device_owner_type and device_owner_label. Owner fields are server-assigned and read-only to the Android client.
 
-- Authorization: Bearer <access_token>
-- Content-Type: application/json
-- Idempotency-Key: <UUID> — required; maximum 64 characters.
+## POST incoming
+Path: /incoming
 
-The JSON body retains the existing admin recharge fields (customer_id, plan_id,
-expected_plan_id, username, payment_verified, and optional
-expected_preview_amount). The server derives its internal request reference
-from the idempotency key; clients must reuse the same key when retrying the same
-operation and use a new UUID for a different recharge.
+Request JSON contains device_id and messages array with local_id, from, message, received_at. Response: {"success":true,"accepted_local_ids":[123]}.
+The server authenticates the device token and installation ID, then resolves Admin/Reseller ownership from the registered device record. Admin-owned devices use Admin auto-recharge; Reseller-owned devices can credit only that assigned reseller's wallet top-ups and customer payment intents. The app cannot submit or override reseller_id. Messages are deduplicated by device/local ID/received timestamp and payment TrxID.
 
-A repeated key with the same actor and payload returns the stored result. Reusing
-the same actor-scoped key with a different payload returns HTTP 409
-IDEMPOTENCY_KEY_CONFLICT. An operation left pending after an uncertain failure
-is not executed again; the client receives a review-required 409 response.
+## GET outbox
+Path: /outbox?device_id=01&limit=20
 
-## Android SMS gateway
+Response messages contain id, to and message. The server leases each item to one device for three minutes. Queued messages and expired leases are returned. Confirmed failed messages are eligible after a ten-minute cooldown while attempts are below five.
 
-GET /sms-gateway-api.php?route=handshake&device_id={device_id}
+## POST status
+Path: /outbox/{id}/status
 
-The authenticated response retains `success`, `server_time`,
-`heartbeat_interval_seconds`, `pending_outgoing`, and `incoming_count`.
-It may additionally include `allowed_senders`, a list read from the
-PHPNuxBill appconfig setting `sms_gateway_allowed_senders`. See
-[SMS gateway sender allowlist](SMS-GATEWAY.md) for configuration.
+Request JSON: {"device_id":"01","status":"submitted_to_sim"}.
+Allowed statuses: submitted_to_sim, sent, failed. submitted_to_sim means Android accepted the send request; it is not a delivery receipt.
 
-
-## Installation-bound mobile sessions
-
-The unified login endpoint accepts an optional device_id (or installation_id)
-in its JSON body. New sessions store that installation identifier. Once a
-session is bound, every authenticated request and refresh must send the same
-identifier in the X-Device-ID header (or device_id query parameter for GET
-requests). A mismatch returns DEVICE_MISMATCH. A legacy session with no
-stored device ID remains compatible and becomes bound on its first refresh
-that includes a valid installation identifier.
-
-Installation IDs must be 8-64 characters from A-Z, a-z, digits, dot,
-underscore, colon, or hyphen. The Android client should persist one random
-installation ID and send it on login, refresh, and all subsequent API calls.
-
-## SMS ownership metadata
-
-Android SMS gateway outbox items include additive source_type (admin or
-reseller) and reseller_id fields. The Panel also stores these fields in
-message logs. Existing Android clients may ignore the extra fields.
+## Security
+- Device tokens are hashed at rest.
+- Device owner (Admin or one specific active Reseller) is stored server-side and determines SMS routing and incoming payment ownership.
+- Installation ID is bound to the registered device on first request; mismatched installations are rejected.
+- No PHPNuxBill admin credentials or reseller IDs are embedded in the APK.
+- API requires HTTPS; app validates system trust, pins server SPKI and retains hostname verification.

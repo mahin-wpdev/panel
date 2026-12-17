@@ -33,6 +33,32 @@ class Message
     }
 
 
+    public static function customerOwnershipContext($customer): array
+    {
+        $resellerId = 0;
+        if (is_array($customer) || $customer instanceof ArrayAccess) {
+            $resellerId = (int)($customer['reseller_id'] ?? 0);
+        } elseif (is_object($customer)) {
+            $resellerId = (int)($customer->reseller_id ?? 0);
+        }
+        return $resellerId > 0
+            ? ['source_type' => 'reseller', 'reseller_id' => $resellerId]
+            : ['source_type' => 'admin'];
+    }
+
+    public static function findSmsGatewayDevice(string $sourceType = 'admin', ?int $resellerId = null)
+    {
+        $sourceType = $sourceType === 'reseller' ? 'reseller' : 'admin';
+        $query = ORM::for_table('tbl_sms_gateway_devices')->where('is_enabled', 1)->where('owner_type', $sourceType);
+        if ($sourceType === 'reseller') {
+            if (!$resellerId || $resellerId < 1) return null;
+            $query->where('reseller_id', $resellerId);
+        } else {
+            $query->where_null('reseller_id');
+        }
+        return $query->order_by_desc('last_seen_at')->find_one();
+    }
+
     public static function sendSMS($phone, $txt, array $context = [])
     {
         global $config;
@@ -44,8 +70,8 @@ class Message
 
         if (strtolower(trim((string) ($config['sms_url'] ?? ''))) === 'android-sim') {
             try {
-                $device = ORM::for_table('tbl_sms_gateway_devices')->where('is_enabled', 1)->order_by_desc('last_seen_at')->find_one();
-                if (!$device) throw new RuntimeException('No enabled Android SMS gateway device is registered');
+                $device = self::findSmsGatewayDevice($sourceType, $resellerId);
+                if (!$device) throw new RuntimeException('No enabled Android SMS gateway device is assigned to this owner');
 
                 $messageId = bin2hex(random_bytes(16));
                 $now = date('Y-m-d H:i:s');
@@ -364,11 +390,11 @@ class Message
             && !empty($message) && in_array($via, ['sms', 'wa'])
         ) {
             if ($via == 'sms') {
-                Message::sendSMS($customer['phonenumber'], $msg);
+                Message::sendSMS($customer['phonenumber'], $msg, self::customerOwnershipContext($customer));
             } else if ($via == 'email') {
                 self::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Internet Plan Reminder"), $msg);
             } else if ($via == 'wa') {
-                Message::sendWhatsapp($customer['phonenumber'], $msg);
+                Message::sendWhatsapp($customer['phonenumber'], $msg, self::customerOwnershipContext($customer));
             }
         }
         return "$via: $msg";
@@ -386,11 +412,11 @@ class Message
             && !empty($message) && in_array($via, ['sms', 'wa', 'email'])
         ) {
             if ($via == 'sms') {
-                Message::sendSMS($phone, $msg);
+                Message::sendSMS($phone, $msg, self::customerOwnershipContext($cust));
             } else if ($via == 'email') {
                 self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Balance Notification"), $msg);
             } else if ($via == 'wa') {
-                Message::sendWhatsapp($phone, $msg);
+                Message::sendWhatsapp($phone, $msg, self::customerOwnershipContext($cust));
             }
             self::addToInbox($cust['id'], Lang::T('Balance Notification'), $msg);
         }
@@ -445,11 +471,11 @@ class Message
         $textInvoice = str_replace('[[bills]]', $note, $textInvoice);
 
         if ($config['user_notification_payment'] == 'sms') {
-            Message::sendSMS($cust['phonenumber'], $textInvoice);
+            Message::sendSMS($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
         } else if ($config['user_notification_payment'] == 'email') {
             self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' #' . $trx['invoice'], $textInvoice);
         } else if ($config['user_notification_payment'] == 'wa') {
-            Message::sendWhatsapp($cust['phonenumber'], $textInvoice);
+            Message::sendWhatsapp($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
         }
     }
 
