@@ -589,12 +589,13 @@ switch ($action) {
 
             // Send welcome message
             if (isset($_POST['send_welcome_message']) && $_POST['send_welcome_message'] == true) {
-                $welcomeMessage = Lang::getNotifText('welcome_message');
-                $welcomeMessage = str_replace('[[company]]', $config['CompanyName'], $welcomeMessage);
-                $welcomeMessage = str_replace('[[name]]', $d['fullname'], $welcomeMessage);
-                $welcomeMessage = str_replace('[[username]]', $d['username'], $welcomeMessage);
-                $welcomeMessage = str_replace('[[password]]', $d['password'], $welcomeMessage);
-                $welcomeMessage = str_replace('[[url]]', APP_URL . '/?_route=login', $welcomeMessage);
+                $ownerId=(int)($d['reseller_id']??0);
+                $welcomeMessage = Lang::getNotifText('welcome_message',$ownerId,'sms');
+                $welcomeWhatsapp = Lang::getNotifText('welcome_message',$ownerId,'whatsapp');
+                foreach (['[[company]]'=>$config['CompanyName'],'[[name]]'=>$d['fullname'],'[[username]]'=>$d['username'],'[[password]]'=>$d['password'],'[[url]]'=>APP_URL.'/?_route=login'] as $placeholder=>$value) {
+                    $welcomeMessage=str_replace($placeholder,$value,$welcomeMessage);
+                    $welcomeWhatsapp=str_replace($placeholder,$value,$welcomeWhatsapp);
+                }
 
                 $emailSubject = "Welcome to " . $config['CompanyName'];
 
@@ -607,7 +608,7 @@ switch ($action) {
                     'whatsapp' => [
                         'enabled' => isset($_POST['wa']),
                         'method' => 'sendWhatsapp',
-                        'args' => [$d['phonenumber'], $welcomeMessage]
+                        'args' => [$d['phonenumber'], $welcomeWhatsapp]
                     ],
                     'email' => [
                         'enabled' => isset($_POST['mail']),

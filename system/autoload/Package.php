@@ -18,7 +18,7 @@ class Package
      * @param array $pgids payment gateway ids
      * @return boolean
      */
-    public static function rechargeUser($id_customer, $router_name, $plan_id, $gateway, $channel, $note = '', $taxAmount = 0, $priceOverride = null, ?string $operationKey = null, bool $skipProvisioning = false, ?string $invoiceOverride = null)
+    public static function rechargeUser($id_customer, $router_name, $plan_id, $gateway, $channel, $note = '', $taxAmount = 0, $priceOverride = null, ?string $operationKey = null, bool $skipProvisioning = false, ?string $invoiceOverride = null, ?string $expiryOverride = null)
     {
         // Every channel funnels through this lock, so web, mobile, cron and
         // gateway callbacks cannot mutate one customer's entitlement together.
@@ -37,14 +37,14 @@ class Package
                     throw new RuntimeException('A previous recharge for this customer needs reconciliation before another recharge can run.');
                 }
             }
-            return self::rechargeUserLocked($id_customer, $router_name, $plan_id, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $skipProvisioning, $invoiceOverride);
+            return self::rechargeUserLocked($id_customer, $router_name, $plan_id, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $skipProvisioning, $invoiceOverride, $expiryOverride);
         } finally {
             $release = $db->prepare('SELECT RELEASE_LOCK(?)');
             $release->execute([$lockName]);
         }
     }
 
-    private static function rechargeUserLocked($id_customer, $router_name, $plan_id, $gateway, $channel, $note = '', $taxAmount = 0, $priceOverride = null, ?string $operationKey = null, bool $skipProvisioning = false, ?string $invoiceOverride = null)
+    private static function rechargeUserLocked($id_customer, $router_name, $plan_id, $gateway, $channel, $note = '', $taxAmount = 0, $priceOverride = null, ?string $operationKey = null, bool $skipProvisioning = false, ?string $invoiceOverride = null, ?string $expiryOverride = null)
     {
         global $config, $admin, $c, $p, $b, $t, $d, $zero, $trx, $_app_stage, $isChangePlan;
         $date_only = date("Y-m-d");
@@ -277,7 +277,8 @@ class Package
             }
 
             //if ($b['status'] == 'on') {
-            self::prepareRechargeProvisioning($id_customer, $p, $router_name, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $inv, $skipProvisioning);
+            if ($expiryOverride !== null) { $overrideTs = strtotime($expiryOverride); if ($overrideTs === false || $overrideTs <= time()) throw new InvalidArgumentException('Invalid expiry extension date.'); $date_exp = date('Y-m-d', $overrideTs); $time = date('H:i:s', $overrideTs); }
+            self::prepareRechargeProvisioning($id_customer, $p, $router_name, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $inv, $skipProvisioning, $expiryOverride);
             try {
                 if (!$skipProvisioning) self::provisionCustomer($c, $p, $router_name, $_app_stage, $date_exp . ' ' . $time);
                 self::finishRechargeProvisioning($operationKey, $skipProvisioning);
@@ -381,7 +382,8 @@ class Package
             }
         } else {
             // active plan not exists
-            self::prepareRechargeProvisioning($id_customer, $p, $router_name, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $inv, $skipProvisioning);
+            if ($expiryOverride !== null) { $overrideTs = strtotime($expiryOverride); if ($overrideTs === false || $overrideTs <= time()) throw new InvalidArgumentException('Invalid expiry extension date.'); $date_exp = date('Y-m-d', $overrideTs); $time = date('H:i:s', $overrideTs); }
+            self::prepareRechargeProvisioning($id_customer, $p, $router_name, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $inv, $skipProvisioning, $expiryOverride);
             try {
                 if (!$skipProvisioning) self::provisionCustomer($c, $p, $router_name, $_app_stage, $date_exp . ' ' . $time);
                 self::finishRechargeProvisioning($operationKey, $skipProvisioning);
@@ -500,7 +502,7 @@ class Package
         return $inv;
     }
 
-    private static function prepareRechargeProvisioning(int $customerId, $plan, string $router, string $gateway, string $channel, string $note, $taxAmount, $priceOverride, ?string $operationKey, string $invoice, bool $skipProvisioning): void
+    private static function prepareRechargeProvisioning(int $customerId, $plan, string $router, string $gateway, string $channel, string $note, $taxAmount, $priceOverride, ?string $operationKey, string $invoice, bool $skipProvisioning, ?string $expiryOverride = null): void
     {
         if (!$operationKey || $customerId <= 0 || !class_exists('RechargeOutbox')) return;
         $db = ORM::get_db();
@@ -522,6 +524,7 @@ class Package
             'note' => $note,
             'tax_amount' => $taxAmount,
             'price_override' => $priceOverride,
+            'expiry_override' => $expiryOverride,
             'invoice' => $invoice,
             'admin_id' => (int)($admin['id'] ?? 0),
         ]);
@@ -541,7 +544,8 @@ class Package
             (int)$entry['customer_id'], (string)$entry['router'], (int)$entry['plan_id'],
             (string)$entry['gateway'], (string)$entry['channel'], (string)$entry['note'],
             (float)$entry['tax_amount'], $entry['price_override'] === null ? null : (float)$entry['price_override'],
-            (string)$entry['operation_key'], true, (string)$entry['invoice']
+            (string)$entry['operation_key'], true, (string)$entry['invoice'],
+            isset($entry['expiry_override']) && $entry['expiry_override'] !== '' ? (string)$entry['expiry_override'] : null
         );
         if (!is_string($invoice) || $invoice === '') throw new RuntimeException('Recharge ledger replay failed.');
         return $invoice;
@@ -602,7 +606,7 @@ class Package
         Balance::plus($customer['id'], $plan['price']);
         $balance = $customer['balance'] + $plan['price'];
 
-        $textInvoice = Lang::getNotifText('invoice_balance');
+        $textInvoice = Lang::getNotifText('invoice_balance',(int)($customer['reseller_id']??0),$config['user_notification_payment']==='wa'?'whatsapp':'sms');
         $textInvoice = str_replace('[[company_name]]', $config['CompanyName'], $textInvoice);
         $textInvoice = str_replace('[[address]]', $config['address'], $textInvoice);
         $textInvoice = str_replace('[[phone]]', $config['phone'], $textInvoice);
@@ -670,7 +674,7 @@ class Package
         Balance::plus($customer['id'], $plan['price']);
         $balance = $customer['balance'] + $plan['price'];
 
-        $textInvoice = Lang::getNotifText('invoice_balance');
+        $textInvoice = Lang::getNotifText('invoice_balance',(int)($customer['reseller_id']??0),$config['user_notification_payment']==='wa'?'whatsapp':'sms');
         $textInvoice = str_replace('[[company_name]]', $config['CompanyName'], $textInvoice);
         $textInvoice = str_replace('[[address]]', $config['address'], $textInvoice);
         $textInvoice = str_replace('[[phone]]', $config['phone'], $textInvoice);

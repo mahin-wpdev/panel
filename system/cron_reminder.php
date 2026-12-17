@@ -55,7 +55,7 @@ foreach ($d as $ds) {
                     $c,
                     $p['name_plan'],
                     $price,
-                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_7_day')),
+                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_7_day',(int)($c['reseller_id']??0),$config['user_notification_reminder']==='wa'?'whatsapp':'sms')),
                     $config['user_notification_reminder']
                 ) . "\n";
             } catch (Exception $e) {
@@ -67,7 +67,7 @@ foreach ($d as $ds) {
                     $c,
                     $p['name_plan'],
                     $price,
-                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_3_day')),
+                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_3_day',(int)($c['reseller_id']??0),$config['user_notification_reminder']==='wa'?'whatsapp':'sms')),
                     $config['user_notification_reminder']
                 ) . "\n";
             } catch (Exception $e) {
@@ -79,7 +79,7 @@ foreach ($d as $ds) {
                     $c,
                     $p['name_plan'],
                     $price,
-                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_1_day')),
+                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_1_day',(int)($c['reseller_id']??0),$config['user_notification_reminder']==='wa'?'whatsapp':'sms')),
                     $config['user_notification_reminder']
                 ) . "\n";
             } catch (Exception $e) {

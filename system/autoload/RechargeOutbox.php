@@ -24,14 +24,14 @@ class RechargeOutbox
 
         $q = $db->prepare("INSERT INTO tbl_recharge_provisioning_outbox
             (operation_key,customer_id,plan_id,router,gateway,channel,note,tax_amount,
-             price_override,invoice,admin_id,status,attempts,last_error,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,'provisioning',1,'',NOW(),NOW())");
+             price_override,expiry_override,invoice,admin_id,status,attempts,last_error,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'provisioning',1,'',NOW(),NOW())");
         $q->execute([
             $key, (int)$operation['customer_id'], (int)$operation['plan_id'],
             (string)$operation['router'], (string)$operation['gateway'],
             (string)$operation['channel'], (string)$operation['note'],
             round((float)$operation['tax_amount'], 2), $operation['price_override'],
-            (string)$operation['invoice'], (int)$operation['admin_id'],
+            $operation['expiry_override'] ?? null, (string)$operation['invoice'], (int)$operation['admin_id'],
         ]);
     }
 

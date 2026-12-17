@@ -45,7 +45,7 @@ try {
 }
 
 
-$textExpired = Lang::getNotifText('expired');
+$textExpired = '';
 
 $d = ORM::for_table('tbl_user_recharges')->where('status', 'on')->where_lte('expiration', date("Y-m-d"))->find_many();
 echo "Found " . count($d) . " user(s)\n";
@@ -71,6 +71,7 @@ foreach ($d as $ds) {
             if (!$c) {
                 $c = $u;
             }
+            $textExpired = Lang::getNotifText('expired',(int)($c['reseller_id']??0),$config['user_notification_expired']==='wa'?'whatsapp':'sms');
 
             // Fetch plan details
             $p = ORM::for_table('tbl_plans')->where('id', $u['plan_id'])->find_one();

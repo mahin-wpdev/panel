@@ -142,8 +142,6 @@ assert.match(panelEntrypoint, /olt-encryption\.key/);
 assert.match(panelEntrypoint, /head -c 32 \/dev\/urandom/);
 assert.match(panelEntrypoint, /refusing to replace an existing key/);
 const autorecharge = read('autorecharge/autorecharge.php');
-assert.match(autorecharge, /auto_payment_sms_secret/);
-assert.match(autorecharge, /hash_equals\(/);
 assert.doesNotMatch(autorecharge, /\$_GET\s*\[\s*['"]secret['"]\s*\]|\$data\s*\[\s*['"]secret['"]\s*\]/,
   'webhook secrets must not be accepted in URLs or request bodies');
 assert.match(autorecharge, /5\s*\*\s*1024\s*\*\s*1024/,
@@ -248,4 +246,25 @@ assert.match(read('database/migrations/20261218_mobile_payment_receipts.sql'), /
 assert.match(read('system/updates.json'), /tbl_mobile_payment_receipts/);
 assert.match(read('database/migrations/20261218_sms_gateway_payment_audit.sql'), /CREATE TABLE IF NOT EXISTS tbl_sms_gateway_payment_audit/);
 assert.match(read('system/updates.json'), /payment_status ENUM/);
-console.log('PASS: installer, webhook auth, receipts, billing snapshots, reseller pricing, mobile recovery, ownership validation, security, ONU, setup, WhatsApp, sessions, and traffic invariants');
+const profitSource = read('system/autoload/ResellerProfit.php');
+assert.match(profitSource, /if \(\$resellerId > 0\)[\s\S]*?reseller_income,status,effective_on[\s\S]*?\$amount, 0, 'direct', 0, 0, 0, 0/,
+  'reseller package recharge events must have zero reseller commission');
+assert.match(read('system/autoload/ResellerWallet.php'), /Admin controls the only valid package price/);
+assert.match(read('system/autoload/ResellerExpiryExtension.php'), /tbl_reseller_expiry_extension_operations/);
+assert.match(read('system/autoload/ResellerExpiryExtension.php'), /Customer Wallet/);
+assert.match(read('system/autoload/ResellerCustomerWallet.php'), /GET_LOCK/);
+assert.match(read('system/autoload/ResellerNotificationTemplates.php'), /replaceReceiverPlaceholders/);
+assert.match(read('sms-gateway-api.php'), /status='manual_review'/);
+assert.doesNotMatch(read('sms-gateway-api.php'), /attempts<5/);
+assert.match(read('system/mobile/sms-payment-ingest.php'), /jm_sms_process_pending_inbox/);
+assert.match(read('system/updates.json'), /tbl_reseller_expiry_extension_operations/);
+assert.match(read('system/updates.json'), /ENUM\('pending','unverified','credited','failed','duplicate'\)/);
+assert.ok(!fs.existsSync(path.join(root, 'autorecharge/admin-wallet.php')));
+assert.ok(!fs.existsSync(path.join(root, 'autorecharge/reseller-wallet.php')));
+assert.ok(!fs.existsSync(path.join(root, 'autorecharge/bkash.php')));
+assert.ok(!fs.existsSync(path.join(root, 'autorecharge/bkash_merchant.php')));
+assert.doesNotMatch(read('ui/ui/admin/reseller/wallet.tpl'), /SMS Forwarder webhook/);
+assert.doesNotMatch(read('ui/ui/admin/reseller/wallets.tpl'), /Separate Admin Wallet Webhook Tokens/);
+assert.doesNotMatch(read('autorecharge/autorecharge.php'), /autorecharge_require_webhook_secret|HTTP_X_WEBHOOK_SECRET/);
+assert.match(read('system/autoload/ResellerWallet.php'), /tbl_reseller_wallet_payment_events/);
+console.log('PASS: reseller top-up-only bonus, Admin package pricing, prorata expiry, balanced wallets, owner templates, Android pending/retry queue, disabled legacy webhook endpoints, payments, security and existing mobile invariants');

@@ -10,15 +10,21 @@ function jm_sms_sender_key(string $sender): string {
     return strtoupper((string)preg_replace('/[^A-Za-z0-9]+/', '', trim($sender)));
 }
 
-function jm_sms_expected_sender(string $method): array {
+function jm_sms_expected_sender(string $method, ?PDO $pdo = null): array {
     $variables = [
         'bkash_personal' => 'AUTORECHARGE_BKASH_PERSONAL_SENDER',
         'bkash_merchant' => 'AUTORECHARGE_BKASH_MERCHANT_SENDER',
         'nagad' => 'AUTORECHARGE_NAGAD_SENDER',
+        'rocket' => 'AUTORECHARGE_ROCKET_SENDER',
     ];
     $variable = $variables[$method] ?? '';
     if ($variable === '') return [];
     $configured = (string)getenv($variable);
+    if ($configured === '' && $pdo instanceof PDO) {
+        $setting = $pdo->prepare('SELECT value FROM tbl_appconfig WHERE setting=? LIMIT 1');
+        $setting->execute(['sms_gateway_'.$method.'_senders']);
+        $configured = (string)($setting->fetchColumn() ?: '');
+    }
     if ($configured === '') return [];
     $senders = [];
     foreach (preg_split('/[,;\n]+/', $configured) ?: [] as $sender) {
@@ -130,10 +136,10 @@ function jm_sms_reserve_payment_receipt(PDO $pdo, string $method, string $trxid,
  */
 function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string $smsSender, string $message, ?array &$metadata = null, array $device = []): string {
     $metadata = ['payment_method' => null, 'transaction_id' => null];
-    $methods = ['bkash_personal', 'bkash_merchant', 'nagad'];
+    $methods = ['bkash_personal', 'bkash_merchant', 'nagad', 'rocket'];
     $method = null;
     foreach ($methods as $candidate) {
-        if (jm_sms_sender_is_expected($smsSender, jm_sms_expected_sender($candidate))) {
+        if (jm_sms_sender_is_expected($smsSender, jm_sms_expected_sender($candidate, $pdo))) {
             $method = $candidate;
             break;
         }
@@ -188,4 +194,26 @@ function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string 
         error_log('[SMS payment ingest] ' . $error->getMessage());
         return 'failed';
     }
+}
+
+/** Resume only rows that were durably accepted but not yet processed. Historical
+ * unverified rows are deliberately excluded because they may have been manually
+ * reconciled before this worker existed. */
+function jm_sms_process_pending_inbox(PDO $pdo, string $deviceId, array $device, int $limit = 25): int {
+    $limit=max(1,min(100,$limit));
+    $q=$pdo->prepare("SELECT local_id,sender,message_content,received_at_ms FROM tbl_sms_gateway_inbox
+        WHERE device_id=? AND payment_status='pending' ORDER BY created_at ASC LIMIT ".$limit);
+    $q->execute([$deviceId]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$processed=0;
+    foreach($rows as $row){
+        $metadata=[];
+        $outcome=jm_sms_credit_payment($pdo,$deviceId,(int)$row['local_id'],(string)$row['sender'],
+            (string)$row['message_content'],$metadata,$device);
+        $status=$pdo->prepare("UPDATE tbl_sms_gateway_inbox SET payment_status=?,payment_method=?,transaction_id=? WHERE device_id=? AND local_id=? AND received_at_ms=? AND payment_status='pending'");
+        $status->execute([$outcome,$metadata['payment_method']??null,$metadata['transaction_id']??null,
+            $deviceId,(int)$row['local_id'],(int)$row['received_at_ms']]);
+        $audit=$pdo->prepare('UPDATE tbl_sms_gateway_payment_audit SET transaction_id=?,payment_method=?,outcome=?,updated_at=NOW() WHERE device_id=? AND local_id=?');
+        $audit->execute([$metadata['transaction_id']??null,$metadata['payment_method']??null,$outcome,$deviceId,(int)$row['local_id']]);
+        $processed++;
+    }
+    return $processed;
 }

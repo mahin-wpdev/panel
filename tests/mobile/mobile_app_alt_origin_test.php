@@ -12,6 +12,7 @@ if (jmapp_contextualize_release($release)['download_url'] !==
 $_SERVER['HTTP_HOST'] = 'untrusted.example:8443';
 if (jmapp_contextualize_release($release)['download_url'] !==
  'https://27.147.201.165/panel/mobile-app-download.php') throw new RuntimeException('Untrusted host accepted');
+$_SERVER['HTTP_HOST'] = '27.147.201.165:8443';
 if (jmapp_replace_placeholder('Download [[app_download_link]]') !==
  'Download https://27.147.201.165:8443/panel/mobile-app-download.php')
  throw new RuntimeException('LTE placeholder wrong');

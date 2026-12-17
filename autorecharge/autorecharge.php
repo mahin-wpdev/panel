@@ -39,7 +39,7 @@ function autorecharge_log($file, $message)
 function autorecharge_gateway($gateway)
 {
     /*
-     * Gateway names are supplied by trusted webhook/parser files.
+     * Gateway names are supplied by trusted payment SMS parsers and the authenticated Android gateway API.
      * Keep the engine gateway-agnostic so adding Rocket/Upay/etc. does not
      * require editing this shared file. Remove control characters only.
      */
@@ -50,29 +50,6 @@ function autorecharge_gateway($gateway)
     return trim((string) $gateway);
 }
 
-function autorecharge_require_webhook_secret(array $data)
-{
-    $config = ORM::for_table('tbl_appconfig')
-        ->where('setting', 'auto_payment_sms_secret')
-        ->find_one();
-    $expected = $config ? trim((string) $config->value) : '';
-    $provided = trim((string) (
-        $_SERVER['HTTP_X_WEBHOOK_SECRET']
-        ?? $_SERVER['HTTP_X_API_KEY']
-        ?? ''
-    ));
-
-    if ($expected !== '' && $provided !== '' && hash_equals($expected, $provided)) {
-        return;
-    }
-
-    http_response_code(403);
-    echo json_encode([
-        'status' => 'error',
-        'message' => 'Webhook authentication failed',
-    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    exit;
-}
 
 function autorecharge_response_code(array $result): int
 {
@@ -432,7 +409,7 @@ function autorecharge_reserve_external_payment($gateway, $trxid)
 /*
  * Save a successful receipt. Clean installs should use VARCHAR for
  * transaction_id (see migration.sql). For old installs where it is still INT,
- * fall back to the numeric suffix of values such as INV-116 so the webhook
+ * fall back to the numeric suffix of values such as INV-116 so the Android SMS payment request
  * does not fail after PHPNuxBill has already completed the recharge.
  */
 function autorecharge_save_success_receipt($row, $transactionId)

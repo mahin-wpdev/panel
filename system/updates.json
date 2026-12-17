@@ -242,5 +242,33 @@
         "ALTER TABLE tbl_sms_gateway_inbox ADD COLUMN IF NOT EXISTS payment_method VARCHAR(32) NULL",
         "ALTER TABLE tbl_sms_gateway_inbox ADD COLUMN IF NOT EXISTS transaction_id VARCHAR(100) NULL",
         "CREATE TABLE IF NOT EXISTS tbl_sms_gateway_payment_audit (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,device_id VARCHAR(100) NOT NULL,local_id BIGINT UNSIGNED NOT NULL,transaction_id VARCHAR(100) NULL,payment_method VARCHAR(32) NULL,outcome VARCHAR(32) NOT NULL DEFAULT 'unverified',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(id),UNIQUE KEY uq_sms_gateway_payment_audit_device_local(device_id,local_id),KEY idx_sms_gateway_payment_audit_outcome(outcome,created_at),KEY idx_sms_gateway_payment_audit_trxid(transaction_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    ],
+    "2026.12.18.5": [
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_customer_wallet_ledger (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,reseller_id INT UNSIGNED NOT NULL,customer_id INT NOT NULL,actor_id INT UNSIGNED NOT NULL,operation ENUM('credit','debit') NOT NULL,amount DECIMAL(15,2) NOT NULL,customer_balance_before DECIMAL(15,2) NOT NULL,customer_balance_after DECIMAL(15,2) NOT NULL,reseller_balance_before DECIMAL(15,2) NOT NULL,reseller_balance_after DECIMAL(15,2) NOT NULL,operation_key CHAR(64) NOT NULL,note VARCHAR(255) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id),UNIQUE KEY uq_reseller_customer_wallet_operation(operation_key),KEY idx_reseller_customer_wallet_owner(reseller_id,customer_id,id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    ],
+    "2026.12.18.6": [
+        "ALTER TABLE tbl_recharge_provisioning_outbox ADD COLUMN IF NOT EXISTS expiry_override DATETIME NULL AFTER price_override",
+        "ALTER TABLE tbl_reseller_customer_wallet_ledger MODIFY reseller_balance_before DECIMAL(15,2) NULL, MODIFY reseller_balance_after DECIMAL(15,2) NULL",
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_expiry_extension_operations (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,operation_key CHAR(32) NOT NULL,reseller_id INT UNSIGNED NOT NULL,customer_id INT NOT NULL,plan_id INT NOT NULL,extra_days INT NOT NULL,amount DECIMAL(15,2) NOT NULL,expiry_before DATETIME NULL,expiry_after DATETIME NOT NULL,status ENUM('processing','completed','review','failed') NOT NULL DEFAULT 'processing',invoice VARCHAR(80) NULL,customer_balance_after DECIMAL(15,2) NULL,result_message VARCHAR(500) NULL,actor_id INT UNSIGNED NOT NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(id),UNIQUE KEY uq_reseller_expiry_operation(operation_key),KEY idx_reseller_expiry_owner(reseller_id,customer_id,status,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    ],
+    "2026.12.18.7": [
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_notification_templates (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,reseller_id INT UNSIGNED NOT NULL DEFAULT 0,template_key VARCHAR(64) NOT NULL,channel ENUM('sms','whatsapp') NOT NULL DEFAULT 'sms',body TEXT NOT NULL,is_enabled TINYINT(1) NOT NULL DEFAULT 1,updated_by INT UNSIGNED NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(id),UNIQUE KEY uq_reseller_notification_template(reseller_id,template_key,channel),KEY idx_reseller_notification_owner(reseller_id,is_enabled)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    ],
+    "2026.12.18.8": [
+        "ALTER TABLE tbl_sms_gateway_inbox MODIFY payment_status ENUM('pending','unverified','credited','failed','duplicate') NOT NULL DEFAULT 'pending'"
+    ],
+    "2026.12.18.9": [
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_wallet_payment_events LIKE tbl_reseller_wallet_webhook_events",
+        "INSERT IGNORE INTO tbl_reseller_wallet_payment_events SELECT * FROM tbl_reseller_wallet_webhook_events"
+    ],
+    "2026.12.18.10": [
+        "DROP TABLE IF EXISTS tbl_reseller_wallet_admin_webhook_tokens",
+        "DROP TABLE IF EXISTS tbl_reseller_wallet_webhook_events",
+        "ALTER TABLE tbl_resellers DROP COLUMN IF EXISTS wallet_webhook_token_hash",
+        "ALTER TABLE tbl_autopayment_gateway_settings DROP COLUMN IF EXISTS webhook_token, DROP COLUMN IF EXISTS webhook_token_required",
+        "DELETE FROM tbl_appconfig WHERE setting='auto_payment_sms_secret'"
+    ],
+    "2026.12.18.11": [
+        "UPDATE tbl_appconfig SET value='10' WHERE setting='sms_gateway_heartbeat_minutes' AND value='1'"
     ]
 }

@@ -71,6 +71,7 @@ try {
         $deviceId=trim((string)($_GET['device_id']??''));
         if ($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);
         $device=smsAuth($pdo,$deviceId);
+        jm_sms_process_pending_inbox($pdo,$deviceId,$device,25);
         $q=$pdo->query("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_heartbeat_minutes' LIMIT 1");
         $minutes=max(1,min(1440,(int)($q->fetchColumn()?:10)));
 
@@ -79,16 +80,22 @@ try {
         $senderSetting=$pdo->prepare("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_allowed_senders' LIMIT 1");
         $senderSetting->execute();
         $storedSenders=$senderSetting->fetchColumn();
-        $rawSenders=$storedSenders === false ? 'bKash,NAGAD,ROCKET' : trim((string)$storedSenders);
+        $rawSenders=$storedSenders === false ? '' : trim((string)$storedSenders);
         $decodedSenders=json_decode($rawSenders,true);
         $senderValues=is_array($decodedSenders) ? $decodedSenders : preg_split('/[,\r\n]+/', $rawSenders);
         $allowedSenders=[];
+        foreach (['bkash_personal','bkash_merchant','nagad','rocket'] as $gateway) {
+            $gatewayQuery=$pdo->prepare('SELECT value FROM tbl_appconfig WHERE setting=? LIMIT 1');
+            $gatewayQuery->execute(['sms_gateway_'.$gateway.'_senders']);
+            $gatewayValues=preg_split('/[,;\r\n]+/',(string)($gatewayQuery->fetchColumn()?:''))?:[];
+            foreach($gatewayValues as $gatewaySender){$gatewaySender=trim($gatewaySender);if($gatewaySender!=='')$allowedSenders[$gatewaySender]=$gatewaySender;}
+        }
         foreach ($senderValues as $sender) {
             if (!is_string($sender) && !is_numeric($sender)) continue;
             $sender=trim((string)$sender);
             if ($sender!=='' && strlen($sender)<=64) $allowedSenders[$sender]=$sender;
         }
-        $q=$pdo->prepare("SELECT COUNT(*) FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR (status='failed' AND attempts<5 AND updated_at<=DATE_SUB(NOW(),INTERVAL 10 MINUTE)))");
+        $q=$pdo->prepare("SELECT COUNT(*) FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR status='failed')");
         $q->execute([$deviceId]); $pending=(int)$q->fetchColumn();
         $q=$pdo->prepare('SELECT COUNT(*) FROM tbl_sms_gateway_inbox WHERE device_id=?');
         $q->execute([$deviceId]); $incoming=(int)$q->fetchColumn();
@@ -138,9 +145,9 @@ try {
                 $pdo->beginTransaction();
                 $insert=$pdo->prepare("INSERT INTO tbl_sms_gateway_inbox
                     (device_id,local_id,sender,message_content,received_at_ms,created_at,payment_status)
-                    VALUES (?,?,?,?,?,NOW(),'unverified')");
+                    VALUES (?,?,?,?,?,NOW(),'pending')");
                 $audit=$pdo->prepare("INSERT INTO tbl_sms_gateway_payment_audit
-                    (device_id,local_id,outcome,created_at) VALUES (?,?, 'unverified',NOW())
+                    (device_id,local_id,outcome,created_at) VALUES (?,?, 'pending',NOW())
                     ON DUPLICATE KEY UPDATE updated_at=NOW()");
                 foreach ($valid as $message) {
                     $insert->execute([$deviceId,$message['local_id'],$message['sender'],
@@ -186,7 +193,7 @@ try {
         smsAuth($pdo,$deviceId);
         $limit=max(1,min(20,(int)($_GET['limit']??20)));
         $pdo->beginTransaction();
-        $q=$pdo->prepare("SELECT id,recipient,message_content,source_type,reseller_id FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR (status='failed' AND attempts<5 AND updated_at<=DATE_SUB(NOW(),INTERVAL 10 MINUTE))) ORDER BY created_at ASC LIMIT ".$limit." FOR UPDATE");
+        $q=$pdo->prepare("SELECT id,recipient,message_content,source_type,reseller_id,status FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR status='failed') ORDER BY created_at ASC LIMIT ".$limit." FOR UPDATE");
         $q->execute([$deviceId]); $rows=$q->fetchAll();
         $lease=$pdo->prepare("UPDATE tbl_sms_gateway_outbox SET status='leased',attempts=attempts+1,lease_until=DATE_ADD(NOW(),INTERVAL 3 MINUTE),updated_at=NOW() WHERE id=? AND device_id=?");
         $messages=[];
@@ -202,10 +209,11 @@ try {
         $id=(string)$parts[1];
         if(!preg_match('/^[A-Za-z0-9_-]{1,64}$/',$id)) smsReply(400,['success'=>false,'error'=>'Invalid message id']);
         $body=smsBody(); $deviceId=trim((string)($body['device_id']??'')); $status=trim((string)($body['status']??''));
-        if($deviceId===''||!in_array($status,['submitted_to_sim','sent','failed'],true)) smsReply(400,['success'=>false,'error'=>'Invalid status payload']);
+        if($deviceId===''||!in_array($status,['submitted_to_sim','sent','failed','manual_review'],true)) smsReply(400,['success'=>false,'error'=>'Invalid status payload']);
         smsAuth($pdo,$deviceId);
         if($status==='sent') $sql="UPDATE tbl_sms_gateway_outbox SET status='sent',sent_at=NOW(),lease_until=NULL,error_message=NULL,updated_at=NOW() WHERE id=? AND device_id=?";
         elseif($status==='failed') $sql="UPDATE tbl_sms_gateway_outbox SET status='failed',lease_until=NULL,error_message='Android reported SMS send failure',updated_at=NOW() WHERE id=? AND device_id=?";
+        elseif($status==='manual_review') $sql="UPDATE tbl_sms_gateway_outbox SET status='manual_review',lease_until=NULL,error_message='Android send result is uncertain; manual reconciliation required',updated_at=NOW() WHERE id=? AND device_id=?";
         else $sql="UPDATE tbl_sms_gateway_outbox SET status='submitted_to_sim',lease_until=NULL,error_message=NULL,updated_at=NOW() WHERE id=? AND device_id=?";
         $q=$pdo->prepare($sql); $q->execute([$id,$deviceId]);
         if($q->rowCount()<1) {

@@ -3,7 +3,7 @@
 class ResellerWallet
 {
     private static function db(){ return ORM::get_db(); }
-    public static function gateways(){ return ['bkash_personal'=>'bKash Personal','bkash_merchant'=>'bKash Merchant','nagad'=>'Nagad']; }
+    public static function gateways(){ return ['bkash_personal'=>'bKash Personal','bkash_merchant'=>'bKash Merchant','nagad'=>'Nagad','rocket'=>'Rocket']; }
     public static function makeRef(){ return 'JT'.strtoupper(substr(bin2hex(random_bytes(8)),0,10)); }
 
     public static function parseSms($gateway,$sms)
@@ -82,13 +82,6 @@ class ResellerWallet
         $q->execute([(int)$rid,$gateway,$receiver]);
     }
 
-    public static function issueToken($rid)
-    {
-        $token=rtrim(strtr(base64_encode(random_bytes(36)),'+/','-_'),'=');
-        $q=self::db()->prepare("UPDATE tbl_resellers SET wallet_webhook_token_hash=? WHERE id=?");
-        $q->execute([hash('sha256',$token),(int)$rid]);return $token;
-    }
-
     public static function createCustomerIntent($rid,$customerId,$planId,$gateway)
     {
         $gateway=strtolower(trim((string)$gateway));
@@ -103,7 +96,8 @@ class ResellerWallet
         if(!$plan)throw new RuntimeException('Package is disabled.');
         $cfg=ORM::for_table('tbl_reseller_gateway_configs')->where('reseller_id',(int)$rid)->where('gateway',$gateway)->where('is_enabled',1)->find_one();
         if(!$cfg||trim((string)$cfg['receiver_number'])==='')throw new RuntimeException('Configure your merchant receiver first.');
-        $price=round((float)$pkg['customer_price'],2);if($price<=0)$price=round((float)$plan['price'],2);
+        // Admin controls the only valid package price; reseller override is ignored.
+        $price=round((float)$plan['price'],2);
         if($price<=0)throw new RuntimeException('Invalid package price.');
         $ref=self::makeRef();
         $q=self::db()->prepare("INSERT INTO tbl_reseller_customer_payments(reseller_id,customer_id,plan_id,expected_amount,gateway,ref_code,status,expires_at)
@@ -168,7 +162,7 @@ class ResellerWallet
             self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$prefix.':bonus','topup',$req['id'],'Top-up bonus '.number_format((float)$req['bonus_percent'],2).'%', $req['bonus_percent']);
             $u=$db->prepare("UPDATE tbl_reseller_topup_requests SET status='credited',gateway_trxid=?,sender_phone=?,sms_hash=?,paid_at=NOW(),credited_at=NOW() WHERE id=?");
             $u->execute([$payment['trxid'],$payment['sender'],hash('sha256',$sms),$req['id']]);
-            $event=$db->prepare("INSERT INTO tbl_reseller_wallet_webhook_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'admin_topup',?,?,'credited','Top-up credited')");
+            $event=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'admin_topup',?,?,'credited','Top-up credited')");
             $event->execute([$gateway,$payment['trxid'],$req['reseller_id'],$payment['ref'],hash('sha256',$sms)]);
             $db->commit();return ['status'=>'success','message'=>'Reseller wallet top-up credited','reseller_id'=>(int)$req['reseller_id'],
                 'deposit'=>$deposit,'bonus'=>$bonus,'total_credit'=>$deposit+$bonus,'balance'=>$after,'ref'=>$req['ref_code']];
@@ -200,7 +194,7 @@ class ResellerWallet
             $dup=$db->prepare("SELECT id FROM tbl_reseller_topup_requests WHERE gateway=? AND gateway_trxid=? FOR UPDATE");
             $dup->execute([$gateway,$trxid]);
             if($dup->fetch()){$db->commit();return ['status'=>'success','message'=>'Reseller top-up already processed','duplicate'=>true,'trxid'=>$trxid];}
-            $dup=$db->prepare("SELECT id,event_type FROM tbl_reseller_wallet_webhook_events WHERE gateway=? AND gateway_trxid=? FOR UPDATE");
+            $dup=$db->prepare("SELECT id,event_type FROM tbl_reseller_wallet_payment_events WHERE gateway=? AND gateway_trxid=? FOR UPDATE");
             $dup->execute([$gateway,$trxid]);
             if($dup->fetch())throw new RuntimeException('This gateway TrxID has already been used by another wallet payment.');
             self::ensureWallet((int)$reseller['id']);
@@ -220,7 +214,7 @@ class ResellerWallet
             self::ledger($db,$row,'topup_deposit','credit',$amount,$before+$amount,$reserved,$prefix.':principal','topup',$topupId,'Automatic reseller top-up Ref '.$incomingRef,$rate);
             $row['balance']=$before+$amount;
             self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$prefix.':bonus','topup',$topupId,'Automatic top-up bonus '.number_format($rate,2).'%', $rate);
-            $event=$db->prepare("INSERT INTO tbl_reseller_wallet_webhook_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message)
+            $event=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message)
               VALUES(?,?,?,'admin_topup',?,?,'credited','Automatic reseller reference top-up')");
             $event->execute([$gateway,$trxid,(int)$reseller['id'],$incomingRef,hash('sha256',(string)$sms)]);
             $db->commit();
@@ -244,7 +238,7 @@ class ResellerWallet
             $dup=$db->prepare("SELECT id FROM tbl_reseller_customer_payments WHERE gateway=? AND gateway_trxid=? LIMIT 1");$dup->execute([$gateway,$payment['trxid']]);if($dup->fetch())throw new RuntimeException('Duplicate gateway TrxID.');
             $u=$db->prepare("UPDATE tbl_reseller_customer_payments SET status='paid',gateway_trxid=?,sender_phone=?,paid_amount=?,sms_hash=?,paid_at=NOW() WHERE id=?");
             $u->execute([$payment['trxid'],$payment['sender'],$payment['amount'],hash('sha256',$sms),$intent['id']]);
-            $event=$db->prepare("INSERT INTO tbl_reseller_wallet_webhook_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'customer_payment',?,?,'paid','Customer payment received')");
+            $event=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'customer_payment',?,?,'paid','Customer payment received')");
             $event->execute([$gateway,$payment['trxid'],$reseller['id'],$intent['ref_code'],hash('sha256',$sms)]);
             $db->commit();
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
@@ -299,27 +293,5 @@ class ResellerWallet
         }
     }
 
-    public static function verifyAdminWebhook($gateway,$token)
-    {
-        $s=ORM::for_table('tbl_reseller_wallet_admin_webhook_tokens')->where('gateway',$gateway)->where('is_enabled',1)->find_one();
-        return $s && trim((string)$s['webhook_token'])!=='' && is_string($token) && hash_equals((string)$s['webhook_token'],$token);
-    }
-    public static function saveAdminWebhookToken($gateway,$token,$adminId)
-    {
-        $gateway=strtolower(trim((string)$gateway));$token=trim((string)$token);
-        if(!isset(self::gateways()[$gateway]))throw new RuntimeException('Unsupported wallet gateway.');
-        if(strlen($token)<32||strlen($token)>128)throw new RuntimeException('Admin webhook token must be 32-128 characters.');
-        $q=self::db()->prepare("INSERT INTO tbl_reseller_wallet_admin_webhook_tokens(gateway,webhook_token,is_enabled,updated_by) VALUES(?,?,1,?) ON DUPLICATE KEY UPDATE webhook_token=VALUES(webhook_token),is_enabled=1,updated_by=VALUES(updated_by)");
-        $q->execute([$gateway,$token,(int)$adminId]);
-    }
-    public static function getAdminWebhookTokens(){return ORM::for_table('tbl_reseller_wallet_admin_webhook_tokens')->find_array();}
-    public static function verifyResellerWebhook($gateway,$token)
-    {
-        if(!is_string($token)||strlen($token)<32)return null;
-        $reseller=ORM::for_table('tbl_resellers')->where('wallet_webhook_token_hash',hash('sha256',$token))->where('status','active')->find_one();
-        if(!$reseller)return null;
-        $cfg=ORM::for_table('tbl_reseller_gateway_configs')->where('reseller_id',$reseller['id'])->where('gateway',$gateway)->where('is_enabled',1)->find_one();
-        return $cfg?$reseller:null;
-    }
     public static function getGatewayConfig($rid){return ORM::for_table('tbl_reseller_gateway_configs')->where('reseller_id',(int)$rid)->find_array();}
 }

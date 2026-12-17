@@ -66,6 +66,8 @@ class Message
         $resellerId = $sourceType === 'reseller' && !empty($context['reseller_id']) ? (int)$context['reseller_id'] : null;
         if (empty($txt)) return "";
         if (function_exists('jmapp_replace_placeholder')) $txt = jmapp_replace_placeholder($txt);
+        if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
+        $txt = ResellerNotificationTemplates::replaceReceiverPlaceholders((string)$txt,$resellerId);
         run_hook('send_sms', [$phone, $txt]); #HOOK
 
         if (strtolower(trim((string) ($config['sms_url'] ?? ''))) === 'android-sim') {
@@ -163,6 +165,8 @@ class Message
         $resellerId = $sourceType === 'reseller' && !empty($context['reseller_id']) ? (int)$context['reseller_id'] : null;
         if (empty($txt)) return "";
         if (function_exists('jmapp_replace_placeholder')) $txt = jmapp_replace_placeholder($txt);
+        if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
+        $txt = ResellerNotificationTemplates::replaceReceiverPlaceholders((string)$txt,$resellerId);
         run_hook('send_whatsapp', [$phone, $txt]); // HOOK
 
         $panelRoot = dirname(__DIR__, 2);
@@ -426,7 +430,7 @@ class Message
     public static function sendInvoice($cust, $trx)
     {
         global $config, $db_pass;
-        $textInvoice = Lang::getNotifText('invoice_paid');
+        $textInvoice = Lang::getNotifText('invoice_paid',(int)($cust['reseller_id']??0),$config['user_notification_payment']==='wa'?'whatsapp':'sms');
         $textInvoice = str_replace('[[company_name]]', $config['CompanyName'], $textInvoice);
         $textInvoice = str_replace('[[address]]', $config['address'], $textInvoice);
         $textInvoice = str_replace('[[phone]]', $config['phone'], $textInvoice);

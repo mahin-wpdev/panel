@@ -44,11 +44,7 @@ never run the installer SQL against an existing server.
   installed and validated on production on 2026-09-22.
 - Keep read-only ONU paging checks, separate OLT/Panel adapters, and
   single-offline-ONU removal protections.
-- bKash Personal, bKash Merchant and Nagad SMS webhooks now fail closed unless
-  `auto_payment_sms_secret` matches the `X-Webhook-Secret` or `X-API-Key`
-  header. Do not send the secret in a URL or request body. Webhook errors now
-  distinguish safe retries, permanent payload failures and manual review;
-  logs redact customer references and sender numbers and rotate at a fixed size.
+- Incoming bKash/Nagad/Rocket SMS payments are processed only through the authenticated JM SMS Gateway Android API. Legacy SMS webhook endpoints and their tokens have been removed; exact sender IDs are configured in the Admin payment settings.
 - `autorecharge/migration.sql` now creates the receipt ledger when missing and
   enforces unique `(gateway,trxid)` replay protection before widening legacy
   `transaction_id` values to `VARCHAR(100)`.
@@ -57,7 +53,7 @@ never run the installer SQL against an existing server.
 
 ## Blockers BEFORE public rollout / production acceptance
 1. **Web-server restriction completed on 2026-09-22.** Installer, SQL,
-   webhook logs, and public ZIP archives now return 404; the admin route
+   payment/SMS logs, and public ZIP archives now return 404; the admin route
    remains 200 and unauthenticated mobile API 401. Retest on future vhost edits.
 2. **Historic public payment/SMS log exposure.** Removing files on a new
    branch does not erase existing public commits or existing live log contents.
@@ -82,7 +78,7 @@ never run the installer SQL against an existing server.
 - Take recoverable database and panel backups; rehearse rollback on staging.
 - Configure and `nginx -t` the server-side rules from
   `deploy/security/nginx-panel-deny.conf`; confirm installer, SQL and logs
-  return 403/404 and normal payment PHP webhook continues working.
+  return 403/404 and authenticated Android SMS Gateway API continues working.
 - Run branch CI and independent account-level test cases.
 - Validate live deployment SHA matches the selected release commit before
   announcing the release. Do not use `install/radius.sql` on production:
@@ -108,10 +104,7 @@ never run the installer SQL against an existing server.
 - Production cache was copied back into next-release `live-traffic.php` and
   `mobile-api.php` invokes its per-customer, single-flight wrapper. Static CI
   prevents accidental cache removal. See `docs/NON_PAYMENT_RELEASE_GATE.md`.
-- Auto-recharge webhook secrets must be sent in `X-Webhook-Secret` or
-  `X-API-Key` headers. Update each SMS forwarder before deploying this behavior;
-  do not place the secret in its URL or JSON payload. Confirm delivery and retry
-  behavior with a staging sender before enabling production webhooks.
+- Legacy SMS webhook endpoints are retired. Configure exact gateway sender IDs in Admin → Reseller Wallets and use the authenticated Android SMS Gateway device API.
 - `system/mobile/traffic-peaks-migration.sql` creates additive state/peak tables.
 - `system/mobile/collect-radius-peaks.php` is CLI-only; run it as a dedicated
   once-per-minute scheduled job after migration and backup on the backend VM.

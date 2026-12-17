@@ -19,7 +19,23 @@ function jmapp_link(): string {
         return $configured;
     }
     if (!defined('APP_URL')) return '';
-    return rtrim(APP_URL, '/') . '/mobile-app-download.php';
+    $base = parse_url(APP_URL);
+    if (!is_array($base) || empty($base['host'])) return '';
+    $host = strtolower((string)$base['host']);
+    $port = isset($base['port']) ? (int)$base['port'] : null;
+    $requestHost = trim((string)($_SERVER['HTTP_HOST'] ?? ''));
+    if ($requestHost !== '') {
+        $candidate = parse_url('https://' . $requestHost);
+        $candidateHost = strtolower((string)($candidate['host'] ?? ''));
+        $candidatePort = isset($candidate['port']) ? (int)$candidate['port'] : null;
+        if ($candidateHost === $host && !isset($candidate['user']) && !isset($candidate['pass'])
+            && ($candidatePort === null || ($candidatePort >= 1 && $candidatePort <= 65535))) {
+            $host = $candidateHost;
+            $port = $candidatePort;
+        }
+    }
+    $path = rtrim((string)($base['path'] ?? ''), '/');
+    return 'https://' . $host . ($port ? ':' . $port : '') . $path . '/mobile-app-download.php';
 }
 
 function jmapp_contextualize_release(array $release): array {

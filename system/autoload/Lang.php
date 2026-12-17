@@ -155,9 +155,14 @@ class Lang
         }
     }
 
-    public static function getNotifText($key)
+    public static function getNotifText($key, $resellerId = 0, $channel = 'sms')
     {
         global $_notifmsg, $_notifmsg_default;
+        if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
+        if (isset(ResellerNotificationTemplates::keys()[$key])) {
+            $custom = ResellerNotificationTemplates::get((int)$resellerId, (string)$key, (string)$channel);
+            if ($custom !== null) return $custom;
+        }
         if (isset($_notifmsg[$key])) {
             return $_notifmsg[$key];
         } else {

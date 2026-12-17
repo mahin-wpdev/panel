@@ -19,6 +19,22 @@ class ResellerProfit
             global $admin;
             $adminActor = self::isAdminActor($method, $admin['user_type'] ?? '');
             $actorType = $adminActor ? 'admin' : ($resellerId > 0 ? 'reseller' : 'customer');
+            // Reseller package recharges never create reseller commission.
+            // Keep a zero-share event for immutable sales attribution and idempotency.
+            if ($resellerId > 0) {
+                $amount = round((float)($transaction['price'] ?? 0), 2);
+                $event = $db->prepare("INSERT INTO tbl_profit_events
+                    (recharge_id,customer_id,owner_reseller_id,actor_type,method,recharge_amount,
+                     base_cost,gross_profit,profit_type,profit_value,direct_income,admin_share,
+                     reseller_income,status,effective_on,created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'earned',?,NOW())");
+                $event->execute([(int)$transaction['id'], (int)$customer['id'], $resellerId,
+                    $actorType, $method, $amount, $amount, 0, 'direct', 0, 0, 0, 0,
+                    (string)($transaction['recharged_on'] ?? date('Y-m-d'))]);
+                if ($ownsTransaction) $db->commit();
+                return true;
+            }
+
             if ($resellerId === 0) {
                 if (!in_array($method, ['Customer - Balance', 'Recharge Balance - Administrator'], true)) {
                     $amount = round((float)$transaction['price'], 2);
