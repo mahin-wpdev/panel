@@ -18,7 +18,6 @@ try {
     if (!is_array($data)) {
         throw new Exception('Invalid SMS payload');
     }
-    autorecharge_require_webhook_secret($data);
     $msg = trim((string) ($data['msg'] ?? ''));
 
     if ($msg === '') {

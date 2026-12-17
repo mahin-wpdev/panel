@@ -27,11 +27,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 }
 autorecharge_require_webhook_secret([]);
 
+
 header('Content-Type: application/json');
 
 $input = file_get_contents("php://input");
-
-
 
 try {
 
@@ -41,7 +40,6 @@ try {
         throw new Exception("Invalid JSON");
     }
 
-    autorecharge_require_webhook_secret($data);
     $msg = trim($data['msg'] ?? '');
 
     if ($msg === '') {
