@@ -205,17 +205,19 @@ if($action==='templates'){
         if(!$assignment||!$plan)r2(getUrl('reseller/customer-view/').$customerId,'e','This package is not assigned to your reseller.');
         $price=round((float)$plan['price'],2);
         if($price<=0)r2(getUrl('reseller/customer-view/').$customerId,'e','Admin package price is invalid.');
+        $tax=0.0;if(($config['enable_tax']??'no')==='yes'){$taxRateSetting=$config['tax_rate']??0;$taxRate=$taxRateSetting==='custom'?(float)($config['custom_tax_rate']??0):(float)$taxRateSetting;$tax=round((float)Package::tax($price,$taxRate),2);}
+        $totalCost=round($price+$tax,2);
         if(!preg_match('/^[a-f0-9]{32}$/i',$operationKey))r2(getUrl('reseller/customer-view/').$customerId,'e','Invalid operation reference. Refresh and retry.');
         try{
-            $invoice=Balance::purchase($customerId,$price,function()use($customer,$plan,$price,$operationKey,$customerId){
+            $invoice=Balance::purchase($customerId,$totalCost,function()use($customer,$plan,$price,$tax,$operationKey,$customerId){
                 return Package::rechargeUser($customerId,(string)$plan['routers'],(int)$plan['id'],
                     'Customer Wallet','Reseller Assigned Package',
                     'Reseller #'.(int)$customer['reseller_id'].' applied Admin-assigned package; no reseller commission.',
-                    0,$price,$operationKey);
+                    $tax,$price,$operationKey);
             });
             if(!is_string($invoice)||$invoice==='')throw new RuntimeException('Package recharge did not complete.');
-            _log('Reseller #'.$profile['id'].' recharged customer #'.$customerId.' with Admin package #'.$planId.' for '.$price.' invoice '.$invoice);
-            r2(getUrl('reseller/customer-view/').$customerId,'s','Package activated. Customer wallet charged '.number_format($price,2).'; invoice '.$invoice);
+            _log('Reseller #'.$profile['id'].' recharged customer #'.$customerId.' with Admin package #'.$planId.' for '.$totalCost.' invoice '.$invoice);
+            r2(getUrl('reseller/customer-view/').$customerId,'s','Package activated. Customer wallet charged '.number_format($totalCost,2).'; invoice '.$invoice);
         }catch(Throwable $e){r2(getUrl('reseller/customer-view/').$customerId,'e',$e->getMessage());}
     }
     if($action==='customer-extend-expiry'){

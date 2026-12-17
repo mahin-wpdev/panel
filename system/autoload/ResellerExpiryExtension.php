@@ -18,6 +18,15 @@ class ResellerExpiryExtension
         return 0;
     }
 
+    private static function taxAmount(float $baseAmount): float
+    {
+        global $config;
+        if (($config['enable_tax'] ?? 'no') !== 'yes') return 0.0;
+        $rateSetting=$config['tax_rate'] ?? 0;
+        $rate=$rateSetting === 'custom' ? (float)($config['custom_tax_rate'] ?? 0) : (float)$rateSetting;
+        return round((float)Package::tax($baseAmount,$rate),2);
+    }
+
     public static function extend(int $resellerId, int $customerId, int $extraDays, string $operationKey, int $actorId): array
     {
         if ($extraDays < 1 || $extraDays > 365) throw new InvalidArgumentException('Extension must be between 1 and 365 days.');
@@ -64,8 +73,9 @@ class ResellerExpiryExtension
             $validityDays = self::validityDays($plan->as_array());
             $packagePrice = round((float)$plan['price'],2);
             if ($validityDays <= 0 || $packagePrice <= 0) throw new RuntimeException('Package validity or Admin price is invalid.');
-            $amount = round(($packagePrice / $validityDays) * $extraDays,2);
-            if ($amount < 0.01) throw new RuntimeException('Prorata extension amount is below the minimum charge.');
+            $baseAmount = round(($packagePrice / $validityDays) * $extraDays,2);
+            if ($baseAmount < 0.01) throw new RuntimeException('Prorata extension amount is below the minimum charge.');
+            $taxAmount=self::taxAmount($baseAmount);$amount=round($baseAmount+$taxAmount,2);
 
             $oldTs = strtotime((string)$active['expiration'].' '.(string)$active['time']);
             $baseTs = ($oldTs !== false && $oldTs > time()) ? $oldTs : time();
@@ -80,11 +90,11 @@ class ResellerExpiryExtension
             $q->execute([$operationKey,$resellerId,$customerId,(int)$plan['id'],$extraDays,$amount,$expiryBefore,$expiryAfter,$actorId]);
 
             $note = 'Prorata expiry extension: '.$extraDays.' day(s); Admin package price '.number_format($packagePrice,2).
-                '; validity '.number_format($validityDays,4).' days; customer wallet debit '.number_format($amount,2).
+                '; validity '.number_format($validityDays,4).' days; base '.number_format($baseAmount,2).'; tax '.number_format($taxAmount,2).'; customer wallet debit '.number_format($amount,2).
                 '; operation '.$operationKey;
             try {
                 $invoice = Package::rechargeUser($customerId,(string)$plan['routers'],(int)$plan['id'],
-                    'Customer Wallet','Reseller Expiry Extension',$note,0,$amount,$operationKey,false,null,$expiryAfter);
+                    'Customer Wallet','Reseller Expiry Extension',$note,$taxAmount,$baseAmount,$operationKey,false,null,$expiryAfter);
                 if (!is_string($invoice) || $invoice === '') throw new RuntimeException('Package engine did not confirm expiry extension.');
                 $txn = ORM::for_table('tbl_transactions')->where('invoice',$invoice)->where('user_id',$customerId)->find_one();
                 if (!$txn) throw new RuntimeException('Expiry extension invoice is missing; Admin review required.');
