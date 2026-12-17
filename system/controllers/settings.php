@@ -213,6 +213,10 @@ switch ($action) {
                 } else {
                     r2(getUrl('settings/app'), 'e', 'Invalid device owner selection.');
                 }
+                if (isset($_POST['reset_sms_device_installation']) && is_array($_POST['reset_sms_device_installation'])
+                    && !empty($_POST['reset_sms_device_installation'][$deviceId])) {
+                    $device->installation_id = null;
+                }
                 $device->save();
             }
             r2(getUrl('settings/app'), 's', 'Android SMS device ownership saved.');

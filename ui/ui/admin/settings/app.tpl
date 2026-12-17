@@ -780,7 +780,8 @@
                                         <option value="reseller:{$gateway_reseller['id']}" {if $gateway_device['owner_type']=='reseller' && $gateway_device['reseller_id']==$gateway_reseller['id']}selected{/if}>Reseller: {$gateway_reseller['name']|escape}</option>
                                     {/foreach}
                                 </select>
-                                <small class="text-muted">Last seen: {$gateway_device['last_seen_at']|default:'Never'}</small>
+                                <small class="text-muted">Last seen: {$gateway_device['last_seen_at']|default:'Never'}</small><br>
+                                <label class="text-warning"><input type="checkbox" name="reset_sms_device_installation[{$gateway_device['id']}]" value="1"> Reset installation binding (only when moving/reinstalling this gateway)</label>
                             </div>
                             <div class="col-md-4">
                                 {if $gateway_device['is_enabled']}<span class="label label-success">Enabled</span>{else}<span class="label label-default">Disabled</span>{/if}
