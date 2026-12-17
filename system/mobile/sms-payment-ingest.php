@@ -145,11 +145,10 @@ function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string 
     if (!$payment || $payment['amount'] <= 0 || $payment['trxid'] === '') return 'unverified';
     $metadata['transaction_id'] = $payment['trxid'];
 
-    if (!jm_sms_reserve_payment_receipt($pdo, $method, $payment['trxid'], $deviceId, $localId)) {
-        return 'duplicate';
-    }
-
     try {
+        if (!jm_sms_reserve_payment_receipt($pdo, $method, $payment['trxid'], $deviceId, $localId)) {
+            return 'duplicate';
+        }
         require_once dirname(__DIR__, 2) . '/init.php';
         if (($device['owner_type'] ?? 'admin') === 'reseller') {
             $resellerId = (int)($device['reseller_id'] ?? 0);
@@ -178,10 +177,14 @@ function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string 
         $update->execute([$outcome, mb_substr($detail, 0, 500), $method, $payment['trxid']]);
         return $outcome;
     } catch (Throwable $error) {
-        $update = $pdo->prepare(
-            "UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE payment_method=? AND transaction_id=?"
-        );
-        $update->execute([mb_substr($error->getMessage(), 0, 500), $method, $payment['trxid']]);
+        try {
+            $update = $pdo->prepare(
+                "UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE payment_method=? AND transaction_id=?"
+            );
+            $update->execute([mb_substr($error->getMessage(), 0, 500), $method, $payment['trxid']]);
+        } catch (Throwable $receiptError) {
+            error_log('[SMS payment receipt update] ' . $receiptError->getMessage());
+        }
         error_log('[SMS payment ingest] ' . $error->getMessage());
         return 'failed';
     }

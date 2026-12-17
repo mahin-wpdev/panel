@@ -244,4 +244,8 @@ assert.match(read('ui/ui/admin/settings/app.tpl'), /sms_device_owner/);
 assert.match(read('system/updates.json'), /installation_id CHAR\(36\)/);
 assert.match(read('database/migrations/20261217_sms_gateway_tables.sql'), /owner_type ENUM\('admin','reseller'\)/);
 assert.match(read('system/autoload/OltManager.php'), /cdataConnect/);
+assert.match(read('database/migrations/20261218_mobile_payment_receipts.sql'), /UNIQUE KEY uq_mobile_payment_receipt_method_trxid/);
+assert.match(read('system/updates.json'), /tbl_mobile_payment_receipts/);
+assert.match(read('database/migrations/20261218_sms_gateway_payment_audit.sql'), /CREATE TABLE IF NOT EXISTS tbl_sms_gateway_payment_audit/);
+assert.match(read('system/updates.json'), /payment_status ENUM/);
 console.log('PASS: installer, webhook auth, receipts, billing snapshots, reseller pricing, mobile recovery, ownership validation, security, ONU, setup, WhatsApp, sessions, and traffic invariants');

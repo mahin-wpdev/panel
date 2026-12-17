@@ -233,5 +233,14 @@
         "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS owner_type ENUM('admin','reseller') NOT NULL DEFAULT 'admin' AFTER label",
         "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS reseller_id BIGINT UNSIGNED NULL AFTER owner_type",
         "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS installation_id CHAR(36) NULL AFTER reseller_id"
+    ],
+    "2026.12.18.3": [
+        "CREATE TABLE IF NOT EXISTS tbl_mobile_payment_receipts (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,payment_method VARCHAR(32) NOT NULL,transaction_id VARCHAR(100) NOT NULL,device_id VARCHAR(100) NOT NULL,local_id BIGINT UNSIGNED NOT NULL,status ENUM('processing','credited','failed') NOT NULL DEFAULT 'processing',outcome_message VARCHAR(500) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,completed_at DATETIME NULL,PRIMARY KEY(id),UNIQUE KEY uq_mobile_payment_receipt_method_trxid(payment_method,transaction_id),UNIQUE KEY uq_mobile_payment_receipt_device_local(device_id,local_id),KEY idx_mobile_payment_receipt_status(status,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    ],
+    "2026.12.18.4": [
+        "ALTER TABLE tbl_sms_gateway_inbox ADD COLUMN IF NOT EXISTS payment_status ENUM('unverified','credited','failed','duplicate') NOT NULL DEFAULT 'unverified'",
+        "ALTER TABLE tbl_sms_gateway_inbox ADD COLUMN IF NOT EXISTS payment_method VARCHAR(32) NULL",
+        "ALTER TABLE tbl_sms_gateway_inbox ADD COLUMN IF NOT EXISTS transaction_id VARCHAR(100) NULL",
+        "CREATE TABLE IF NOT EXISTS tbl_sms_gateway_payment_audit (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,device_id VARCHAR(100) NOT NULL,local_id BIGINT UNSIGNED NOT NULL,transaction_id VARCHAR(100) NULL,payment_method VARCHAR(32) NULL,outcome VARCHAR(32) NOT NULL DEFAULT 'unverified',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(id),UNIQUE KEY uq_sms_gateway_payment_audit_device_local(device_id,local_id),KEY idx_sms_gateway_payment_audit_outcome(outcome,created_at),KEY idx_sms_gateway_payment_audit_trxid(transaction_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     ]
 }
