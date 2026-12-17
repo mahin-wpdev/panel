@@ -12,6 +12,22 @@ $ui->assign('_title',$isReseller?'Reseller Dashboard':'Reseller Management');
 $ui->assign('_system_menu','reseller');
 $ui->assign('_admin',$admin);
 $action=$routes[1] ?? 'list';
+if(in_array($action,['payment-overview','payment-all'],true)){
+    if(!$isAdmin && !$isReseller)_alert('You do not have permission to view payments.','danger','dashboard');
+    require_once __DIR__.'/../autoload/PaymentDashboard.php';
+    $paymentProfile=$isReseller?ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one():null;
+    if($isReseller && !$paymentProfile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
+    $paymentScope=$isAdmin?null:(int)$paymentProfile['id'];
+    $paymentFilter=(string)($_GET['gateway']??'');
+    $ui->assign('is_reseller_view',$isReseller);
+    $ui->assign('reseller_screen',$action);
+    $ui->assign('profile',$paymentProfile);
+    $ui->assign('payment_overview',PaymentDashboard::overview(ORM::get_db(),$paymentScope));
+    $ui->assign('payment_rows',PaymentDashboard::history(ORM::get_db(),$paymentScope,$paymentFilter!==''?$paymentFilter:null,$action==='payment-all'?100:20));
+    $ui->assign('payment_gateways',ResellerWallet::gateways());
+    $ui->assign('payment_filter',$paymentFilter);
+    $ui->display('admin/reseller/payment-overview.tpl');return;
+}
 
 if($isReseller){
     $profile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
