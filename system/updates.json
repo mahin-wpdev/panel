@@ -270,5 +270,8 @@
     ],
     "2026.12.18.11": [
         "UPDATE tbl_appconfig SET value='10' WHERE setting='sms_gateway_heartbeat_minutes' AND value='1'"
+    ],
+    "2026.12.19.2": [
+        "ALTER TABLE tbl_customers ADD COLUMN IF NOT EXISTS archived_at DATETIME NULL"
     ]
 }

@@ -144,10 +144,52 @@ if($action==='templates'){
         $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customer-add');$ui->assign('profile',$profile);
         $ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/dashboard.tpl');return;
     }
+if(in_array($action,['customer-suspend','customer-activate','customer-archive'],true)){
+    if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/customers'),'e','Invalid or expired request token');
+    $statusCustomerId=(int)_post('customer_id');
+    $statusCustomer=ORM::for_table('tbl_customers')->where('id',$statusCustomerId)->where('reseller_id',$profile['id'])->find_one();
+    if(!$statusCustomer)r2(getUrl('reseller/customers'),'e','Customer was not found or is not assigned to your reseller.');
+    $statusViewUrl=getUrl('reseller/customer-view/').$statusCustomerId;
+    $statusActiveRecharge=ORM::for_table('tbl_user_recharges')->where('customer_id',$statusCustomerId)->where('status','on')->find_one();
+    if($action==='customer-suspend'){
+        if($statusActiveRecharge){
+            $statusPlan=ORM::for_table('tbl_plans')->find_one($statusActiveRecharge['plan_id']);
+            if($statusPlan){
+                try{
+                    $statusDevice=Package::getDevice($statusPlan);
+                    if(!$statusDevice||!file_exists($statusDevice))throw new RuntimeException('Router driver not found.');
+                    require_once $statusDevice;
+                    (new $statusPlan['device'])->remove_customer($statusCustomer,$statusPlan);
+                }catch(Throwable $e){
+                    r2($statusViewUrl,'e','Suspend aborted: the router could not disconnect the customer, so the account is unchanged. '.$e->getMessage());
+                }
+            }
+            $statusActiveRecharge->status='off';$statusActiveRecharge->expiration=date('Y-m-d');$statusActiveRecharge->time=date('H:i:s');$statusActiveRecharge->save();
+        }
+        $statusCustomer->status='Inactive';$statusCustomer->save();
+        _log('Reseller #'.$profile['id'].' suspended customer #'.$statusCustomerId);
+        r2($statusViewUrl,'s','Customer suspended and disconnected from the router.');
+    }
+    if($action==='customer-activate'){
+        if($statusCustomer['archived_at'])r2($statusViewUrl,'e','Archived customers cannot be activated by a reseller.');
+        $statusCustomer->status='Active';$statusCustomer->save();
+        _log('Reseller #'.$profile['id'].' activated customer #'.$statusCustomerId);
+        r2($statusViewUrl,'s','Customer activated. Service resumes only after an Admin-assigned package is applied.');
+    }
+    if($action==='customer-archive'){
+        if($statusActiveRecharge)r2($statusViewUrl,'e','Suspend the customer before archiving.');
+        if(round((float)$statusCustomer['balance'],2)!==0.0)r2($statusViewUrl,'e','Customer wallet balance must be zero before archiving.');
+        $openInvoices=ORM::for_table('tbl_transactions')->where('username',$statusCustomer['username'])->where_in('status',['Unpaid','Pending','unpaid','pending'])->count();
+        if($openInvoices>0)r2($statusViewUrl,'e','Customer has unpaid or pending invoices. Resolve them before archiving.');
+        $statusCustomer->status='Inactive';$statusCustomer->archived_at=date('Y-m-d H:i:s');$statusCustomer->save();
+        _log('Reseller #'.$profile['id'].' archived customer #'.$statusCustomerId);
+        r2(getUrl('reseller/customers'),'s','Customer archived. An Admin can restore it.');
+    }
+}
     if($action==='customers'){
         $search=trim(_req('search'));$filter=_req('filter','all');$order=_req('order','username');$direction=_req('orderby','asc')==='desc'?'desc':'asc';
         $allowedOrder=['username','fullname','created_at','status'];if(!in_array($order,$allowedOrder,true))$order='username';
-        $query=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id']);
+        $query=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id'])->where_null('archived_at');
         if($search!==''){$like='%'.$search.'%';$query->where_raw('(username LIKE ? OR fullname LIKE ? OR phonenumber LIKE ? OR email LIKE ?)',[$like,$like,$like,$like]);}
         if($filter!=='all')$query->where('status',$filter);
         $direction==='desc'?$query->order_by_desc($order):$query->order_by_asc($order);
@@ -233,7 +275,7 @@ if($action==='templates'){
     if($action==='customer-recharge'){
         $customerId=(int)_post('customer_id');$planId=(int)_post('plan_id');$operationKey=(string)_post('operation_key');
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/customer-view/').$customerId,'e','Invalid or expired request token');
-        $customer=ORM::for_table('tbl_customers')->where('id',$customerId)->where('reseller_id',$profile['id'])->where('approval_status','approved')->find_one();
+        $customer=ORM::for_table('tbl_customers')->where('id',$customerId)->where('reseller_id',$profile['id'])->where('approval_status','approved')->where_null('archived_at')->find_one();
         if(!$customer)r2(getUrl('reseller/customers'),'e','Customer was not found or is not approved for this reseller.');
         $assignment=ORM::for_table('tbl_reseller_packages')->where('reseller_id',$profile['id'])->where('plan_id',$planId)->where('status',1)->find_one();
         $plan=ORM::for_table('tbl_plans')->where('id',$planId)->where('enabled',1)->find_one();
@@ -293,7 +335,7 @@ if($action==='templates'){
         $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','report');$ui->assign('profile',$profile);$ui->assign('report_rows',$reportRows);$ui->assign('report_from',$from);$ui->assign('report_to',$to);$ui->display('admin/reseller/dashboard.tpl');return;
     }
     if($_SERVER['REQUEST_METHOD']==='POST')r2(getUrl('reseller'),'e','Reseller accounts cannot change customer ownership.');
-    $customers=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id'])->order_by_desc('id')->find_many();
+    $customers=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id'])->where_null('archived_at')->order_by_desc('id')->find_many();
     $total=count($customers);$online=0;$expiring=0;$ownedIds=[];foreach($customers as $customer){$ownedIds[]=(int)$customer['id'];if($customer['status']==='Active')$online++;$active=ORM::for_table('tbl_user_recharges')->where('customer_id',$customer['id'])->where('status','on')->order_by_desc('id')->find_one();$customer->package_name=$active?$active['namebp']:'No active package';$customer->package_expiry=$active?$active['expiration'].' '.$active['time']:'—';if($active&&!empty($active['expiration'])){$expiry=strtotime((string)$active['expiration']);if($expiry!==false&&$expiry>=strtotime('today')&&$expiry<=strtotime('+7 days'))$expiring++;}}
     $onuTotal=0;$onuOnline=0;$ownedOnus=[];try{if($ownedIds){$onuTotal=ORM::for_table('tbl_onus')->where_in('customer_id',$ownedIds)->count();$onuOnline=ORM::for_table('tbl_onus')->where_in('customer_id',$ownedIds)->where('status','ONLINE')->count();$ownedOnus=ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','c.fullname','c.username','olt.name')->left_outer_join('tbl_customers',['o.customer_id','=','c.id'],'c')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where_in('o.customer_id',$ownedIds)->order_by_desc('o.updated_at')->find_many();}}catch(Throwable $e){$onuTotal=0;$onuOnline=0;$ownedOnus=[];}
     $resetDay=max(1,min(31,(int)($config['reset_day']??1)));$sales=ResellerAccounting::sales(ORM::get_db(),(int)$profile['id'],ProfitSummary::periodStart(date('Y-m-d'),$resetDay),date('Y-m-d'));
