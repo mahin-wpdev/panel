@@ -89,6 +89,16 @@ if($action==='templates'){
         $ui->assign('wallet_gateways',ResellerWallet::gateways());$ui->assign('reseller_sms_issued_credential',$_SESSION['reseller_sms_issued_credential']??null);unset($_SESSION['reseller_sms_issued_credential']);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
         $ui->display('admin/reseller/settings.tpl');return;
     }
+    if(in_array($action,['wallet-bkash','wallet-nagad','wallet-rocket'],true)){
+        $pageMap=['wallet-bkash'=>['title'=>'bKash Payment Dashboard','keys'=>['bkash_personal','bkash_merchant']],'wallet-nagad'=>['title'=>'Nagad Payment Dashboard','keys'=>['nagad']],'wallet-rocket'=>['title'=>'Rocket Payment Dashboard','keys'=>['rocket']]];
+        $page=$pageMap[$action];$keys=$page['keys'];$marks=implode(',',array_fill(0,count($keys),'?'));$params=array_merge([(int)$profile['id']],$keys);
+        $q=ORM::get_db()->prepare("SELECT gateway,COUNT(*) total_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN COALESCE(paid_amount,expected_amount,0) ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM tbl_reseller_customer_payments WHERE reseller_id=? AND gateway IN ($marks) GROUP BY gateway");$q->execute($params);$stats=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$stats[$r['gateway']]=$r;
+        $q=ORM::get_db()->prepare("SELECT gateway,COUNT(*) total_count,SUM(CASE WHEN status IN ('paid','credited','success') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','credited','success') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM tbl_reseller_topup_requests WHERE reseller_id=? AND gateway IN ($marks) GROUP BY gateway");$q->execute($params);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$k=$r['gateway'];foreach(['total_count','success_count','success_amount','pending_count'] as $f)$stats[$k][$f]=($stats[$k][$f]??0)+$r[$f];}
+        $q=ORM::get_db()->prepare("SELECT * FROM tbl_reseller_customer_payments WHERE reseller_id=? AND gateway IN ($marks) ORDER BY id DESC LIMIT 100");$q->execute($params);$payments=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q=ORM::get_db()->prepare("SELECT * FROM tbl_reseller_topup_requests WHERE reseller_id=? AND gateway IN ($marks) ORDER BY id DESC LIMIT 100");$q->execute($params);$topups=$q->fetchAll(PDO::FETCH_ASSOC);
+        $receivers=ResellerWallet::getGatewayConfig((int)$profile['id']);$receivers=array_values(array_filter($receivers,fn($r)=>in_array($r['gateway'],$keys,true)));
+        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen',$action);$ui->assign('profile',$profile);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->display('admin/reseller/wallet-gateway.tpl');return;
+    }
     if($action==='wallet'){
         ResellerWallet::ensureWallet((int)$profile['id']);
         if($_SERVER['REQUEST_METHOD']==='POST'){
@@ -359,6 +369,16 @@ if($action==='wallet-bonus'){
     $record->topup_bonus_percent=round($rate,2);$record->save();
     _log('Updated reseller wallet bonus rate for reseller #'.$rid.' to '.$rate.'%');
     r2(getUrl('reseller/wallets'),'s','Top-up bonus rate updated. New rate applies to future deposits only.');
+}
+if(in_array($action,['wallet-bkash','wallet-nagad','wallet-rocket'],true)){
+    $pageMap=['wallet-bkash'=>['title'=>'bKash Payment Dashboard','keys'=>['bkash_personal','bkash_merchant']],'wallet-nagad'=>['title'=>'Nagad Payment Dashboard','keys'=>['nagad']],'wallet-rocket'=>['title'=>'Rocket Payment Dashboard','keys'=>['rocket']]];
+    $page=$pageMap[$action];$keys=$page['keys'];$marks=implode(',',array_fill(0,count($keys),'?'));
+    $q=ORM::get_db()->prepare("SELECT gateway,COUNT(*) total_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN COALESCE(paid_amount,expected_amount,0) ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM tbl_reseller_customer_payments WHERE gateway IN ($marks) GROUP BY gateway");$q->execute($keys);$stats=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$stats[$r['gateway']]=$r;
+    $q=ORM::get_db()->prepare("SELECT gateway,COUNT(*) total_count,SUM(CASE WHEN status IN ('paid','credited','success') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','credited','success') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM tbl_reseller_topup_requests WHERE gateway IN ($marks) GROUP BY gateway");$q->execute($keys);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$k=$r['gateway'];foreach(['total_count','success_count','success_amount','pending_count'] as $f)$stats[$k][$f]=($stats[$k][$f]??0)+$r[$f];}
+    $q=ORM::get_db()->prepare("SELECT p.*,r.name AS reseller_name,c.username AS customer_username FROM tbl_reseller_customer_payments p JOIN tbl_resellers r ON r.id=p.reseller_id JOIN tbl_customers c ON c.id=p.customer_id WHERE p.gateway IN ($marks) ORDER BY p.id DESC LIMIT 100");$q->execute($keys);$payments=$q->fetchAll(PDO::FETCH_ASSOC);
+    $q=ORM::get_db()->prepare("SELECT t.*,r.name AS reseller_name,u.username FROM tbl_reseller_topup_requests t JOIN tbl_resellers r ON r.id=t.reseller_id JOIN tbl_users u ON u.id=r.user_id WHERE t.gateway IN ($marks) ORDER BY t.id DESC LIMIT 100");$q->execute($keys);$topups=$q->fetchAll(PDO::FETCH_ASSOC);
+    $receivers=ORM::for_table('tbl_autopayment_gateway_settings')->where_in('gateway',$keys)->find_array();
+    $ui->assign('is_reseller_view',false);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->display('admin/reseller/wallet-gateway.tpl');return;
 }
 if($action==='wallets'){
     $walletRows=ORM::for_table('tbl_reseller_wallets')->raw_query("SELECT w.*,r.name,r.topup_bonus_percent,r.status reseller_status,u.username FROM tbl_reseller_wallets w JOIN tbl_resellers r ON r.id=w.reseller_id JOIN tbl_users u ON u.id=r.user_id ORDER BY r.name")->find_array();
