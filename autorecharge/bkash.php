@@ -34,10 +34,11 @@ try {
 
     $data = json_decode($input, true);
 
-    if (!$data) {
+    if (!is_array($data)) {
         throw new Exception("Invalid JSON");
     }
 
+    autorecharge_require_webhook_secret($data);
     $msg = trim($data['msg'] ?? '');
 
     if ($msg === '') {

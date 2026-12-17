@@ -2,29 +2,24 @@
 /** Authenticated Admin/SuperAdmin mobile manual recharge; no payment gateway charge. */
 declare(strict_types=1);
 
-final class JmMobileRechargeException extends RuntimeException {
-    public int $httpStatus;
-    public array $payload;
-    public function __construct(int $httpStatus, array $payload) {
-        parent::__construct((string)($payload['error'] ?? 'RECHARGE_FAILED'));
-        $this->httpStatus = $httpStatus;
-        $this->payload = $payload;
-    }
-}
-
-function jm_mobile_idempotency_key_valid(string $key): bool {
-    return strlen($key) <= 64
-        && (bool)preg_match('/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iD', $key);
-}
-
-function jm_mobile_recharge_payload_hash(array $input): string {
-    unset($input['request_key']);
-    ksort($input);
-    return hash('sha256', json_encode($input, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-}
-
 function jm_mobile_recharge_is_admin(string $role): bool {
     return $role === 'admin';
+}
+function jm_mobile_recharge_ensure_schema(PDO $db): void {
+    if (jm_app_table($db,'tbl_mobile_admin_recharge_requests')) return;
+    jm_mobile_query($db, "CREATE TABLE IF NOT EXISTS tbl_mobile_admin_recharge_requests (
+        request_key CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+        actor_id INT NOT NULL,
+        customer_id INT NOT NULL,
+        plan_id INT NOT NULL,
+        router VARCHAR(191) NOT NULL,
+        status VARCHAR(20) NOT NULL,
+        invoice VARCHAR(80) DEFAULT NULL,
+        created_at DATETIME NOT NULL,
+        completed_at DATETIME DEFAULT NULL,
+        KEY idx_customer_created (customer_id, created_at),
+        KEY idx_admin (actor_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 }
 function jm_mobile_recharge_admin(PDO $db, array $session): array {
     $identity = jm_app_actor($db, $session);
@@ -64,13 +59,17 @@ function jm_mobile_recharge_search(PDO $db, array $session, string $query): arra
         'note'=>'Only active accounts with an existing internet plan can be renewed. Manual recharge is not bKash payment verification.'];
 }
 function jm_mobile_recharge_plan_eligible(array $current, array $plan): bool {
+    $device=(string)($current['device'] ?? '');
+    $radius=strcasecmp(trim($device),'Radius')===0;
+    $routerCompatible=$radius
+        || (string)($plan['routers'] ?? '') === (string)($current['routers'] ?? '');
     return ($current['status'] ?? '') === 'Active'
         && (int)($current['plan_id'] ?? 0) > 0
         && (int)($plan['enabled'] ?? 0) === 1
-        && (string)($plan['routers'] ?? '') === (string)($current['routers'] ?? '')
+        && $routerCompatible
         && in_array((string)($plan['type'] ?? ''), ['PPPOE','Hotspot'], true)
         && (string)$plan['type'] === (string)($current['type'] ?? '')
-        && (string)($plan['device'] ?? '') === (string)($current['device'] ?? '')
+        && (string)($plan['device'] ?? '') === $device
         && (string)($plan['prepaid'] ?? '') === (string)($current['prepaid'] ?? '');
 }
 function jm_mobile_recharge_options(PDO $db, array $session, int $customerId): array {
@@ -81,9 +80,9 @@ function jm_mobile_recharge_options(PDO $db, array $session, int $customerId): a
         respond(409,['error'=>'CUSTOMER_PLAN_UNAVAILABLE']);
     $rows=jm_mobile_query($db,
         "SELECT id,name_plan,price,type,routers,device,prepaid,validity,validity_unit,enabled
-         FROM tbl_plans WHERE enabled=1 AND routers=? AND type=? AND device=?
+         FROM tbl_plans WHERE enabled=1 AND type=? AND device=?
          AND prepaid=? ORDER BY price ASC,id ASC LIMIT 100",
-        [$current['routers'],$current['type'],$current['device'],$current['prepaid']])
+        [$current['type'],$current['device'],$current['prepaid']])
         ->fetchAll(PDO::FETCH_ASSOC);
     return ['available'=>true,'customer'=>$current,
         'items'=>array_values(array_filter($rows,
@@ -137,11 +136,13 @@ function jm_mobile_recharge_recover(PDO $db, array $request): ?string {
         WHERE t.user_id=? AND t.admin_id=?
           AND t.plan_name=p.name_plan
           AND t.method=CONCAT('Admin Manual - ',u.username)
+          AND t.note LIKE CONCAT('%JM_APP_REQUEST_KEY=',?,'%')
           AND TIMESTAMP(t.recharged_on,t.recharged_time)>=
               DATE_SUB(?,INTERVAL 2 MINUTE)
         ORDER BY t.id DESC LIMIT 1",
         [(int)$request['plan_id'],(int)$request['actor_id'],
          (int)$request['customer_id'],(int)$request['actor_id'],
+         (string)$request['request_key'],
          (string)$request['created_at']])->fetchColumn();
     if (!$invoice) return null;
     jm_mobile_query($db,"UPDATE tbl_mobile_admin_recharge_requests
@@ -150,6 +151,7 @@ function jm_mobile_recharge_recover(PDO $db, array $request): ?string {
     return (string)$invoice;
 }
 function jm_mobile_recharge_verify_password(PDO $db, array $admin, string $password): void {
+    require_once __DIR__.'/../autoload/Password.php';
     $ip=(string)($_SERVER['REMOTE_ADDR']??'unknown');
     $attemptKey=hash('sha256','mobile-recharge|'.$admin['id'].'|'.$ip);
     $attempt=jm_mobile_query($db,
@@ -161,7 +163,7 @@ function jm_mobile_recharge_verify_password(PDO $db, array $admin, string $passw
     $hash=jm_mobile_query($db,
         'SELECT password FROM tbl_users WHERE id=? LIMIT 1',
         [$admin['id']])->fetchColumn();
-    if (!$hash || !hash_equals((string)$hash,sha1($password))) {
+    if (!$hash || !Password::_verify($password,(string)$hash)) {
         $count=$attempt && strtotime($attempt['window_start'])>time()-900 ?
             (int)$attempt['attempts']+1 : 1;
         jm_mobile_query($db,
@@ -173,12 +175,19 @@ function jm_mobile_recharge_verify_password(PDO $db, array $admin, string $passw
             [$attemptKey,$count,$count>=5?date('Y-m-d H:i:s',time()+900):null]);
         respond(403,['error'=>'ADMIN_PASSWORD_INCORRECT']);
     }
+    if (Password::_needsRehash($hash)) {
+        jm_mobile_query($db,'UPDATE tbl_users SET password=? WHERE id=?',[Password::_crypt($password),(int)$admin['id']]);
+    }
     jm_mobile_query($db,'DELETE FROM tbl_mobile_auth_attempts WHERE attempt_key=?',[$attemptKey]);
 }
 function jm_mobile_recharge_submit(PDO $db, array $session, array $input): array {
     $admin=jm_mobile_recharge_admin($db,$session);
-    if (!jm_app_table($db,'tbl_mobile_admin_recharge_requests'))
-        throw new JmMobileRechargeException(503, ['error'=>'RECHARGE_NOT_CONFIGURED']);
+    try {
+        jm_mobile_recharge_ensure_schema($db);
+    } catch (Throwable $error) {
+        error_log('JM mobile recharge schema error: '.$error->getMessage());
+        respond(503,['error'=>'RECHARGE_NOT_CONFIGURED']);
+    }
     $id=filter_var($input['customer_id']??null,FILTER_VALIDATE_INT,
         ['options'=>['min_range'=>1]]);
     $key=(string)($input['request_key']??'');
@@ -189,22 +198,22 @@ function jm_mobile_recharge_submit(PDO $db, array $session, array $input): array
         ['options'=>['min_range'=>1]]);
     if (!$id || !$selectedPlan || !$expectedPlan || !preg_match('/^[a-f0-9]{32}$/D',$key) ||
         $ack!==true)
-        throw new JmMobileRechargeException(400, ['error'=>'INVALID_RECHARGE_REQUEST']);
+        respond(400,['error'=>'INVALID_RECHARGE_REQUEST']);
     $customer=jm_mobile_recharge_plan($db,(int)$id);
     if (!$customer || $customer['status']!=='Active' || !(int)$customer['plan_id'] ||
         trim((string)$customer['routers'])==='')
-        throw new JmMobileRechargeException(409, ['error'=>'CUSTOMER_PLAN_UNAVAILABLE']);
+        respond(409,['error'=>'CUSTOMER_PLAN_UNAVAILABLE']);
     if ((string)($input['username']??'')!==$customer['username'])
-        throw new JmMobileRechargeException(409, ['error'=>'CUSTOMER_CHANGED']);
+        respond(409,['error'=>'CUSTOMER_CHANGED']);
     if ((int)$customer['plan_id']!==(int)$expectedPlan)
-        throw new JmMobileRechargeException(409, ['error'=>'PLAN_CHANGED_REFRESH_REQUIRED']);
+        respond(409,['error'=>'PLAN_CHANGED_REFRESH_REQUIRED']);
     $plan=jm_mobile_query($db,'SELECT id,name_plan,price,type,routers,device,prepaid,enabled,validity_unit FROM tbl_plans WHERE id=? LIMIT 1',[$selectedPlan])->fetch(PDO::FETCH_ASSOC);
     if (!$plan || !jm_mobile_recharge_plan_eligible($customer,$plan))
-        throw new JmMobileRechargeException(409, ['error'=>'SELECTED_PLAN_NOT_ALLOWED']);
+        respond(409,['error'=>'SELECTED_PLAN_NOT_ALLOWED']);
     $expectedAmount=(string)($input['expected_preview_amount']??'');
     if ($expectedAmount!=='' && (!preg_match('/^[0-9]+\\.[0-9]{2}$/D',$expectedAmount) ||
         jm_mobile_recharge_calculate_preview((int)$id,$plan)['expected_recorded_amount_bdt']!==$expectedAmount))
-        throw new JmMobileRechargeException(409, ['error'=>'RECHARGE_PREVIEW_CHANGED']);
+        respond(409,['error'=>'RECHARGE_PREVIEW_CHANGED']);
     $existing=jm_mobile_query($db,
         'SELECT * FROM tbl_mobile_admin_recharge_requests WHERE request_key=?',
         [$key])->fetch(PDO::FETCH_ASSOC);
@@ -212,24 +221,24 @@ function jm_mobile_recharge_submit(PDO $db, array $session, array $input): array
         if ((int)$existing['actor_id']!==$admin['id'] ||
             (int)$existing['customer_id']!==(int)$id ||
             (int)$existing['plan_id']!==(int)$selectedPlan)
-            throw new JmMobileRechargeException(409, ['error'=>'REQUEST_KEY_CONFLICT']);
+            respond(409,['error'=>'REQUEST_KEY_CONFLICT']);
         $recovered=jm_mobile_recharge_recover($db,$existing);
         if ($recovered)
             return ['status'=>'completed','invoice'=>$recovered,'duplicate'=>true,'recovered'=>true];
-        throw new JmMobileRechargeException(409, ['error'=>'RECHARGE_CHECK_PANEL_BEFORE_RETRY']);
+        respond(409,['error'=>'RECHARGE_CHECK_PANEL_BEFORE_RETRY']);
     }
     // Serialise requests per customer, including requests with different keys.
     $lock='jm_mobile_recharge_'.$id;
     if ((int)jm_mobile_query($db,'SELECT GET_LOCK(?, 0)',[$lock])->fetchColumn()!==1)
-        throw new JmMobileRechargeException(409, ['error'=>'RECHARGE_ALREADY_PROCESSING']);
+        respond(409,['error'=>'RECHARGE_ALREADY_PROCESSING']);
     try {
         $lockedCustomer=jm_mobile_recharge_plan($db,(int)$id);
         if (!$lockedCustomer || (int)$lockedCustomer['plan_id']!==(int)$expectedPlan ||
             !jm_mobile_recharge_plan_eligible($lockedCustomer,$plan))
-            throw new JmMobileRechargeException(409, ['error'=>'PLAN_CHANGED_REFRESH_REQUIRED']);
+            respond(409,['error'=>'PLAN_CHANGED_REFRESH_REQUIRED']);
         if ($expectedAmount!=='' &&
             jm_mobile_recharge_calculate_preview((int)$id,$plan)['expected_recorded_amount_bdt']!==$expectedAmount)
-            throw new JmMobileRechargeException(409, ['error'=>'RECHARGE_PREVIEW_CHANGED']);
+            respond(409,['error'=>'RECHARGE_PREVIEW_CHANGED']);
         $recent=jm_mobile_query($db,
             "SELECT * FROM tbl_mobile_admin_recharge_requests
              WHERE customer_id=? AND (status='pending' OR
@@ -239,7 +248,7 @@ function jm_mobile_recharge_submit(PDO $db, array $session, array $input): array
             $recovered=jm_mobile_recharge_recover($db,$recent);
             if ($recovered)
                 return ['status'=>'completed','invoice'=>$recovered,'duplicate'=>true,'recovered'=>true];
-            throw new JmMobileRechargeException(409, ['error'=>'RECENT_RECHARGE_CHECK_PANEL']);
+            respond(409,['error'=>'RECENT_RECHARGE_CHECK_PANEL']);
         }
         jm_mobile_query($db,
             "INSERT INTO tbl_mobile_admin_recharge_requests
@@ -267,7 +276,7 @@ function jm_mobile_recharge_submit(PDO $db, array $session, array $input): array
                  ORDER BY id DESC LIMIT 1',
                 [$id,'%'.$reference.'%'])->fetchColumn();
         }
-        if (!$invoice) throw new JmMobileRechargeException(409, ['error'=>'RECHARGE_CHECK_PANEL_BEFORE_RETRY']);
+        if (!$invoice) respond(409,['error'=>'RECHARGE_CHECK_PANEL_BEFORE_RETRY']);
         jm_mobile_query($db,
             "UPDATE tbl_mobile_admin_recharge_requests
              SET status='completed',invoice=?,completed_at=NOW()
@@ -282,106 +291,5 @@ function jm_mobile_recharge_submit(PDO $db, array $session, array $input): array
             'username'=>$customer['username'],'plan_id'=>(int)$selectedPlan];
     } finally {
         jm_mobile_query($db,'SELECT RELEASE_LOCK(?)',[$lock]);
-    }
-}
-
-
-/**
- * Enforce one stable result for each actor-scoped Idempotency-Key.
- * A pending operation is never re-executed; recovery is attempted from the
- * existing manual-recharge journal before returning a review-required error.
- */
-function jm_mobile_recharge_submit_idempotent(PDO $db, array $session, array $input, string $idempotencyKey): array {
-    $admin = jm_mobile_recharge_admin($db, $session);
-    if (!jm_mobile_idempotency_key_valid($idempotencyKey)) {
-        respond(400, ['error'=>'IDEMPOTENCY_KEY_REQUIRED']);
-    }
-    if (!jm_app_table($db, 'tbl_mobile_admin_recharge_idempotency')) {
-        respond(503, ['error'=>'IDEMPOTENCY_NOT_CONFIGURED']);
-    }
-    $customerId = filter_var($input['customer_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-    $planId = filter_var($input['plan_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-    if (!$customerId || !$planId) respond(400, ['error'=>'INVALID_RECHARGE_REQUEST']);
-
-    $payloadHash = jm_mobile_recharge_payload_hash($input);
-    $requestKey = substr(hash('sha256', 'jm-mobile-recharge|' . strtolower($idempotencyKey)), 0, 32);
-    $input['request_key'] = $requestKey;
-
-    $db->beginTransaction();
-    try {
-        $existing = jm_mobile_query($db,
-            'SELECT * FROM tbl_mobile_admin_recharge_idempotency WHERE actor_id=? AND idempotency_key=? FOR UPDATE',
-            [(int)$admin['id'], $idempotencyKey])->fetch(PDO::FETCH_ASSOC);
-        if ($existing) {
-            if (!hash_equals((string)$existing['payload_hash'], $payloadHash)
-                || (int)$existing['customer_id'] !== (int)$customerId
-                || (int)$existing['plan_id'] !== (int)$planId) {
-                $db->commit();
-                respond(409, ['error'=>'IDEMPOTENCY_KEY_CONFLICT']);
-            }
-            $db->commit();
-            if ($existing['status'] === 'completed' && $existing['result_json'] !== null) {
-                $saved = json_decode((string)$existing['result_json'], true);
-                if (is_array($saved)) {
-                    if ((int)$existing['http_status'] !== 200) respond((int)$existing['http_status'], $saved);
-                    return $saved;
-                }
-            }
-            // If the process died after billing but before storing the result,
-            // recover the invoice from the existing request journal. Never call
-            // Package::rechargeUser a second time for a pending idempotency key.
-            if (jm_app_table($db, 'tbl_mobile_admin_recharge_requests')) {
-                $journal = jm_mobile_query($db,
-                    'SELECT * FROM tbl_mobile_admin_recharge_requests WHERE request_key=? LIMIT 1',
-                    [$requestKey])->fetch(PDO::FETCH_ASSOC);
-                if ($journal) {
-                    $invoice = jm_mobile_recharge_recover($db, $journal);
-                    if ($invoice) {
-                        $recovered = ['status'=>'completed','invoice'=>$invoice,'duplicate'=>true,'recovered'=>true];
-                        jm_mobile_query($db,
-                            "UPDATE tbl_mobile_admin_recharge_idempotency
-                             SET status='completed',http_status=200,result_json=?,completed_at=NOW()
-                             WHERE actor_id=? AND idempotency_key=?",
-                            [json_encode($recovered, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),
-                             (int)$admin['id'], $idempotencyKey]);
-                        return $recovered;
-                    }
-                }
-            }
-            respond(409, ['error'=>'RECHARGE_CHECK_PANEL_BEFORE_RETRY']);
-        }
-
-        jm_mobile_query($db,
-            "INSERT INTO tbl_mobile_admin_recharge_idempotency
-             (actor_id,idempotency_key,customer_id,plan_id,payload_hash,status,created_at)
-             VALUES (?,?,?,?,?,'pending',NOW())",
-            [(int)$admin['id'],$idempotencyKey,(int)$customerId,(int)$planId,$payloadHash]);
-        $db->commit();
-    } catch (Throwable $error) {
-        if ($db->inTransaction()) $db->rollBack();
-        throw $error;
-    }
-
-    try {
-        $result = jm_mobile_recharge_submit($db, $session, $input);
-        jm_mobile_query($db,
-            "UPDATE tbl_mobile_admin_recharge_idempotency
-             SET status='completed',http_status=200,result_json=?,completed_at=NOW()
-             WHERE actor_id=? AND idempotency_key=?",
-            [json_encode($result, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),
-             (int)$admin['id'],$idempotencyKey]);
-        return $result;
-    } catch (JmMobileRechargeException $error) {
-        jm_mobile_query($db,
-            "UPDATE tbl_mobile_admin_recharge_idempotency
-             SET status='completed',http_status=?,result_json=?,completed_at=NOW()
-             WHERE actor_id=? AND idempotency_key=?",
-            [$error->httpStatus,json_encode($error->payload, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),
-             (int)$admin['id'],$idempotencyKey]);
-        respond($error->httpStatus, $error->payload);
-    } catch (Throwable $error) {
-        // Unknown failures remain pending: retrying the key cannot recharge twice.
-        error_log('JM admin recharge idempotency uncertain failure: ' . $error->getMessage());
-        respond(409, ['error'=>'RECHARGE_CHECK_PANEL_BEFORE_RETRY']);
     }
 }

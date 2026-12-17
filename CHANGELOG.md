@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## v1.1.28 — 2026-12-17
+
+- Restored the complete feature-rich PHPNuxBill feature set from the maintained main branch while preserving production master security hardening.
+- Restored reseller settlements, debt and profit accounting, OLT/ONU management, WhatsApp administration, MikroTik onboarding, mobile admin/staff APIs and recharge provisioning improvements.
+- Restored feature-rich Auto-Recharge processing while retaining hardened SMS gateway and idempotent mobile recharge behavior.
+- Added configurable Android SMS gateway heartbeat intervals (1–1440 minutes) in Admin → Settings → App.
+- Preserved the Android SMS sender allowlist and server-side API integration; no payment webhook is required.
+
 ## v1.1.27 — 2026-12-17
 
 - Removed the unauthenticated legacy Nagad webhook and relocated its database migration.

@@ -152,6 +152,9 @@ CREATE TABLE `tbl_transactions` (
   `invoice` varchar(25) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `username` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `user_id` int(11) NOT NULL DEFAULT 0,
+  `owner_reseller_id` int unsigned NOT NULL DEFAULT '0',
+  `owner_snapshot_saved` tinyint(1) NOT NULL DEFAULT '0',
+  `recharge_operation_key` char(32) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
   `plan_name` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `price` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `recharged_on` date NOT NULL,
@@ -488,3 +491,29 @@ INSERT INTO `tbl_widgets` (`id`, `orders`, `position`, `user`, `enabled`, `title
 (64, 2, 1, 'Customer', 1, 'Announcement', 'announcement', ''),
 (65, 5, 1, 'Customer', 1, 'Recharge A Friend', 'recharge_a_friend', ''),
 (66, 2, 2, 'Customer', 1, 'Voucher Activation', 'voucher_activation', '');
+
+
+CREATE TABLE `tbl_recharge_provisioning_outbox` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `operation_key` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `customer_id` int unsigned NOT NULL,
+  `plan_id` int unsigned NOT NULL,
+  `router` varchar(64) NOT NULL,
+  `gateway` varchar(128) NOT NULL,
+  `channel` varchar(128) NOT NULL,
+  `note` text NOT NULL,
+  `tax_amount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `price_override` decimal(15,2) DEFAULT NULL,
+  `invoice` varchar(25) NOT NULL,
+  `admin_id` int unsigned NOT NULL DEFAULT 0,
+  `transaction_id` int unsigned DEFAULT NULL,
+  `status` enum('provisioning','provisioned','completed','manual_review') NOT NULL DEFAULT 'provisioning',
+  `attempts` int unsigned NOT NULL DEFAULT 1,
+  `last_error` varchar(1000) NOT NULL DEFAULT '',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_recharge_outbox_operation` (`operation_key`),
+  KEY `idx_recharge_outbox_status_updated` (`status`,`updated_at`),
+  KEY `idx_recharge_outbox_customer_status` (`customer_id`,`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

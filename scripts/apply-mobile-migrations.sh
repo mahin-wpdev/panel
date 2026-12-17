@@ -11,6 +11,7 @@ set -a
 set +a
 
 migrations='
+autorecharge/migration.sql
 database/migrations/20261217_mobile_auth_sessions.sql
 database/migrations/20261217_mobile_payment_collections.sql
 database/migrations/20261217_sms_gateway_tables.sql

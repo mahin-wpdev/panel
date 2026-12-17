@@ -171,9 +171,13 @@ assert.match(autorecharge, /SAFE_RETRY:/,
 assert.match(autorecharge, /jtex_payment_reserve\(\$trxid, 'panel'\)/,
   'Panel bKash recharge must preserve the shared JTEX payment claim');
 for (const webhook of ['bkash.php', 'bkash_merchant.php', 'nogod.php']) {
-  assert.match(read('autorecharge/' + webhook), /autorecharge_require_webhook_secret\(/,
-    webhook + ' must fail closed behind the configured webhook secret');
+  if (files.includes('autorecharge/' + webhook)) {
+    assert.match(read('autorecharge/' + webhook), /autorecharge_require_webhook_secret\(/,
+      webhook + ' must fail closed behind the configured webhook secret');
+  }
 }
+assert(!files.includes('autorecharge/nogod.php'),
+  'the retired legacy Nagad webhook must remain absent; Nagad payments use the authenticated app API');
 const receiptMigration = read('autorecharge/migration.sql');
 assert.match(receiptMigration, /CREATE TABLE IF NOT EXISTS\s+`tbl_autorecharge_receipts`/i);
 assert.match(receiptMigration, /UNIQUE KEY[\s\S]*gateway[\s\S]*trxid/i,

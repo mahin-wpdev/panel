@@ -131,7 +131,7 @@ are skipped if the driver is absent. Production migrations target MariaDB 11.4.
 - Mobile API contract: docs/API-CONTRACT.md
 - Security notes: docs/security-hardening.md
 - Release history: CHANGELOG.md
-- Latest panel tag: v1.1.27
+- Latest panel tag: v1.1.28
 
 ## License and upstream attribution
 
