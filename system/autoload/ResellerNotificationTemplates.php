@@ -61,6 +61,12 @@ class ResellerNotificationTemplates
                 $q->execute([$gateway]);$receiver=(string)($q->fetchColumn()?:'');
             }
             $placeholder='[['.$gateway.'_receiver]]';
+            if (strpos($message, $placeholder) === false) continue;
+            if ($receiver === '') {
+                // Never substitute another owner's number. Leave the placeholder visible and log it.
+                if (function_exists('_log')) _log('Receiver not configured for '.$gateway.' (owner '.($resellerId ?? 'admin').')');
+                continue;
+            }
             $message=str_replace($placeholder,$receiver,$message);
         }
         return $message;

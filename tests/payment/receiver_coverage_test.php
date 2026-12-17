@@ -16,4 +16,6 @@ $bareEmail = preg_match_all('/sendEmail\([^;]*,\s*\$(msg|textInvoice|currentMess
 $check($bareEmail === 0, 'no email send uses an unresolved body variable');
 $bareInbox = preg_match_all('/addToInbox\([^;]*,\s*\$(msg|currentMessage)(,[^;]*)?\)\s*;/', $all);
 $check($bareInbox === 0, 'no inbox write uses an unresolved body variable');
+$res = file_get_contents("$root/system/autoload/ResellerNotificationTemplates.php");
+$check(strpos($res, "if (\$receiver === '')") !== false, 'missing receiver keeps placeholder (never another owner number)');
 exit($fail === 0 ? 0 : 1);
