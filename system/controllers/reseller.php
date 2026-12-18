@@ -669,6 +669,20 @@ if($action==='wallet-sms-senders'){
     _log('Admin updated Android SMS payment sender allowlists');
     r2(getUrl('reseller/wallets'),'s','SMS sender allowlists saved. Empty sender list means automatic credit is disabled for that gateway.');
 }
+if($action==='wallet-commission-settings'){
+    if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can change commission settings.');
+    if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
+    if((string)_post('confirm_commission_settings')!=='1')r2(getUrl('reseller/wallets'),'e','Confirm the commission setting change.');
+    try{ResellerCommission::setEnabled((string)_post('commission_enabled')==='1',(int)$admin['id']);_log('Reseller wallet top-up commission '.((string)_post('commission_enabled')==='1'?'enabled':'disabled').' by Admin #'.$admin['id']);r2(getUrl('reseller/wallets'),'s','Reseller wallet top-up commission setting saved.');}
+    catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
+}
+if($action==='wallet-commission-adjust'){
+    if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can adjust reseller commission.');
+    if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
+    if((string)_post('confirm_commission_adjustment')!=='1')r2(getUrl('reseller/wallets'),'e','Confirm this commission adjustment.');
+    try{$result=ResellerCommission::adjust((int)_post('reseller_id'),trim((string)_post('amount')),(int)$admin['id'],trim((string)_post('note')),(string)_post('operation_key'));_log('Reseller commission adjustment #'.(int)_post('reseller_id').' '.$result['amount'].' by Admin #'.$admin['id']);r2(getUrl('reseller/wallets'),'s',!empty($result['duplicate'])?'Commission adjustment was already recorded.':'Commission adjustment recorded in the canonical profit ledger.');}
+    catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
+}
 if($action==='wallet-adjust'){
     if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can manage reseller wallets.');
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
@@ -694,6 +708,7 @@ if($action==='wallet-status'){
     catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
 }
 if($action==='wallet-bonus'){
+    if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can change reseller commission rates.');
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
     $rid=(int)_post('reseller_id');$rate=(float)_post('topup_bonus_percent');
     if($rate<0||$rate>100)r2(getUrl('reseller/wallets'),'e','Bonus rate must be between 0 and 100.');
@@ -732,6 +747,24 @@ if($action==='wallets'){
     $statementTotalsQuery=ORM::get_db()->prepare($statementTotalsSql);$statementTotalsQuery->execute($statementParams);$statementTotals=$statementTotalsQuery->fetch(PDO::FETCH_ASSOC)?:['transaction_count'=>0,'total_credit'=>0,'total_debit'=>0];
     $gatewayFilter=strtolower(trim((string)_req('gateway','all')));$topupSql="SELECT t.*,r.name AS reseller_name,u.username FROM tbl_reseller_topup_requests t JOIN tbl_resellers r ON r.id=t.reseller_id JOIN tbl_users u ON u.id=r.user_id";$topupParams=[];if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter])){$topupSql.=' WHERE t.gateway=?';$topupParams[]=$gatewayFilter;}$topupSql.=' ORDER BY t.id DESC LIMIT 100';$q=ORM::get_db()->prepare($topupSql);$q->execute($topupParams);$walletTopups=$q->fetchAll(PDO::FETCH_ASSOC);
     $paymentSql="SELECT p.*,r.name AS reseller_name,c.username AS customer_username FROM tbl_reseller_customer_payments p JOIN tbl_resellers r ON r.id=p.reseller_id JOIN tbl_customers c ON c.id=p.customer_id";$paymentParams=[];if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter])){$paymentSql.=' WHERE p.gateway=?';$paymentParams[]=$gatewayFilter;}$paymentSql.=' ORDER BY p.id DESC LIMIT 100';$q=ORM::get_db()->prepare($paymentSql);$q->execute($paymentParams);$walletReview=$q->fetchAll(PDO::FETCH_ASSOC);
+    $commissionFrom=(string)_req('commission_from',date('Y-m-01'));$commissionTo=(string)_req('commission_to',date('Y-m-d'));$commissionReseller=(int)_req('commission_reseller',0);
+    foreach(['commission_from'=>$commissionFrom,'commission_to'=>$commissionTo] as $field=>$dateValue){$parsed=DateTime::createFromFormat('!Y-m-d',$dateValue);if(!$parsed||$parsed->format('Y-m-d')!==$dateValue)r2(getUrl('reseller/wallets'),'e','Invalid commission report date range.');}
+    if($commissionFrom>$commissionTo)r2(getUrl('reseller/wallets'),'e','Commission report start date must not be after end date.');
+    $commissionWhere="pe.status='earned' AND pe.event_type IN ('wallet_topup_commission','admin_commission_adjustment') AND pe.effective_on>=? AND pe.effective_on<=?";$commissionParams=[$commissionFrom,$commissionTo];
+    if($commissionReseller>0){$commissionWhere.=' AND pe.owner_reseller_id=?';$commissionParams[]=$commissionReseller;}
+    $commissionSql="SELECT pe.*,r.name reseller_name,u.username reseller_username,actor.username actor_username FROM tbl_profit_events pe LEFT JOIN tbl_resellers r ON r.id=pe.owner_reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id LEFT JOIN tbl_users actor ON actor.id=pe.actor_id WHERE $commissionWhere ORDER BY pe.id DESC LIMIT 500";
+    $commissionQuery=ORM::get_db()->prepare($commissionSql);$commissionQuery->execute($commissionParams);$commissionEvents=$commissionQuery->fetchAll(PDO::FETCH_ASSOC);
+    $commissionResellerSql="SELECT pe.owner_reseller_id reseller_id,r.name reseller_name,u.username,COALESCE(SUM(CASE WHEN pe.event_type='wallet_topup_commission' THEN pe.reseller_income ELSE 0 END),0) topup_commission,COALESCE(SUM(CASE WHEN pe.event_type='admin_commission_adjustment' THEN pe.reseller_income ELSE 0 END),0) adjustments,COALESCE(SUM(pe.reseller_income),0) net_commission FROM tbl_profit_events pe LEFT JOIN tbl_resellers r ON r.id=pe.owner_reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id WHERE $commissionWhere GROUP BY pe.owner_reseller_id,r.name,u.username ORDER BY net_commission DESC";
+    $commissionResellerQuery=ORM::get_db()->prepare($commissionResellerSql);$commissionResellerQuery->execute($commissionParams);$commissionByReseller=$commissionResellerQuery->fetchAll(PDO::FETCH_ASSOC);
+    $commissionDateSql="SELECT pe.effective_on,COALESCE(SUM(CASE WHEN pe.event_type='wallet_topup_commission' THEN pe.reseller_income ELSE 0 END),0) topup_commission,COALESCE(SUM(CASE WHEN pe.event_type='admin_commission_adjustment' THEN pe.reseller_income ELSE 0 END),0) adjustments,COALESCE(SUM(pe.reseller_income),0) net_commission FROM tbl_profit_events pe WHERE $commissionWhere GROUP BY pe.effective_on ORDER BY pe.effective_on DESC";
+    $commissionDateQuery=ORM::get_db()->prepare($commissionDateSql);$commissionDateQuery->execute($commissionParams);$commissionByDate=$commissionDateQuery->fetchAll(PDO::FETCH_ASSOC);
+    $commissionTotalsQuery=ORM::get_db()->prepare("SELECT COUNT(*) event_count,COALESCE(SUM(CASE WHEN event_type='wallet_topup_commission' THEN reseller_income ELSE 0 END),0) wallet_topup_profit,COALESCE(SUM(CASE WHEN event_type='admin_commission_adjustment' THEN reseller_income ELSE 0 END),0) adjustments,COALESCE(SUM(reseller_income),0) net_commission FROM tbl_profit_events pe WHERE $commissionWhere");$commissionTotalsQuery->execute($commissionParams);$commissionTotals=$commissionTotalsQuery->fetch(PDO::FETCH_ASSOC)?:[];
+    if((string)_get('commission_export','')==='csv'){
+        header('Content-Type: text/csv; charset=UTF-8');header('Content-Disposition: attachment; filename="reseller-commission-'.$commissionFrom.'-'.$commissionTo.'.csv"');$out=fopen('php://output','w');
+        fputcsv($out,['Date','Event Type','Reseller','Username','Amount','Top-up Amount','Rate','Reference','Admin Actor','Note']);foreach($commissionEvents as $ev)fputcsv($out,[$ev['effective_on'],$ev['event_type'],$ev['reseller_name'],$ev['reseller_username'],$ev['reseller_income'],$ev['recharge_amount'],$ev['profit_value'],$ev['source_type'].' #'.$ev['source_id'],$ev['actor_username'],$ev['note']]);fclose($out);exit;
+    }
+    $commissionOperationKeys=[];foreach($walletRows as $commissionWalletRow)$commissionOperationKeys[(int)$commissionWalletRow['reseller_id']]=bin2hex(random_bytes(16));$ui->assign('commission_enabled',ResellerCommission::enabled());$ui->assign('commission_operation_keys',$commissionOperationKeys);
+    $ui->assign('commission_from',$commissionFrom);$ui->assign('commission_to',$commissionTo);$ui->assign('commission_reseller',$commissionReseller);$ui->assign('commission_events',$commissionEvents);$ui->assign('commission_by_reseller',$commissionByReseller);$ui->assign('commission_by_date',$commissionByDate);$ui->assign('commission_totals',$commissionTotals);
     $ui->assign('admin_wallet_rows',$walletRows);$ui->assign('admin_wallet_ledger',$walletLedger);$ui->assign('wallet_operation_keys',$walletOperationKeys);
     $ui->assign('wallet_statement_from',$statementFrom);$ui->assign('wallet_statement_to',$statementTo);$ui->assign('wallet_statement_reseller',$statementReseller);$ui->assign('wallet_statement_totals',$statementTotals);
     $ui->assign('admin_wallet_topups',$walletTopups);$ui->assign('admin_wallet_review',$walletReview);$ui->assign('wallet_gateway_filter',$gatewayFilter);$summaryQuery=ORM::get_db()->query("SELECT gateway,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM (SELECT gateway,status,COALESCE(paid_amount,expected_amount,0) amount FROM tbl_reseller_customer_payments UNION ALL SELECT gateway,status,amount FROM tbl_reseller_topup_requests) tx GROUP BY gateway");$gatewaySummary=[];foreach($summaryQuery->fetchAll(PDO::FETCH_ASSOC) as $row)$gatewaySummary[$row['gateway']]=$row;$ui->assign('gateway_summary',$gatewaySummary);$ui->assign('admin_gateway_settings',ORM::for_table('tbl_autopayment_gateway_settings')->order_by_asc('id')->find_array());$ui->assign('gateway_options',['bkash_personal'=>'bKash Personal','bkash_merchant'=>'bKash Merchant','nagad'=>'Nagad','rocket'=>'Rocket']);

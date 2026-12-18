@@ -281,5 +281,17 @@
         "ALTER TABLE tbl_message_logs ADD COLUMN IF NOT EXISTS source_type ENUM('admin','reseller') NOT NULL DEFAULT 'admin' AFTER error_message",
         "ALTER TABLE tbl_message_logs ADD COLUMN IF NOT EXISTS reseller_id INT UNSIGNED NULL AFTER source_type",
         "CREATE INDEX idx_message_logs_owner ON tbl_message_logs (source_type, reseller_id, id)"
+    ],
+    "2026.12.19.4": [
+        "ALTER TABLE tbl_profit_events MODIFY recharge_id INT NULL",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS event_type VARCHAR(32) NOT NULL DEFAULT 'package_recharge' AFTER id",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS source_type VARCHAR(32) NULL AFTER event_type",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS source_id BIGINT UNSIGNED NULL AFTER source_type",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128) NULL AFTER source_id",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS actor_id INT UNSIGNED NULL AFTER status",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS note VARCHAR(255) NOT NULL DEFAULT '' AFTER actor_id",
+        "ALTER TABLE tbl_profit_events ADD UNIQUE KEY IF NOT EXISTS uq_profit_event_idempotency (idempotency_key)",
+        "ALTER TABLE tbl_profit_events ADD KEY IF NOT EXISTS idx_profit_event_source (event_type,source_type,source_id)",
+        "INSERT IGNORE INTO tbl_appconfig (setting,value) VALUES ('reseller_wallet_topup_commission_enabled','1')"
     ]
 }

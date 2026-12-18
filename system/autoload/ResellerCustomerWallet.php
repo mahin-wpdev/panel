@@ -1,7 +1,7 @@
 <?php
 /**
- * Atomic reseller/customer wallet transfers.
- * A customer credit consumes reseller funds; a customer debit returns funds.
+ * Atomic Send Money operation: credits only the owned Customer Wallet.
+ * Package activation/recharge is handled by a separate billing workflow.
  */
 class ResellerCustomerWallet
 {
@@ -12,7 +12,7 @@ class ResellerCustomerWallet
             throw new InvalidArgumentException('Enter a valid amount.');
         }
         $amount = round((float)$amountText, 2);
-        if ($amount <= 0 || !in_array($operation, ['credit','debit'], true)) {
+        if ($amount <= 0 || $operation !== 'credit') {
             throw new InvalidArgumentException('Invalid wallet operation or amount.');
         }
         if (!preg_match('/^[a-f0-9]{32,64}$/i', $operationKey)) {
@@ -52,24 +52,18 @@ class ResellerCustomerWallet
             $customerBefore = round((float)$customer['balance'],2);
             $resellerBefore = round((float)$wallet['balance'],2);
             $reserved = round((float)$wallet['reserved_balance'],2);
-            if ($operation === 'credit') {
-                if ($resellerBefore - $reserved + 0.0001 < $amount) throw new RuntimeException('Insufficient available reseller wallet balance.');
-                $customerAfter = round($customerBefore + $amount,2);
-                $resellerAfter = round($resellerBefore - $amount,2);
-            } else {
-                if ($customerBefore + 0.0001 < $amount) throw new RuntimeException('Insufficient customer wallet balance.');
-                $customerAfter = round($customerBefore - $amount,2);
-                $resellerAfter = round($resellerBefore + $amount,2);
-            }
+            if ($resellerBefore - $reserved + 0.0001 < $amount) throw new RuntimeException('Insufficient available reseller wallet balance.');
+            $customerAfter = round($customerBefore + $amount,2);
+            $resellerAfter = round($resellerBefore - $amount,2);
 
             $u = $db->prepare('UPDATE tbl_customers SET balance=? WHERE id=? AND reseller_id=?');
             $u->execute([$customerAfter,$customerId,$resellerId]);
             if ($u->rowCount() !== 1) throw new RuntimeException('Customer wallet update failed.');
             $u = $db->prepare('UPDATE tbl_reseller_wallets SET balance=? WHERE id=? AND balance>=?');
-            $u->execute([$resellerAfter,(int)$wallet['id'],$operation === 'credit' ? $amount : 0]);
+            $u->execute([$resellerAfter,(int)$wallet['id'],$amount]);
             if ($u->rowCount() !== 1) throw new RuntimeException('Reseller wallet update failed.');
 
-            $direction = $operation === 'credit' ? 'debit' : 'credit';
+            $direction = 'debit';
             $key = 'customer-wallet:'.$operationKey;
             $q = $db->prepare("INSERT INTO tbl_reseller_wallet_transactions
                 (reseller_id,type,direction,amount,bonus_percent,balance_before,balance_after,reserved_before,reserved_after,reference_type,reference_id,idempotency_key,note,admin_id)

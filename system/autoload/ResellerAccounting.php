@@ -14,7 +14,7 @@ class ResellerAccounting
         $eventOwnerFilter = $resellerId === null ? 'owner_reseller_id IS NOT NULL' : 'owner_reseller_id=?';
         $eventParams = $resellerId === null ? [$from,$through] : [$resellerId,$from,$through];
         $events = $db->prepare("SELECT COALESCE(SUM(recharge_amount),0) FROM tbl_profit_events
-            WHERE $eventOwnerFilter AND status='earned'
+            WHERE $eventOwnerFilter AND status='earned' AND event_type='package_recharge'
             AND effective_on>=? AND effective_on<=?");
         $events->execute($eventParams);
         return round((float)$legacy->fetchColumn()+(float)$events->fetchColumn(),2);
@@ -33,7 +33,7 @@ class ResellerAccounting
             WHERE $where");
         $legacy->execute($params);
 
-        $eventWhere = "status='earned' AND reseller_income<>0";
+        $eventWhere = "status='earned' AND reseller_income<>0 AND event_type IN ('package_recharge','wallet_topup_commission','admin_commission_adjustment')";
         $eventParams = [];
         if ($resellerId !== null) { $eventWhere .= ' AND owner_reseller_id=?'; $eventParams[] = $resellerId; }
         if ($from !== null) { $eventWhere .= ' AND effective_on>=?'; $eventParams[] = $from; }

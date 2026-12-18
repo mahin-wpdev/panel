@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/ResellerCommission.php';
 /** Reseller prepaid wallet, immutable ledger and SMS-forwarder intents. */
 class ResellerWallet
 {
@@ -64,7 +65,7 @@ class ResellerWallet
         if(!isset(self::gateways()[$gateway]))throw new RuntimeException('Unsupported payment gateway.');
         $setting=ORM::for_table('tbl_autopayment_gateway_settings')->where('gateway',$gateway)->find_one();
         if(!$setting||(int)$setting['is_enabled']!==1||trim((string)$setting['receiver_number'])==='')throw new RuntimeException('This Admin gateway is not configured or enabled.');
-        $rate=max(0,min(100,(float)$reseller['topup_bonus_percent']));$bonus=round($amount*$rate/100,2);self::assertCreditLimits((int)$reseller['id'],$amount+$bonus);$ref=self::makeRef();
+        $quote=ResellerCommission::quote($amount,(float)$reseller['topup_bonus_percent'],ResellerCommission::enabled());$rate=$quote['rate'];$bonus=$quote['commission'];self::assertCreditLimits((int)$reseller['id'],$amount+$bonus);$ref=self::makeRef();
         $q=self::db()->prepare("INSERT INTO tbl_reseller_topup_requests(reseller_id,amount,bonus_percent,bonus_amount,total_credit,gateway,ref_code,status,expires_at)
             VALUES(?,?,?,?,?,?,?,'pending',DATE_ADD(NOW(),INTERVAL 30 MINUTE))");
         $q->execute([(int)$reseller['id'],$amount,$rate,$bonus,$amount+$bonus,$gateway,$ref]);
@@ -150,7 +151,7 @@ class ResellerWallet
             if($existing){$db->commit();return $existing;}
             if($w['status']!=='active')throw new RuntimeException('Wallet is locked. Unfreeze it before crediting.');
             $profile=ORM::for_table('tbl_resellers')->find_one($rid);if(!$profile)throw new RuntimeException('Reseller not found.');
-            $rate=max(0,min(100,(float)$profile['topup_bonus_percent']));$bonus=round($amount*$rate/100,2);$total=round($amount+$bonus,2);
+            $quote=ResellerCommission::quote($amount,(float)$profile['topup_bonus_percent'],ResellerCommission::enabled());$rate=$quote['rate'];$bonus=$quote['commission'];$total=round($amount+$bonus,2);
             self::assertCreditLimits($rid,$total);
             $before=round((float)$w['balance'],2);$reserved=round((float)$w['reserved_balance'],2);$after=round($before+$total,2);
             $u=$db->prepare('UPDATE tbl_reseller_wallets SET balance=? WHERE id=? AND balance=?');$u->execute([$after,(int)$w['id'],$before]);
@@ -158,6 +159,7 @@ class ResellerWallet
             $row=['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved];
             self::ledger($db,$row,'manual_deposit','credit',$amount,$before+$amount,$reserved,$operationRef.':credit:principal','manual',null,$note,$rate,$adminId);
             if($bonus>0){$row['balance']=round($before+$amount,2);self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$operationRef.':credit:bonus','manual',null,'Deposit bonus '.number_format($rate,2).'%', $rate,$adminId);}
+            ResellerCommission::recordAdminWalletCredit($db,$rid,$amount,$bonus,$rate,$adminId,$operationRef);
             self::auditAdminWallet($db,$rid,$adminId,'reseller.wallet.credited',['amount'=>$amount,'bonus'=>$bonus,'total'=>$total,'balance_before'=>$before,'balance_after'=>$after,'reference'=>$operationRef,'note'=>(string)$note]);
             $db->commit();return ['duplicate'=>false,'deposit'=>$amount,'bonus'=>$bonus,'total'=>$total,'balance'=>$after];
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
@@ -255,15 +257,15 @@ class ResellerWallet
             $dup=$db->prepare("SELECT id FROM tbl_reseller_topup_requests WHERE gateway=? AND gateway_trxid=? LIMIT 1");$dup->execute([$gateway,$payment['trxid']]);if($dup->fetch())throw new RuntimeException('Duplicate gateway TrxID.');
             self::ensureWallet($req['reseller_id']);$q=$db->prepare("SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE");$q->execute([$req['reseller_id']]);$w=$q->fetch(PDO::FETCH_ASSOC);
             if(!$w||$w['status']!=='active')throw new RuntimeException('Reseller wallet is locked.');
-            self::assertCreditLimits((int)$req['reseller_id'],(float)$req['total_credit']);
-            $before=(float)$w['balance'];$reserved=(float)$w['reserved_balance'];$deposit=(float)$req['amount'];$bonus=(float)$req['bonus_amount'];$after=round($before+$deposit+$bonus,2);
+            $before=(float)$w['balance'];$reserved=(float)$w['reserved_balance'];$deposit=(float)$req['amount'];$quote=ResellerCommission::quote($deposit,(float)$req['bonus_percent'],ResellerCommission::enabled());$rate=$quote['rate'];$bonus=$quote['commission'];self::assertCreditLimits((int)$req['reseller_id'],$deposit+$bonus);$after=round($before+$deposit+$bonus,2);
             $u=$db->prepare("UPDATE tbl_reseller_wallets SET balance=? WHERE id=?");$u->execute([$after,$w['id']]);
             $row=['reseller_id'=>(int)$req['reseller_id'],'balance'=>$before,'reserved_balance'=>$reserved];$prefix='sms-topup:'.$gateway.':'.$payment['trxid'];
-            self::ledger($db,$row,'topup_deposit','credit',$deposit,$before+$deposit,$reserved,$prefix.':principal','topup',$req['id'],'Gateway TrxID '.$payment['trxid'],$req['bonus_percent']);
+            self::ledger($db,$row,'topup_deposit','credit',$deposit,$before+$deposit,$reserved,$prefix.':principal','topup',$req['id'],'Gateway TrxID '.$payment['trxid'],$rate);
             $row['balance']=$before+$deposit;
-            self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$prefix.':bonus','topup',$req['id'],'Top-up bonus '.number_format((float)$req['bonus_percent'],2).'%', $req['bonus_percent']);
-            $u=$db->prepare("UPDATE tbl_reseller_topup_requests SET status='credited',gateway_trxid=?,sender_phone=?,sms_hash=?,paid_at=NOW(),credited_at=NOW() WHERE id=?");
-            $u->execute([$payment['trxid'],$payment['sender'],hash('sha256',$sms),$req['id']]);
+            if($bonus>0)self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$prefix.':bonus','topup',$req['id'],'Top-up bonus '.number_format($rate,2).'%', $rate);
+            ResellerCommission::recordWalletTopup($db,$req,$bonus,$rate,$payment['ref']);
+            $u=$db->prepare("UPDATE tbl_reseller_topup_requests SET status='credited',bonus_percent=?,bonus_amount=?,total_credit=?,gateway_trxid=?,sender_phone=?,sms_hash=?,paid_at=NOW(),credited_at=NOW() WHERE id=?");
+            $u->execute([$rate,$bonus,$deposit+$bonus,$payment['trxid'],$payment['sender'],hash('sha256',$sms),$req['id']]);
             $event=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'admin_topup',?,?,'credited','Top-up credited')");
             $event->execute([$gateway,$payment['trxid'],$req['reseller_id'],$payment['ref'],hash('sha256',$sms)]);
             $db->commit();return ['status'=>'success','message'=>'Reseller wallet top-up credited','reseller_id'=>(int)$req['reseller_id'],
@@ -302,7 +304,7 @@ class ResellerWallet
             self::ensureWallet((int)$reseller['id']);
             $q=$db->prepare("SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE");$q->execute([(int)$reseller['id']]);$w=$q->fetch(PDO::FETCH_ASSOC);
             if(!$w||$w['status']!=='active')throw new RuntimeException('Reseller wallet is locked.');
-            $rate=max(0,min(100,(float)$reseller['topup_bonus_percent']));$bonus=round($amount*$rate/100,2);self::assertCreditLimits((int)$reseller['id'],$amount+$bonus);
+            $quote=ResellerCommission::quote($amount,(float)$reseller['topup_bonus_percent'],ResellerCommission::enabled());$rate=$quote['rate'];$bonus=$quote['commission'];self::assertCreditLimits((int)$reseller['id'],$amount+$bonus);
             $before=(float)$w['balance'];$reserved=(float)$w['reserved_balance'];$after=round($before+$amount+$bonus,2);
             $internalRef='AUTO'.strtoupper(substr(hash('sha256',$gateway.':'.$trxid),0,20));
             $q=$db->prepare("INSERT INTO tbl_reseller_topup_requests
@@ -315,7 +317,8 @@ class ResellerWallet
             $row=['reseller_id'=>(int)$reseller['id'],'balance'=>$before,'reserved_balance'=>$reserved];$prefix='sms-topup:'.$gateway.':'.$trxid;
             self::ledger($db,$row,'topup_deposit','credit',$amount,$before+$amount,$reserved,$prefix.':principal','topup',$topupId,'Automatic reseller top-up Ref '.$incomingRef,$rate);
             $row['balance']=$before+$amount;
-            self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$prefix.':bonus','topup',$topupId,'Automatic top-up bonus '.number_format($rate,2).'%', $rate);
+            if($bonus>0)self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$prefix.':bonus','topup',$topupId,'Automatic top-up bonus '.number_format($rate,2).'%', $rate);
+            ResellerCommission::recordWalletTopup($db,['id'=>$topupId,'reseller_id'=>(int)$reseller['id'],'amount'=>$amount],$bonus,$rate,$incomingRef);
             $event=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message)
               VALUES(?,?,?,'admin_topup',?,?,'credited','Automatic reseller reference top-up')");
             $event->execute([$gateway,$trxid,(int)$reseller['id'],$incomingRef,hash('sha256',(string)$sms)]);
