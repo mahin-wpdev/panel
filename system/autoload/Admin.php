@@ -184,13 +184,10 @@ class Admin
     public static function validateToken($aid, $cookieToken)
     {
         global $config;
-        $query =  ORM::for_table('tbl_users')->select('login_token')->findOne($aid);
-        if ($config['single_session'] != 'yes') {
-            return true; // For multi-session, any token is valid
-        }
-        if (empty($query)) {
-            return true;
-        }
-        return $query->login_token === sha1($cookieToken);
+        $query = ORM::for_table('tbl_users')->select_many('login_token', 'user_type')->findOne($aid);
+        if (empty($query)) return false;
+        // Reseller session revocation is always enforced, even when general Admin multi-session is enabled.
+        if ($query->user_type !== 'Agent' && $config['single_session'] != 'yes') return true;
+        return !empty($query->login_token) && $query->login_token === sha1($cookieToken);
     }
 }

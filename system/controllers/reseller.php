@@ -666,6 +666,19 @@ if($action==='wallets'){
 
 
 
+if($action==='profile'){
+    if(!$isAdmin){http_response_code(403);_alert('Only Admin can view reseller profiles.','danger','dashboard');}
+    $resellerId=(int)($routes[2]??0);if($resellerId<1)r2(getUrl('reseller/resellers'),'e','Choose a valid reseller.');
+    $db=ORM::get_db();$q=$db->prepare("SELECT r.*,u.username,u.fullname,u.phone account_phone,u.email account_email,u.city,u.subdistrict,u.ward,u.status user_status,u.creationdate,u.last_login,u.id user_id,(SELECT COUNT(*) FROM tbl_customers c WHERE c.reseller_id=r.id) total_customers FROM tbl_resellers r INNER JOIN tbl_users u ON u.id=r.user_id WHERE r.id=? AND u.user_type='Agent'");$q->execute([$resellerId]);$profile=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$profile)r2(getUrl('reseller/resellers'),'e','Reseller profile was not found.');
+    $walletQuery=$db->prepare('SELECT balance,reserved_balance,status FROM tbl_reseller_wallets WHERE reseller_id=? LIMIT 1');$walletQuery->execute([$resellerId]);$wallet=$walletQuery->fetch(PDO::FETCH_ASSOC)?:['balance'=>0,'reserved_balance'=>0,'status'=>'not-created'];
+    $ledgerQuery=$db->prepare('SELECT id,type,direction,amount,balance_before,balance_after,reference_type,reference_id,note,admin_id,created_at FROM tbl_reseller_wallet_transactions WHERE reseller_id=? ORDER BY id DESC LIMIT 100');$ledgerQuery->execute([$resellerId]);$transactions=$ledgerQuery->fetchAll(PDO::FETCH_ASSOC);
+    $loginQuery=$db->prepare("SELECT id,date,type,description,ip FROM tbl_logs WHERE type='Agent' AND description LIKE '%Login%' AND (userid=? OR (userid=0 AND description LIKE ?)) ORDER BY id DESC LIMIT 100");$loginQuery->execute([(int)$profile['user_id'],'%'.(string)$profile['username'].'%']);$loginActivity=$loginQuery->fetchAll(PDO::FETCH_ASSOC);
+    $auditQuery=$db->prepare('SELECT id,user_id,action,details,created_at FROM tbl_reseller_activity_logs WHERE reseller_id=? ORDER BY id DESC LIMIT 100');$auditQuery->execute([$resellerId]);$auditRows=$auditQuery->fetchAll(PDO::FETCH_ASSOC);
+    $profile['address']=implode(', ',array_filter(array_map('trim',[(string)$profile['ward'],(string)$profile['subdistrict'],(string)$profile['city']])));
+    $ui->assign('profile',$profile);$ui->assign('wallet',$wallet);$ui->assign('transactions',$transactions);$ui->assign('login_activity',$loginActivity);$ui->assign('profile_audit',$auditRows);$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/profile.tpl');return;
+}
+
 if($action==='customers'){
     $resellerId=(int)($routes[2]??0);
     $selectedReseller=ORM::for_table('tbl_resellers')->find_one($resellerId);
@@ -707,6 +720,22 @@ if($action==='customers'){
 
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller'),'e','Invalid or expired request token');
+    if(in_array($action,['profile-password-reset','profile-revoke-sessions','profile-archive'],true)){
+        if(!$isAdmin){http_response_code(403);r2(getUrl('reseller/resellers'),'e','Only Admin can administer reseller accounts.');}
+        $targetId=(int)_post('reseller_id');if($targetId<1)r2(getUrl('reseller/resellers'),'e','Invalid reseller account.');$db=ORM::get_db();
+        try{$db->beginTransaction();$lock=$db->prepare("SELECT r.id,r.user_id,r.status,u.username,u.user_type,u.status user_status FROM tbl_resellers r INNER JOIN tbl_users u ON u.id=r.user_id WHERE r.id=? FOR UPDATE");$lock->execute([$targetId]);$target=$lock->fetch(PDO::FETCH_ASSOC);
+            if(!$target||$target['user_type']!=='Agent')throw new RuntimeException('Only a linked Agent reseller account can be administered.');
+            if($action==='profile-archive'&&$target['status']==='disabled')throw new RuntimeException('This reseller account is already archived.');
+            if((int)$target['user_id']===(int)$admin['id'])throw new RuntimeException('You cannot administer your own account from this page.');
+            $actionName=$action==='profile-password-reset'?'password_reset':($action==='profile-revoke-sessions'?'sessions_revoked':'archived');
+            $details=['admin_username'=>(string)$admin['username'],'admin_id'=>(int)$admin['id'],'timestamp'=>date('Y-m-d H:i:s'),'ip'=>(string)($_SERVER['REMOTE_ADDR']??'Unknown')];
+            if($action==='profile-password-reset'){$newPassword=(string)_post('new_password');if(strlen($newPassword)<12||strlen($newPassword)>4096)throw new RuntimeException('Password must be at least 12 characters.');$update=$db->prepare("UPDATE tbl_users SET password=?,login_token=? WHERE id=? AND user_type='Agent'");$update->execute([Password::_crypt($newPassword),hash('sha1',random_bytes(32)),(int)$target['user_id']]);$details['password_changed']=true;}
+            elseif($action==='profile-revoke-sessions'){$update=$db->prepare("UPDATE tbl_users SET login_token=? WHERE id=? AND user_type='Agent'");$update->execute([hash('sha1',random_bytes(32)),(int)$target['user_id']]);$details['revoked']=true;}
+            else{$customerCountQuery=$db->prepare('SELECT COUNT(*) FROM tbl_customers WHERE reseller_id=?');$customerCountQuery->execute([$targetId]);$details['archive_only']=true;$details['customer_count']=(int)$customerCountQuery->fetchColumn();$financialTables=['tbl_reseller_wallet_transactions','tbl_reseller_customer_wallet_ledger','tbl_reseller_earnings','tbl_reseller_settlements','tbl_reseller_customer_payments','tbl_reseller_topup_requests'];$details['financial_record_counts']=[];foreach($financialTables as $table){try{$check=$db->prepare("SELECT COUNT(*) FROM `{$table}` WHERE reseller_id=?");$check->execute([$targetId]);$details['financial_record_counts'][$table]=(int)$check->fetchColumn();}catch(Throwable $missingTable){$details['financial_record_counts'][$table]='not_available';}}$db->prepare("UPDATE tbl_resellers SET status='disabled',updated_at=NOW() WHERE id=?")->execute([$targetId]);$db->prepare("UPDATE tbl_users SET status='Inactive',login_token=? WHERE id=? AND user_type='Agent'")->execute([hash('sha1',random_bytes(32)),(int)$target['user_id']]);}
+            $audit=$db->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (?,?,?,?,NOW())');$audit->execute([$targetId,(int)$admin['id'],'reseller.admin.'.$actionName,json_encode($details,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);$db->commit();
+            _log('Admin '.$actionName.' reseller account '.$target['username'].' (#'.$targetId.')',$admin['user_type'],$admin['id']);$message=$action==='profile-password-reset'?'Password reset successfully. Existing login sessions were revoked.':($action==='profile-revoke-sessions'?'All reseller login sessions were revoked.':'Reseller account archived. Customer ownership and all financial records were preserved.');r2(getUrl('reseller/profile/').$targetId,'s',$message);
+        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();_log('Reseller admin action rejected for #'.$targetId.': '.$e->getMessage(),$admin['user_type'],$admin['id']);r2(getUrl('reseller/profile/').$targetId,'e',$e->getMessage());}
+    }
     if($action==='status'){
         if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin can change reseller account status.');
         $targetId=(int)_post('reseller_id');
