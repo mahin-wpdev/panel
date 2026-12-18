@@ -54,7 +54,7 @@ function jm_sms_parse_payment(string $message, string $method): ?array {
     ];
 
     if ($method === 'bkash_personal' && preg_match(
-        '/\AYou\s+have\s+received\s+Tk\s*([0-9,]+(?:\.[0-9]{1,2})?)\s+from\s+([0-9]{10,15})\.?\s*Ref\s+([A-Za-z0-9_-]+)\.?\s*Fee\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\.?\s*Balance\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\.?\s*TrxID\s*([A-Za-z0-9]{6,40})\.?\s*\z/i',
+        '/\AYou\s+have\s+received\s+Tk\s*([0-9,]+(?:\.[0-9]{1,2})?)\s+from\s+([0-9]{10,15})\.?\s*Ref\s+([A-Za-z0-9_-]+)\.?\s*Fee\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\.?\s*Balance\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\.?\s*TrxID\s*([A-Za-z0-9]{6,40})\.?(?:\s+at\s+[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4}\s+[0-9]{1,2}:[0-9]{2})?\s*\z/i',
         $message, $m
     )) {
         return array_merge($common, [
@@ -109,6 +109,15 @@ function jm_sms_parse_payment(string $message, string $method): ?array {
     return null;
 }
 
+/** Strict parser for the supplied bKash Personal Send Money sample. */
+function jm_sms_parse_send_money_bkash_personal(string $message): ?array {
+    $message=trim($message); if($message===''||strlen($message)>2048)return null;
+    $re='/\AYou\s+have\s+received\s+Tk\s*([0-9]{1,8}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)\s+from\s+([0-9]{10,15})\.?\s*Ref\s+([A-Za-z0-9_-]{2,64})\.?\s*Fee\s+Tk\s*[0-9]{1,8}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?\.?\s*Balance\s+Tk\s*[0-9]{1,8}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?\.?\s*TrxID\s+([A-Za-z0-9]{6,40})(?:\s+at\s+[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4}\s+[0-9]{1,2}:[0-9]{2})?\s*\z/i';
+    if(!preg_match($re,$message,$m))return null;
+    $amount=round((float)str_replace(',','',$m[1]),2); if($amount<=0||$amount>1000000)return null;
+    return ['gateway'=>'bkash_personal','amount'=>$amount,'sender'=>trim($m[2]),'username'=>trim($m[3]),'trxid'=>trim($m[4]),'raw_sms'=>$message];
+}
+
 function jm_sms_rate_limit_exceeded(int $recentCount, int $newCount): bool {
     return $recentCount < 0 || $newCount < 0 || ($recentCount + $newCount) > 120;
 }
@@ -146,6 +155,33 @@ function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string 
     }
     if ($method === null) return 'unverified';
     $metadata['payment_method'] = $method;
+
+    // A bKash Personal SMS whose Ref resolves to a customer username is
+    // Send Money and must credit Customer Wallet only. Other references retain
+    // the existing reseller top-up/package/autorecharge processing.
+    if ($method === 'bkash_personal') {
+        $walletPayment = jm_sms_parse_send_money_bkash_personal($message);
+        if (!$walletPayment) return 'unverified';
+        $metadata['transaction_id'] = $walletPayment['trxid'];
+        try {
+            require_once dirname(__DIR__, 2) . '/init.php';
+            require_once dirname(__DIR__, 2) . '/system/autoload/ResellerCustomerWallet.php';
+            $customerQuery = $pdo->prepare("SELECT c.id AS customer_id,c.reseller_id,r.user_id,r.status AS reseller_status FROM tbl_customers c LEFT JOIN tbl_resellers r ON r.id=c.reseller_id WHERE c.username=? AND c.archived_at IS NULL AND c.approval_status='approved' LIMIT 2");
+            $customerQuery->execute([$walletPayment['username']]);
+            $matches = $customerQuery->fetchAll(PDO::FETCH_ASSOC);
+            if (count($matches) > 1) throw new RuntimeException('Customer username in SMS Ref is ambiguous.');
+            if (count($matches) === 1) {
+                $target = $matches[0];
+                if (empty($target['reseller_id']) || (int)$target['reseller_id'] <= 0 || ($target['reseller_status'] ?? '') !== 'active') throw new RuntimeException('Customer is not assigned to an active reseller wallet.');
+                if (($device['owner_type'] ?? 'admin') === 'reseller' && (int)$device['reseller_id'] !== (int)$target['reseller_id']) throw new RuntimeException('Customer username belongs to a different reseller than this SMS device.');
+                return ResellerCustomerWallet::creditFromSms($pdo, (int)$target['reseller_id'], (int)$target['customer_id'], (int)$target['user_id'], $deviceId, $localId, $walletPayment, hash('sha256', $message));
+            }
+        } catch (Throwable $error) {
+            error_log('[SMS Send Money] '.$error->getMessage());
+            return 'failed';
+        }
+        // No matching customer username: preserve the legacy gateway flow.
+    }
 
     $payment = jm_sms_parse_payment($message, $method);
     if (!$payment || $payment['amount'] <= 0 || $payment['trxid'] === '') return 'unverified';
