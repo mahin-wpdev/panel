@@ -151,6 +151,39 @@ $ui->assign('_title',$isReseller?'Reseller Dashboard':'Reseller Management');
 $ui->assign('_system_menu','reseller');
 $ui->assign('_admin',$admin);
 $action=$routes[1] ?? 'list';
+if(in_array($action,['payment-review','payment-approve','payment-reject','payment-reverse'],true)){
+    if(!$isAdmin)_alert('Unified Admin Payment Management is restricted to Admin and SuperAdmin.','danger','dashboard');
+    require_once __DIR__.'/../autoload/AdminPaymentManagement.php';
+    if($action==='payment-approve'){
+        if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_payment_action')!=='1')r2(getUrl('reseller/payment-review'),'e','Invalid request or missing Admin confirmation.');
+        try{$result=AdminPaymentManagement::approve((string)_post('source_type'),(int)_post('source_id'),[
+            'gateway'=>(string)_post('gateway'),'transaction_id'=>(string)_post('transaction_id'),'sender_number'=>(string)_post('sender_number'),
+            'amount'=>(string)_post('amount'),'reference'=>(string)_post('reference'),'reason'=>(string)_post('reason')],(int)$admin['id']);
+            _log('Admin payment verification source '.(string)_post('source_type').' #'.(int)_post('source_id').' by Admin #'.$admin['id']);
+            r2(getUrl('reseller/payment-review'),'s',!empty($result['duplicate'])?'Payment was already processed.':'Payment verified and approved.');
+        }catch(Throwable $e){r2(getUrl('reseller/payment-review'),'e',$e->getMessage());}
+    }
+    if($action==='payment-reject'){
+        if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_payment_reject')!=='1')r2(getUrl('reseller/payment-review'),'e','Invalid request or missing Admin confirmation.');
+        try{AdminPaymentManagement::reject((string)_post('source_type'),(int)_post('source_id'),(int)$admin['id'],(string)_post('reason'));_log('Admin rejected payment '.(string)_post('source_type').' #'.(int)_post('source_id'));r2(getUrl('reseller/payment-review'),'s','Payment rejected. Original financial history was preserved.');}
+        catch(Throwable $e){r2(getUrl('reseller/payment-review'),'e',$e->getMessage());}
+    }
+    if($action==='payment-reverse'){
+        if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_payment_reversal')!=='1')r2(getUrl('reseller/payment-review'),'e','Invalid request or missing Admin reversal confirmation.');
+        try{$result=AdminPaymentManagement::reverse((string)_post('source_type'),(int)_post('source_id'),(int)$admin['id'],(string)_post('reason'),(string)_post('operation_key'));_log('Admin payment reversal '.(string)_post('source_type').' #'.(int)_post('source_id').' by Admin #'.$admin['id']);r2(getUrl('reseller/payment-review'),'s',!empty($result['duplicate'])?'This payment was already reversed.':'Payment reversal adjustment recorded; original payment retained.');}
+        catch(Throwable $e){r2(getUrl('reseller/payment-review'),'e',$e->getMessage());}
+    }
+    $filters=['from'=>(string)_req('from',''),'to'=>(string)_req('to',''),'reseller_id'=>(int)_req('reseller_id',0),'payment_type'=>(string)_req('payment_type','all'),'search'=>(string)_req('search','')];
+    foreach(['from','to'] as $field){if($filters[$field]!==''){$d=DateTime::createFromFormat('!Y-m-d',$filters[$field]);if(!$d||$d->format('Y-m-d')!==$filters[$field])r2(getUrl('reseller/payment-review'),'e','Invalid payment date filter.');}}
+    if($filters['from']!==''&&$filters['to']!==''&&$filters['from']>$filters['to'])r2(getUrl('reseller/payment-review'),'e','Payment start date cannot be after end date.');
+    $payments=AdminPaymentManagement::listPayments($filters);$resellers=ORM::for_table('tbl_resellers')->table_alias('r')->select_many('r.id','r.name','u.username')->join('tbl_users',['r.user_id','=','u.id'],'u')->order_by_asc('r.name')->find_array();
+    $summary=['total'=>count($payments),'pending'=>0,'paid'=>0,'rejected'=>0,'reversed'=>0];foreach($payments as $payment){$status=(string)$payment['status'];if(in_array($status,['pending','review','expired','unverified','processing'],true))$summary['pending']++;elseif(in_array($status,['paid','credited','completed','recharged'],true))$summary['paid']++;elseif(in_array($status,['rejected','failed','cancelled'],true))$summary['rejected']++;elseif($status==='reversed')$summary['reversed']++;}
+    $ui->assign('_title','Unified Admin Payment Management');$ui->assign('is_reseller_view',false);$ui->assign('payment_rows',$payments);$ui->assign('payment_filters',$filters);$ui->assign('payment_resellers',$resellers);$ui->assign('payment_summary',$summary);
+    $ui->assign('payment_categories',['all'=>'All Payment Types','bkash'=>'bKash','nagad'=>'Nagad','rocket'=>'Rocket','reseller_wallet_topup'=>'Reseller Wallet Top-up','customer_wallet_topup'=>'Customer Wallet Top-up','customer_package_payment'=>'Customer Package Payment','send_money'=>'Send Money','sms_gateway_inbox'=>'SMS Gateway Inbox']);
+    $ui->assign('payment_gateways',ResellerWallet::gateways());$ui->assign('csrf_token',Csrf::generateAndStoreToken());
+    $ui->display('admin/reseller/payment-management.tpl');return;
+}
+
 if(in_array($action,['payment-overview','payment-all'],true)){
     if(!$isAdmin && !$isReseller)_alert('You do not have permission to view payments.','danger','dashboard');
     require_once __DIR__.'/../autoload/PaymentDashboard.php';

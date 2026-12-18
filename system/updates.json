@@ -293,5 +293,8 @@
         "ALTER TABLE tbl_profit_events ADD UNIQUE KEY IF NOT EXISTS uq_profit_event_idempotency (idempotency_key)",
         "ALTER TABLE tbl_profit_events ADD KEY IF NOT EXISTS idx_profit_event_source (event_type,source_type,source_id)",
         "INSERT IGNORE INTO tbl_appconfig (setting,value) VALUES ('reseller_wallet_topup_commission_enabled','1')"
+    ],
+    "2026.12.19.5": [
+        "CREATE TABLE IF NOT EXISTS tbl_payment_reversal_adjustments (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,source_type VARCHAR(40) NOT NULL,source_id BIGINT UNSIGNED NOT NULL,reseller_id INT UNSIGNED NULL,customer_id INT UNSIGNED NULL,amount DECIMAL(15,2) NOT NULL,customer_balance_before DECIMAL(15,2) NULL,customer_balance_after DECIMAL(15,2) NULL,reseller_balance_before DECIMAL(15,2) NULL,reseller_balance_after DECIMAL(15,2) NULL,admin_id INT UNSIGNED NOT NULL,reason VARCHAR(255) NOT NULL,idempotency_key VARCHAR(128) NOT NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id),UNIQUE KEY uq_payment_reversal_source(source_type,source_id),UNIQUE KEY uq_payment_reversal_idempotency(idempotency_key),KEY idx_payment_reversal_customer(customer_id,created_at),KEY idx_payment_reversal_reseller(reseller_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     ]
 }
