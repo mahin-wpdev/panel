@@ -15,9 +15,9 @@ Baseline: `master` at `191aff17931d22a80a3b84e86d69b07fad2c1472`
 
 ## Gaps against the Admin Control Blueprint
 
-- The current settings policy model is per-reseller only; a global default/permission layer with safe per-reseller overrides is not present in `ResellerSettings`.
-- The reseller list needs direct account lifecycle controls, search/filter, and clearer wallet/bonus visibility.
-- The Admin overview does not yet expose all requested metrics (suspended count, aggregate wallet balance, pending payments, and today's top-ups).
+- Global defaults and per-reseller permission inheritance are now implemented on `admin-panel`; the remaining settings gap is extending the same global/override model to every operational feature toggle.
+- The reseller list now has direct account lifecycle controls, search/filter, and wallet/bonus visibility.
+- The Admin overview now exposes suspended accounts, aggregate reseller wallet balance, pending payment count, and today's reseller package recharge sales; live reseller presence still needs a trustworthy session/activity source.
 - Admin-wide security/session controls and a consolidated per-reseller management view need further implementation and verification.
 - Payment, SMS, 2FA and customer controls exist in several separate screens and require end-to-end permission and data-scope tests before being treated as complete.
 
@@ -27,6 +27,9 @@ Baseline: `master` at `191aff17931d22a80a3b84e86d69b07fad2c1472`
 - Added wallet balance and top-up bonus columns to the reseller list.
 - Added Admin-only Suspend/Activate POST action with CSRF validation and audit logging.
 - Added direct links to each reseller's settings audit history.
+- Added global settings defaults plus per-reseller `inherit` / `enabled` / `read_only` / `disabled` overrides, backed by an idempotent migration and audit entries.
+- Added Admin Settings dropdown navigation for global reseller defaults.
+- Added dashboard cards for suspended resellers, aggregate wallet balance, pending payments, and today's package recharge sales.
 - Added static regression coverage for the new management controls.
 
 ## Safety constraints

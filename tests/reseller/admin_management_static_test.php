@@ -6,6 +6,7 @@ $template = file_get_contents(__DIR__ . '/../../ui/ui/admin/reseller/users.tpl')
 $settings = file_get_contents(__DIR__ . '/../../system/autoload/ResellerSettings.php');
 $header = file_get_contents(__DIR__ . '/../../ui/ui/admin/header.tpl');
 $migration = file_get_contents(__DIR__ . '/../../database/migrations/20261218_reseller_global_setting_policies.sql');
+$dashboard = file_get_contents(__DIR__ . '/../../ui/ui/admin/reseller/dashboard.tpl');
 
 function expect(bool $condition, string $message): void
 {
@@ -28,5 +29,6 @@ expect(strpos($settings, "'inherit','enabled','read_only','disabled'") !== false
 expect(strpos($controller, "if(\$action==='global-settings')") !== false && strpos($controller, "if(\$action==='settings-policy')") !== false, 'Admin global and per-reseller settings routes are missing.');
 expect(strpos($header, "Text::url('reseller/global-settings')") !== false, 'Global reseller defaults must be linked from the Admin Settings dropdown.');
 expect(strpos($migration, 'CREATE TABLE IF NOT EXISTS tbl_reseller_global_setting_policies') !== false, 'Global policy migration is missing.');
+expect(strpos($dashboard, 'Suspended Resellers') !== false && strpos($dashboard, 'Total Reseller Wallet') !== false && strpos($dashboard, 'Pending Payments') !== false && strpos($dashboard, "Today's Package Recharge") !== false, 'Admin reseller dashboard is missing the new management metrics.');
 
 echo "PASS: reseller admin management static regression checks\n";
