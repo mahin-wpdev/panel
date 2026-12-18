@@ -151,7 +151,8 @@
                     <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallet','wallet-bkash','wallet-nagad','wallet-rocket']))}active{/if}">
                         <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
-                            <li><a href="{Text::url('reseller/wallet')}"><i class="fa fa-dashboard"></i> Main Dashboard / All Transactions</a></li>
+                            <li><a href="{Text::url('reseller/payment-overview')}"><i class="fa fa-dashboard"></i> Main Dashboard</a></li>
+                            <li><a href="{Text::url('reseller/payment-all')}"><i class="fa fa-list"></i> All Transactions</a></li>
                             <li><a href="{Text::url('reseller/wallet-bkash')}">bKash Dashboard</a></li>
                             <li><a href="{Text::url('reseller/wallet-nagad')}">Nagad</a></li>
                             <li><a href="{Text::url('reseller/wallet-rocket')}">Rocket</a></li>
@@ -181,7 +182,8 @@
                         <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallets','wallet-bkash','wallet-nagad','wallet-rocket']))}active{/if}">
                             <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
-                                <li><a href="{Text::url('reseller/wallets')}"><i class="fa fa-dashboard"></i> Main Dashboard / All Transactions</a></li>
+                                <li><a href="{Text::url('reseller/payment-overview')}"><i class="fa fa-dashboard"></i> Main Dashboard</a></li>
+                                <li><a href="{Text::url('reseller/payment-all')}"><i class="fa fa-list"></i> All Transactions</a></li>
                                 <li><a href="{Text::url('reseller/wallet-bkash')}">bKash Dashboard</a></li>
                                 <li><a href="{Text::url('reseller/wallet-nagad')}">Nagad</a></li>
                                 <li><a href="{Text::url('reseller/wallet-rocket')}">Rocket</a></li>
