@@ -24,7 +24,7 @@ $checks = [
     'SMS management and template edit/view paths are guarded' => strpos($resellerController, "'sms_management'") !== false && strpos($resellerController, "'sms_templates'") !== false,
     'customer notifications are enforced at SMS, WhatsApp and email delivery methods' => substr_count($message, "'customer_notification'") >= 3 && strpos($message, 'array $context = []') !== false && strpos($message, "'Blocked'") !== false,
     'reseller Android device access is blocked when SMS management is disabled' => strpos($message, "'sms_management'") !== false,
-    'reseller custom templates are ignored when SMS Templates is disabled' => strpos($lang, "'sms_templates'") !== false && strpos($lang, '$allowResellerTemplates = false') !== false,
+    'reseller custom templates are ignored when SMS Templates is disabled while Admin fallback remains active' => strpos($lang, "'sms_templates'") !== false && strpos($lang, '$templateOwner=0') !== false && strpos($lang, 'ResellerNotificationTemplates::get($templateOwner') !== false,
     'reserved features are visibly marked instead of claiming unavailable implementations' => strpos($template, 'Reserved') !== false && strpos($settings, "'availability' => 'reserved'") !== false,
     'no new reseller settings table or migration is introduced' => !preg_match('/CREATE\\s+TABLE/i', $settingsController) && !preg_match('/CREATE\\s+TABLE/i', $settings),
 ];

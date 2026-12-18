@@ -16,6 +16,31 @@ function smsBody(): array {
     if (!is_array($decoded)) smsReply(400, ['success'=>false,'error'=>'Invalid JSON body']);
     return $decoded;
 }
+function smsCanDeliver(PDO $pdo,array $device,array $message): bool {
+    try {
+        $global=$pdo->prepare("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_global_enabled' LIMIT 1");$global->execute();
+        if((string)$global->fetchColumn()==='0')return false;
+        $source=(string)($message['source_type']??'admin');$resellerId=(int)($message['reseller_id']??0);
+        if($source!=='reseller')return (string)($device['owner_type']??'admin')==='admin';
+        if($resellerId<1)return false;
+        $globalSettings=$pdo->prepare("SELECT enabled FROM tbl_reseller_global_settings WHERE setting_key=? LIMIT 1");
+        foreach(['sms_management','customer_notification'] as $key){$globalSettings->execute([$key]);$enabled=$globalSettings->fetchColumn();if($enabled!==false && (int)$enabled!==1)return false;}
+        $overrides=$pdo->prepare('SELECT enabled FROM tbl_reseller_setting_overrides WHERE reseller_id=? AND setting_key=? LIMIT 1');
+        foreach(['sms_management','customer_notification'] as $key){$overrides->execute([$resellerId,$key]);$enabled=$overrides->fetchColumn();if($enabled!==false && (int)$enabled!==1)return false;}
+        $permission=$pdo->prepare('SELECT use_global_gateway,allow_own_gateway FROM tbl_reseller_sms_permissions WHERE reseller_id=? LIMIT 1');
+        $permission->execute([$resellerId]);$access=$permission->fetch();
+        if(!$access)$access=['use_global_gateway'=>0,'allow_own_gateway'=>1];
+        if((string)($device['owner_type']??'admin')==='reseller'){
+            return (int)($device['reseller_id']??0)===$resellerId && (int)$access['allow_own_gateway']===1;
+        }
+        $globalAccess=$pdo->prepare("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_allow_reseller_global' LIMIT 1");$globalAccess->execute();
+        return (string)$globalAccess->fetchColumn()==='1' && (int)$access['use_global_gateway']===1;
+    } catch(Throwable $e) {
+        error_log('[JM SMS Gateway API] SMS permission check failed: '.$e->getMessage());
+        return false;
+    }
+}
+
 function smsAuth(PDO $pdo, string $deviceId): array {
     $header = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
     if (!preg_match('/^Bearer\s+(.+)$/i', trim($header), $m)) smsReply(401, ['success'=>false,'error'=>'Bearer token required']);
@@ -190,7 +215,7 @@ try {
     if ($method==='GET' && ($parts[0]??'')==='outbox' && count($parts)===1) {
         $deviceId=trim((string)($_GET['device_id']??''));
         if($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);
-        smsAuth($pdo,$deviceId);
+        $device=smsAuth($pdo,$deviceId);
         $limit=max(1,min(20,(int)($_GET['limit']??20)));
         $pdo->beginTransaction();
         $q=$pdo->prepare("SELECT id,recipient,message_content,source_type,reseller_id,status FROM tbl_sms_gateway_outbox WHERE device_id=? AND (status='queued' OR (status='leased' AND (lease_until IS NULL OR lease_until<=NOW())) OR status='failed') ORDER BY created_at ASC LIMIT ".$limit." FOR UPDATE");
@@ -198,6 +223,7 @@ try {
         $lease=$pdo->prepare("UPDATE tbl_sms_gateway_outbox SET status='leased',attempts=attempts+1,lease_until=DATE_ADD(NOW(),INTERVAL 3 MINUTE),updated_at=NOW() WHERE id=? AND device_id=?");
         $messages=[];
         foreach($rows as $row) {
+            if(!smsCanDeliver($pdo,$device,$row))continue;
             $lease->execute([$row['id'],$deviceId]);
             if($lease->rowCount()===1) $messages[]=['id'=>(string)$row['id'],'to'=>(string)$row['recipient'],'message'=>(string)$row['message_content']];
         }
@@ -221,11 +247,19 @@ try {
             $check->execute([$id,$deviceId]);
             if(!$check->fetchColumn()) smsReply(404,['success'=>false,'error'=>'Outbox message not found']);
         }
-        // Sync Android's final status and response into the admin Message Log.
-        $logStatus = $status === 'sent' ? 'Success' : ($status === 'failed' ? 'Error' : 'Submitted to SIM');
+        // Correlate delivery status by the exact outbox->message-log ID, never by a LIKE match.
+        $outboxRow=$pdo->prepare('SELECT message_log_id,source_type,reseller_id,recipient FROM tbl_sms_gateway_outbox WHERE id=? AND device_id=? LIMIT 1');
+        $outboxRow->execute([$id,$deviceId]);$outboxData=$outboxRow->fetch();
+        $logStatus = $status === 'sent' ? 'Success' : ($status === 'failed' ? 'Error' : ($status==='manual_review'?'Manual Review':'Submitted to SIM'));
         $androidResponse = json_encode(['success'=>true,'status'=>$status], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $log = $pdo->prepare("UPDATE tbl_message_logs SET status=?, error_message=CONCAT('Outbox ID: ', ?, ' | Android response: ', ?) WHERE message_type='Android SIM SMS' AND error_message LIKE ? ORDER BY id DESC LIMIT 1");
-        $log->execute([$logStatus,$id,$androidResponse,'%'.$id.'%']);
+        if($outboxData && !empty($outboxData['message_log_id'])){
+            $log=$pdo->prepare("UPDATE tbl_message_logs SET status=?,error_message=CONCAT('Android response: ',?) WHERE id=? AND source_type=? AND (reseller_id <=> ?)");
+            $log->execute([$logStatus,$androidResponse,(int)$outboxData['message_log_id'],(string)$outboxData['source_type'],$outboxData['reseller_id']]);
+        }
+        try{
+            $audit=$pdo->prepare('INSERT INTO tbl_sms_audit_logs(event_type,actor_type,actor_id,reseller_id,details,ip_address,created_at) VALUES(?,?,?,?,?,?,NOW())');
+            $audit->execute(['sms.delivery.'.$status,'system',(int)$device['id'],$outboxData && !empty($outboxData['reseller_id'])?(int)$outboxData['reseller_id']:null,json_encode(['outbox_id'=>$id,'device_id'=>$deviceId,'recipient'=>$outboxData['recipient']??null,'status'=>$status],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),(string)($_SERVER['REMOTE_ADDR']??'')]);
+        }catch(Throwable $auditError){error_log('[JM SMS Gateway API] Delivery audit write failed: '.$auditError->getMessage());}
         smsReply(200,['success'=>true,'status'=>$status]);
     }
     smsReply(404,['success'=>false,'error'=>'Endpoint not found']);

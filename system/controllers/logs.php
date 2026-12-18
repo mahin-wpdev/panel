@@ -154,6 +154,12 @@ switch ($action) {
         $ui->display('admin/logs/radius.tpl');
         break;
 
+    case 'sms-audit':
+        $rows=ORM::get_db()->query("SELECT a.*,r.name AS reseller_name FROM tbl_sms_audit_logs a LEFT JOIN tbl_resellers r ON r.id=a.reseller_id ORDER BY a.id DESC LIMIT 500")->fetchAll(PDO::FETCH_ASSOC);
+        $ui->assign('sms_audit_rows',$rows);
+        $ui->display('admin/logs/sms-audit.tpl');
+        break;
+
     case 'message':
         $q = _post('q') ?: _get('q');
         $keep = (int) _post('keep');

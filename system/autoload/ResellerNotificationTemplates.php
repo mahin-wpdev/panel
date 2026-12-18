@@ -23,9 +23,12 @@ class ResellerNotificationTemplates
         try {
             $q=ORM::get_db()->prepare('SELECT body FROM tbl_reseller_notification_templates WHERE reseller_id=? AND template_key=? AND channel=? AND is_enabled=1 LIMIT 1');
             if ($resellerId>0) {
-                $q->execute([$resellerId,$key,$channel]);
-                $body=$q->fetchColumn();
-                if (is_string($body) && $body!=='') return $body;
+                if (!class_exists('ResellerSmsManagement')) require_once __DIR__.'/ResellerSmsManagement.php';
+                if (ResellerSmsManagement::templateAllowed($resellerId,$key)) {
+                    $q->execute([$resellerId,$key,$channel]);
+                    $body=$q->fetchColumn();
+                    if (is_string($body) && $body!=='') return $body;
+                }
             }
             $q->execute([0,$key,$channel]);
             $body=$q->fetchColumn();
@@ -77,6 +80,13 @@ class ResellerNotificationTemplates
         $db=ORM::get_db();$saved=0;
         $q=$db->prepare('INSERT INTO tbl_reseller_notification_templates(reseller_id,template_key,channel,body,is_enabled,updated_by,created_at,updated_at) VALUES(?,?,?,?,1,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE body=VALUES(body),is_enabled=1,updated_by=VALUES(updated_by),updated_at=NOW()');
         foreach (array_keys(self::keys()) as $key) foreach (['sms','whatsapp'] as $channel) {
+            if($ownerId>0){
+                if(!class_exists('ResellerSmsManagement'))require_once __DIR__.'/ResellerSmsManagement.php';
+                if(!ResellerSmsManagement::templateAllowed($ownerId,$key)){
+                    if(isset($templates[$key][$channel]) && trim((string)$templates[$key][$channel])!=='')throw new RuntimeException('Admin has not allowed the '.$key.' template for this reseller.');
+                    continue;
+                }
+            }
             $body=trim((string)($templates[$key][$channel]??''));
             if ($body==='') {
                 $delete=$db->prepare('DELETE FROM tbl_reseller_notification_templates WHERE reseller_id=? AND template_key=? AND channel=?');
@@ -85,6 +95,8 @@ class ResellerNotificationTemplates
             if (mb_strlen($body)>4000) throw new InvalidArgumentException('Template '.$key.' is too long.');
             $q->execute([$ownerId,$key,$channel,$body,$actorId]);$saved++;
         }
+        if(!class_exists('ResellerSmsManagement'))require_once __DIR__.'/ResellerSmsManagement.php';
+        ResellerSmsManagement::audit('sms.templates.saved',$ownerId>0?'reseller':'admin',$actorId,$ownerId>0?$ownerId:null,['saved_count'=>$saved]);
         return $saved;
     }
 }

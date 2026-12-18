@@ -27,6 +27,7 @@
       <small>Paste this token into the JM SMS Gateway Android app. It will not be displayed again.</small>
      </div>
     {/if}
+    {if !$reseller_sms_permissions['allow_own_gateway']}<div class="alert alert-warning">Admin has disabled your own SMS gateway device access. {if $reseller_sms_permissions['use_global_gateway']}SMS may use the Admin global gateway fallback when enabled.{else}Ask Admin to enable an SMS gateway for your account.{/if}</div>{/if}
     {if $reseller_sms_devices}
      <div class="row">
       {foreach $reseller_sms_devices as $device}
@@ -50,6 +51,8 @@
      <div class="alert alert-warning"><i class="fa fa-info-circle"></i> No Android SMS Gateway device is assigned to your reseller account. Ask Admin to assign a device from Settings → SMS Gateway Devices.</div>
     {/if}
     <a class="btn btn-default btn-block" href="{Text::url('reseller/sms-queue')}"><i class="fa fa-list"></i> View My SMS Queue</a>
+    <a class="btn btn-default btn-block" href="{Text::url('reseller/sms-history')}"><i class="fa fa-history"></i> SMS History &amp; Delivery Status</a>
+    <form method="post" action="{Text::url('reseller/sms-test')}" style="margin-top:10px"><input type="hidden" name="csrf_token" value="{$csrf_token}"><button class="btn btn-info btn-block" type="submit">Send Test SMS to My Registered Mobile</button><small class="text-muted">Only available when Admin enables test SMS for your account.</small></form>
    </div>
   </div>
  </div>
