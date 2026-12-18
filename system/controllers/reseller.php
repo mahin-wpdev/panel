@@ -615,6 +615,23 @@ if($action==='settings-audit'){
 
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller'),'e','Invalid or expired request token');
+    if($action==='status'){
+        if(!$isAdmin)_alert('Only administrators can change reseller account status.','danger','dashboard');
+        $rid=(int)_post('reseller_id');
+        $newStatus=(string)_post('status');
+        if(!in_array($newStatus,['active','suspended'],true))r2(getUrl('reseller/resellers'),'e','Choose a valid reseller status.');
+        $record=ORM::for_table('tbl_resellers')->find_one($rid);
+        if(!$record)r2(getUrl('reseller/resellers'),'e','Reseller was not found.');
+        $oldStatus=(string)$record['status'];
+        if($oldStatus!==$newStatus){
+            $record->status=$newStatus;
+            $record->updated_at=date('Y-m-d H:i:s');
+            $record->save();
+            ResellerSettings::audit($rid,(int)$admin['id'],'admin','account','status_changed',['status'=>$oldStatus],['status'=>$newStatus]);
+            _log('Admin changed reseller #'.$rid.' status from '.$oldStatus.' to '.$newStatus);
+        }
+        r2(getUrl('reseller/resellers'),'s',$newStatus==='active'?'Reseller account activated.':'Reseller account suspended.');
+    }
     if($action==='approve-customer'){
         $customer=ORM::for_table('tbl_customers')->find_one((int)_post('customer_id'));
         if(!$customer||empty($customer['reseller_id']))r2(getUrl('reseller/resellers'),'e','Reseller customer was not found.');
@@ -714,9 +731,16 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         _log('Reseller package permissions updated #'.$record->id);r2(getUrl('reseller'),'s','Allowed packages updated.');
     }
 }
-$sql="SELECT r.*,u.username,u.fullname,COUNT(c.id) customer_count,COALESCE(SUM(c.status='Active'),0) active_count,COALESCE(SUM(c.approval_status='pending'),0) pending_count,0 month_sales FROM tbl_resellers r LEFT JOIN tbl_users u ON u.id=r.user_id LEFT JOIN tbl_customers c ON c.reseller_id=r.id GROUP BY r.id ORDER BY r.name";
+$sql="SELECT r.*,u.username,u.fullname,COUNT(c.id) customer_count,COALESCE(SUM(c.status='Active'),0) active_count,COALESCE(SUM(c.approval_status='pending'),0) pending_count,COALESCE(MAX(w.balance),0) wallet_balance,0 month_sales FROM tbl_resellers r LEFT JOIN tbl_users u ON u.id=r.user_id LEFT JOIN tbl_customers c ON c.reseller_id=r.id LEFT JOIN tbl_reseller_wallets w ON w.reseller_id=r.id GROUP BY r.id ORDER BY r.name";
 $resellers=ORM::for_table('tbl_resellers')->raw_query($sql)->find_array();foreach($resellers as &$record){$earned=ResellerAccounting::earned(ORM::get_db(),(int)$record['id']);$settled=ResellerAccounting::settled(ORM::get_db(),(int)$record['id']);$record['profit_share']=round($earned-$settled,2);$record['month_sales']=ResellerAccounting::sales(ORM::get_db(),(int)$record['id'],ProfitSummary::periodStart(date('Y-m-d'),max(1,min(31,(int)($config['reset_day']??1)))),date('Y-m-d'));require_once 'system/autoload/ResellerDebt.php';$record['isp_debt']=ResellerDebt::outstanding(ORM::get_db(),(int)$record['id']);$record['lifetime_earnings']=$earned;$record['total_settled']=$settled;$record['offline_count']=$record['customer_count']-$record['active_count'];}unset($record);
 $dashTotal=count($resellers);$dashActive=0;$dashCustomers=0;$dashActiveCustomers=0;$dashPending=0;$dashMonthSales=0;$dashProfitDue=0;foreach($resellers as $rr){if($rr['status']==='active')$dashActive++;$dashCustomers+=(int)$rr['customer_count'];$dashActiveCustomers+=(int)$rr['active_count'];$dashPending+=(int)$rr['pending_count'];$dashMonthSales+=(float)$rr['month_sales'];$dashProfitDue+=(float)$rr['profit_share'];}
+$resellerList=$resellers;
+$resellerSearch=trim((string)_req('q',''));
+$resellerStatus=(string)_req('status','all');
+if(!in_array($resellerStatus,['all','active','suspended','disabled'],true))$resellerStatus='all';
+if($resellerSearch!=='')$resellerList=array_values(array_filter($resellerList,function($r)use($resellerSearch){foreach(['name','username','fullname','reseller_code','mobile','email'] as $field){if(isset($r[$field])&&stripos((string)$r[$field],$resellerSearch)!==false)return true;}return false;}));
+if($resellerStatus!=='all')$resellerList=array_values(array_filter($resellerList,fn($r)=>(string)$r['status']===$resellerStatus));
+$ui->assign('reseller_list',$resellerList);$ui->assign('reseller_search',$resellerSearch);$ui->assign('reseller_status_filter',$resellerStatus);
 $ui->assign('dash_total_resellers',$dashTotal);$ui->assign('dash_active_resellers',$dashActive);$ui->assign('dash_total_customers',$dashCustomers);$ui->assign('dash_active_customers',$dashActiveCustomers);$ui->assign('dash_pending_customers',$dashPending);$ui->assign('dash_month_sales',$dashMonthSales);$ui->assign('dash_profit_due',$dashProfitDue);$ui->assign('dash_active_percent',$dashCustomers>0?round($dashActiveCustomers/$dashCustomers*100):0);
 if($action==='ownership'){
     $search=trim(_req('search'));$owner=_req('owner','all');$status=_req('status','all');$approval=_req('approval','all');
