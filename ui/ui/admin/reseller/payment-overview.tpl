@@ -16,7 +16,7 @@
                         <div class="col-md-3 col-sm-6">
                             <div class="small-box bg-aqua">
                                 <div class="inner">
-                                    <h3>{$s['credited']|default:0}</h3>
+                                    <h3>{if $gw eq 'bkash_personal' || $gw eq 'bkash_merchant'}<img src="{$app_url}/ui/ui/images/gateway/bkash.svg" alt="bKash" style="height:26px;max-width:80px;vertical-align:middle">{elseif $gw eq 'nagad'}<img src="{$app_url}/ui/ui/images/gateway/nagad.svg" alt="Nagad" style="height:26px;max-width:80px;vertical-align:middle">{elseif $gw eq 'rocket'}<img src="{$app_url}/ui/ui/images/gateway/rocket.svg" alt="Rocket" style="height:26px;max-width:80px;vertical-align:middle">{/if} {$s['credited']|default:0}</h3>
                                     <p>{$payment_gateways[$gw]|default:$gw|escape} credited</p>
                                     <small>Received: {$s['received']|default:0}
                                         &nbsp; Unverified: {$s['unverified']|default:0}

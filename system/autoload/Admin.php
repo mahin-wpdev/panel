@@ -8,11 +8,34 @@
 
 class Admin
 {
+    private static function twoFactorRequired($uid)
+    {
+        global $isApi;
+        if (!empty($isApi)) return false;
+        require_once __DIR__ . '/ResellerTwoFactor.php';
+        try {
+            return ResellerTwoFactor::isEnabled((int)$uid) || ResellerTwoFactor::policy((int)$uid) === 'required';
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
+    private static function holdForTwoFactor($uid)
+    {
+        if (self::twoFactorRequired($uid) && (int)($_SESSION['aid_2fa_verified_uid'] ?? 0) !== (int)$uid) {
+            $_SESSION['pending_2fa_uid'] = (int)$uid;
+            $_SESSION['pending_2fa_at'] = time();
+            unset($_SESSION['aid'], $_SESSION['aid_expiration']);
+            return true;
+        }
+        return false;
+    }
 
     public static function getID()
     {
         global $db_pass, $config, $isApi;
 
+        if (!empty($_SESSION['aid']) && self::holdForTwoFactor((int)$_SESSION['aid'])) return 0;
         $enable_session_timeout = $config['enable_session_timeout'] == 1;
         $session_timeout_duration = $config['session_timeout_duration'] ? intval($config['session_timeout_duration'] * 60) : intval(60 * 60); // Convert minutes to seconds
         if ($isApi) {
@@ -61,6 +84,7 @@ class Admin
                     return 0;
                 } else {
                     if (time() - $tmp[1] < 86400 * 7) {
+                        if (self::holdForTwoFactor((int)$tmp[0])) return 0;
                         $_SESSION['aid'] = $tmp[0];
                         if ($enable_session_timeout) {
                             $_SESSION['aid_expiration'] = time() + $session_timeout_duration;

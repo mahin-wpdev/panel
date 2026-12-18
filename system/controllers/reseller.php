@@ -5,6 +5,8 @@ require_once __DIR__ . '/../autoload/ResellerExpiryExtension.php';
 require_once __DIR__ . '/../autoload/ResellerNotificationTemplates.php';
 require_once __DIR__.'/../autoload/ProfitSummary.php';
 require_once __DIR__.'/../autoload/ResellerAccounting.php';
+require_once __DIR__ . '/../autoload/ResellerSettings.php';
+require_once __DIR__ . '/../autoload/ResellerTwoFactor.php';
 _admin();
 $isAdmin=in_array($admin['user_type'],['SuperAdmin','Admin'],true);
 $isReseller=$admin['user_type']==='Agent';
@@ -29,6 +31,39 @@ if(in_array($action,['payment-overview','payment-all'],true)){
     $ui->display('admin/reseller/payment-overview.tpl');return;
 }
 
+if($action==='settings-policy'){
+    if(!$isAdmin)_alert('Only Admin can manage reseller settings permissions.','danger','dashboard');
+    $rid=(int)($routes[2]??0);$target=ORM::for_table('tbl_resellers')->find_one($rid);
+    if(!$target)r2(getUrl('reseller/resellers'),'e','Reseller was not found.');
+    if($_SERVER['REQUEST_METHOD']==='POST'){
+        if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/settings-policy/'.$rid),'e','Invalid or expired request token');
+        try{ResellerSettings::savePolicies($rid,(int)$admin['id'],(array)($_POST['settings_policy']??[]));_log('Admin updated settings permissions for reseller #'.$rid);r2(getUrl('reseller/settings-policy/'.$rid),'s','Reseller settings permissions saved.');}
+        catch(Throwable $e){r2(getUrl('reseller/settings-policy/'.$rid),'e',$e->getMessage());}
+    }
+    $ui->assign('target_reseller',$target);$ui->assign('settings_sections',ResellerSettings::sections());
+    $ui->assign('settings_policies',ResellerSettings::policies($rid));$ui->assign('csrf_token',Csrf::generateAndStoreToken());
+    $ui->display('admin/reseller/settings-policy.tpl');return;
+}
+
+if($action==='two-factor'){
+    if(!$isAdmin)_alert('Only Admin can manage reseller two-factor policy.','danger','dashboard');
+    $rid=(int)($routes[2]??0);$target=ORM::for_table('tbl_resellers')->find_one($rid);
+    if(!$target)r2(getUrl('reseller/resellers'),'e','Reseller was not found.');
+    $targetUser=(int)$target['user_id'];
+    if($_SERVER['REQUEST_METHOD']==='POST'){
+        if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/two-factor/'.$rid),'e','Invalid or expired request token');
+        try{
+            $mode=(string)_post('policy_mode');
+            ResellerTwoFactor::setPolicy($targetUser,(int)$admin['id'],$mode);
+            _log('Admin changed reseller #'.$rid.' two-factor policy to '.$mode);
+            r2(getUrl('reseller/two-factor/'.$rid),'s','Two-factor policy updated.');
+        }catch(Throwable $e){r2(getUrl('reseller/two-factor/'.$rid),'e',$e->getMessage());}
+    }
+    $ui->assign('target_reseller',$target);$ui->assign('two_factor_enabled',ResellerTwoFactor::isEnabled($targetUser));
+    $ui->assign('two_factor_policy',ResellerTwoFactor::policy($targetUser));$ui->assign('csrf_token',Csrf::generateAndStoreToken());
+    $ui->display('admin/reseller/two-factor-admin.tpl');return;
+}
+
 if($action==='whatsapp-log'){
     if(!$isReseller)_alert('This log is available to resellers. Admins use Logs > Message Log.','danger','dashboard');
     $waProfile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
@@ -45,6 +80,20 @@ if($action==='whatsapp-log'){
     $ui->display('admin/reseller/whatsapp-log.tpl');return;
 }
 
+if($action==='sms-history'){
+    if(!$isAdmin&&!$isReseller)_alert('You do not have permission to view message history.','danger','dashboard');
+    $scopeProfile=$isReseller?ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one():null;
+    if($isReseller&&!$scopeProfile)_alert('Your reseller profile is not active.','danger','dashboard');
+    $db=ORM::get_db();$where='';$params=[];
+    if($isReseller){$where=" WHERE source_type='reseller' AND reseller_id=? AND LOWER(message_type) NOT LIKE '%whatsapp%'";$params[]=(int)$scopeProfile['id'];}
+    else{$where=" WHERE LOWER(message_type) NOT LIKE '%whatsapp%'";}
+    $q=trim((string)($_GET['q']??''));$status=trim((string)($_GET['status']??''));
+    if($q!==''){$where.=" AND (recipient LIKE ? OR message_content LIKE ? OR message_type LIKE ? OR error_message LIKE ?)";array_push($params,"%$q%","%$q%","%$q%","%$q%");}
+    if($status!==''&&in_array($status,['sent','success','queued','failed','error','pending'],true)){$where.=" AND LOWER(status)=?";$params[]=$status;}
+    $stmt=$db->prepare("SELECT id,message_type,recipient,message_content,status,error_message,sent_at,source_type,reseller_id FROM tbl_message_logs".$where." ORDER BY id DESC LIMIT 250");$stmt->execute($params);$rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
+    $ui->assign('is_reseller_view',$isReseller);$ui->assign('reseller_screen','sms-history');$ui->assign('profile',$scopeProfile);$ui->assign('sms_logs',$rows);$ui->assign('sms_search',$q);$ui->assign('sms_status',$status);$ui->assign('sms_status_options',['sent','success','queued','failed','error','pending']);
+    $ui->display('admin/reseller/sms-history.tpl');return;
+}
 if($isReseller){
     $profile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
     if(!$profile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
@@ -89,35 +138,134 @@ if($action==='sms-queue-retry'){
 }
 if($action==='templates'){
         $ownerId=(int)$profile['id'];
+        if(!ResellerSettings::canView($ownerId,'notifications'))r2(getUrl('reseller/settings'),'e','Notification settings are disabled by your administrator.');
         if($_SERVER['REQUEST_METHOD']==='POST'){
+            if(!ResellerSettings::canEdit($ownerId,'notifications'))r2(getUrl('reseller/settings&section=notifications'),'e','Notification settings are read-only or disabled.');
             if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/templates'),'e','Invalid or expired request token');
-            try{$saved=ResellerNotificationTemplates::save($ownerId,(int)$admin['id'],(array)($_POST['templates']??[]));_log('Reseller #'.$ownerId.' saved '.$saved.' notification template(s)');r2(getUrl('reseller/templates'),'s','Notification templates saved.');}
+            try{$saved=ResellerNotificationTemplates::save($ownerId,(int)$admin['id'],(array)($_POST['templates']??[]),(array)($_POST['template_mode']??[]));ResellerSettings::audit($ownerId,(int)$admin['id'],'reseller','notifications','templates_saved',null,['template_channels_saved'=>$saved]);_log('Reseller #'.$ownerId.' saved '.$saved.' notification template(s)');r2(getUrl('reseller/templates'),'s','Notification templates saved.');}
             catch(Throwable $e){r2(getUrl('reseller/templates'),'e',$e->getMessage());}
         }
         $ui->assign('is_reseller_view',true);$ui->assign('template_keys',ResellerNotificationTemplates::keys());
-        $ui->assign('template_values',ResellerNotificationTemplates::listForOwner($ownerId));$ui->assign('template_channels',['sms'=>'SMS','whatsapp'=>'WhatsApp']);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
+        $ui->assign('template_values',ResellerNotificationTemplates::listForOwner($ownerId));$ui->assign('template_modes',ResellerNotificationTemplates::modeForOwner($ownerId));$ui->assign('template_channels',['sms'=>'SMS','whatsapp'=>'WhatsApp','email'=>'Email']);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
         $ui->display('admin/reseller/templates.tpl');return;
     }
     if($action==='settings'){
+        $rid=(int)$profile['id'];
+        $section=(string)($_GET['section']??'payment');
+        if(!isset(ResellerSettings::sections()[$section]))$section='payment';
+        if(!ResellerSettings::canView($rid,$section)){
+            $fallback=null;foreach(array_keys(ResellerSettings::sections()) as $candidate){if(ResellerSettings::canView($rid,$candidate)){$fallback=$candidate;break;}}
+            if($fallback!==null)r2(getUrl('reseller/settings&section='.$fallback),'e','That Settings section is disabled by your administrator.');
+            r2(getUrl('reseller/dashboard'),'e','All Settings sections are disabled by your administrator.');
+        }
         if($_SERVER['REQUEST_METHOD']==='POST'){
-            if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/settings'),'e','Invalid or expired request token');
+            if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/settings&section='.$section),'e','Invalid or expired request token');
             try{
+                if(_post('settings_action')==='test_sms'){
+                    if(!ResellerSettings::canEdit($rid,'sms_gateway'))throw new RuntimeException('SMS Gateway settings are read-only or disabled.');
+                    $phone=trim((string)_post('test_phone'));
+                    if(!preg_match('/^[0-9+() .-]{8,24}$/',$phone))throw new InvalidArgumentException('Enter a valid test phone number.');
+                    $testId=Message::sendSMS($phone,'JM Broadband SMS Gateway test — reseller #'.$rid,['source_type'=>'reseller','reseller_id'=>$rid]);
+                    if($testId===false||$testId==='')throw new RuntimeException('SMS test could not be queued or sent. Check device connection and SMS gateway configuration.');
+                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','sms_gateway','test_sms_requested',null,['result'=>'accepted']);
+                    r2(getUrl('reseller/settings&section=sms_gateway'),'s','Test SMS accepted by the configured gateway. Check the device queue/delivery status.');
+                }
+                if(_post('device_action')!==''){
+                    if(!in_array((string)_post('device_action'),['enable','disable'],true))throw new RuntimeException('Invalid device action.');
+                    if(!ResellerSettings::canEdit($rid,'sms_gateway'))throw new RuntimeException('SMS Gateway settings are read-only or disabled.');
+                    $device=ORM::for_table('tbl_sms_gateway_devices')->where('id',(int)_post('device_id'))->where('owner_type','reseller')->where('reseller_id',$rid)->find_one();
+                    if(!$device)throw new RuntimeException('This SMS gateway device is not assigned to your reseller account.');
+                    $before=(int)$device['is_enabled'];$enabled=_post('device_action')==='enable'?1:0;$device->is_enabled=$enabled;$device->save();
+                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','sms_gateway','device_'.($enabled?'enabled':'disabled'),['is_enabled'=>$before],['is_enabled'=>$enabled]);
+                    r2(getUrl('reseller/settings&section=sms_gateway'),'s','SMS gateway device status updated.');
+                }
                 if(_post('rotate_device_id')!==''){
-                    $device=ORM::for_table('tbl_sms_gateway_devices')->where('id',(int)_post('rotate_device_id'))->where('owner_type','reseller')->where('reseller_id',(int)$profile['id'])->find_one();
+                    if(!ResellerSettings::canEdit($rid,'sms_gateway'))throw new RuntimeException('SMS Gateway settings are read-only or disabled.');
+                    $device=ORM::for_table('tbl_sms_gateway_devices')->where('id',(int)_post('rotate_device_id'))->where('owner_type','reseller')->where('reseller_id',$rid)->find_one();
                     if(!$device)throw new RuntimeException('This SMS gateway device is not assigned to your reseller account.');
                     $token=rtrim(strtr(base64_encode(random_bytes(32)),'+/','-_'),'=');$device->token_hash=hash('sha256',$token);$device->save();
                     $_SESSION['reseller_sms_issued_credential']=['device_id'=>(string)$device['device_id'],'token'=>$token];
-                    _log('Reseller #'.(int)$profile['id'].' rotated own Android SMS gateway credential for device '.(string)$device['device_id']);
-                    r2(getUrl('reseller/settings'),'s','New device credential issued. Copy the token now; it is shown only once.');
+                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','sms_gateway','credential_rotated',['device_id'=>(string)$device['device_id']],['credential'=>'rotated']);
+                    _log('Reseller #'.$rid.' rotated own Android SMS gateway credential for device '.(string)$device['device_id']);
+                    r2(getUrl('reseller/settings&section=sms_gateway'),'s','New device credential issued. Copy the token now; it is shown only once.');
                 }
-                ResellerWallet::saveGateway((int)$profile['id'],(string)_post('gateway'),(string)_post('receiver_number'));
-                _log('Reseller #'.(int)$profile['id'].' updated payment receiver for '.(string)_post('gateway'));
-                r2(getUrl('reseller/settings'),'s','Payment receiver account saved.');
-            }catch(Throwable $e){r2(getUrl('reseller/settings'),'e',$e->getMessage());}
+                $settingsAction=(string)_post('settings_action');
+                if($settingsAction==='profile'){
+                    if(!ResellerSettings::canEdit($rid,'profile'))throw new RuntimeException('Profile settings are read-only or disabled.');
+                    $before=['name'=>(string)$profile['name'],'mobile'=>(string)$profile['mobile'],'email'=>(string)$profile['email']];
+                    $name=trim((string)_post('name'));$mobile=trim((string)_post('mobile'));$email=trim((string)_post('email'));
+                    if($name===''||mb_strlen($name)>45)throw new InvalidArgumentException('Enter a valid display name (maximum 45 characters).');
+                    if($mobile!==''&&!preg_match('/^[0-9+() .-]{6,32}$/',$mobile))throw new InvalidArgumentException('Enter a valid mobile number.');
+                    if($email!==''&&(!filter_var($email,FILTER_VALIDATE_EMAIL)||mb_strlen($email)>128))throw new InvalidArgumentException('Enter a valid email address (maximum 128 characters).');
+                    $profile->name=$name;$profile->mobile=$mobile;$profile->email=$email;$profile->updated_at=date('Y-m-d H:i:s');$profile->save();
+                    $agent=ORM::for_table('tbl_users')->find_one((int)$profile['user_id']);if($agent){$agent->fullname=$name;$agent->phone=$mobile;$agent->email=$email;$agent->save();}
+                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','profile','updated',$before,['name'=>$name,'mobile'=>$mobile,'email'=>$email]);
+                    r2(getUrl('reseller/settings&section=profile'),'s','Profile settings saved.');
+                }elseif($settingsAction==='customer_defaults'){
+                    if(!ResellerSettings::canEdit($rid,'customer_defaults'))throw new RuntimeException('Customer Defaults are read-only or disabled.');
+                    ResellerSettings::saveDefaults($rid,(int)$admin['id'],$_POST);
+                    r2(getUrl('reseller/settings&section=customer_defaults'),'s','Customer defaults saved.');
+                }elseif($settingsAction==='two_factor_begin'){
+                    if(!ResellerSettings::canEdit($rid,'security'))throw new RuntimeException('Security settings are read-only or disabled.');
+                    if(ResellerTwoFactor::policy((int)$admin['id'])==='disabled')throw new RuntimeException('Admin has disabled reseller-managed two-factor authentication.');
+                    $agent=ORM::for_table('tbl_users')->find_one((int)$admin['id']);
+                    if(!$agent||!Password::_verify((string)_post('current_password'),$agent['password']))throw new RuntimeException('Current password is incorrect.');
+                    $_SESSION['reseller_2fa_setup']=['secret'=>ResellerTwoFactor::generateSecret(),'expires'=>time()+600];
+                    r2(getUrl('reseller/settings&section=security'),'s','Scan or enter the secret in your authenticator app, then verify the current code.');
+                }elseif($settingsAction==='two_factor_confirm'){
+                    if(!ResellerSettings::canEdit($rid,'security'))throw new RuntimeException('Security settings are read-only or disabled.');
+                    if(ResellerTwoFactor::policy((int)$admin['id'])==='disabled')throw new RuntimeException('Admin has disabled reseller-managed two-factor authentication.');
+                    $setup=$_SESSION['reseller_2fa_setup']??null;
+                    if(!$setup||empty($setup['secret'])||(int)$setup['expires']<time())throw new RuntimeException('Authenticator setup expired. Start again.');
+                    if(!ResellerTwoFactor::verify($setup['secret'],(string)_post('code')))throw new RuntimeException('Authenticator code is invalid.');
+                    ResellerTwoFactor::enable((int)$admin['id'],$setup['secret']);$_SESSION['aid_2fa_verified_uid']=(int)$admin['id'];unset($_SESSION['reseller_2fa_setup']);
+                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','security','two_factor_enabled',null,['enabled'=>true]);
+                    r2(getUrl('reseller/settings&section=security'),'s','Two-factor authentication enabled.');
+                }elseif($settingsAction==='two_factor_disable'){
+                    if(!ResellerSettings::canEdit($rid,'security'))throw new RuntimeException('Security settings are read-only or disabled.');
+                    if(ResellerTwoFactor::policy((int)$admin['id'])==='required')throw new RuntimeException('Admin requires two-factor authentication; contact Admin to disable the policy.');
+                    $agent=ORM::for_table('tbl_users')->find_one((int)$admin['id']);
+                    if(!$agent||!Password::_verify((string)_post('current_password'),$agent['password']))throw new RuntimeException('Current password is incorrect.');
+                    $secret=ResellerTwoFactor::secret((int)$admin['id']);
+                    if(!$secret||!ResellerTwoFactor::verify($secret,(string)_post('code')))throw new RuntimeException('Authenticator code is invalid.');
+                    ResellerTwoFactor::disable((int)$admin['id']);unset($_SESSION['aid_2fa_verified_uid']);
+                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','security','two_factor_disabled',['enabled'=>true],['enabled'=>false]);
+                    r2(getUrl('reseller/settings&section=security'),'s','Two-factor authentication disabled.');
+                }elseif($settingsAction==='security'){
+                    if(!ResellerSettings::canEdit($rid,'security'))throw new RuntimeException('Security settings are read-only or disabled.');
+                    $current=(string)_post('current_password');$new=(string)_post('new_password');$confirm=(string)_post('confirm_password');
+                    $agent=ORM::for_table('tbl_users')->find_one((int)$admin['id']);
+                    if(!$agent||!Password::_verify($current,$agent['password']))throw new RuntimeException('Current password is incorrect.');
+                    if(!Validator::Length($new,1000,5))throw new InvalidArgumentException('New password must contain at least 6 characters.');
+                    if($new!==$confirm)throw new InvalidArgumentException('New password confirmation does not match.');
+                    $agent->password=Password::_crypt($new);$agent->save();
+                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','security','password_changed',null,null);
+                    _log('Reseller #'.$rid.' changed own account password');
+                    r2(getUrl('reseller/settings&section=security'),'s','Password changed successfully.');
+                }else{
+                    if(!ResellerSettings::canEdit($rid,'payment'))throw new RuntimeException('Payment settings are read-only or disabled.');
+                    $gateway=strtolower(trim((string)_post('gateway')));$enabled=_post('is_enabled')==='1';
+                    if(!isset(ResellerWallet::gateways()[$gateway]))throw new RuntimeException('Unsupported gateway.');
+                    $oldQ=ORM::get_db()->prepare('SELECT receiver_number,is_enabled FROM tbl_reseller_gateway_configs WHERE reseller_id=? AND gateway=? LIMIT 1');$oldQ->execute([$rid,$gateway]);$oldCfg=$oldQ->fetch(PDO::FETCH_ASSOC)?:null;
+                    if($enabled)ResellerWallet::saveGateway($rid,$gateway,(string)_post('receiver_number'),true);
+                    else{$q=ORM::get_db()->prepare('UPDATE tbl_reseller_gateway_configs SET is_enabled=0,updated_at=NOW() WHERE reseller_id=? AND gateway=?');$q->execute([$rid,$gateway]);}
+                    $oldDigits=$oldCfg?preg_replace('/\D/','',(string)$oldCfg['receiver_number']):'';
+                    $newDigits=$enabled?preg_replace('/\D/','',(string)_post('receiver_number')):'';
+                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','payment','gateway_updated',['gateway'=>$gateway,'enabled'=>$oldCfg?(int)$oldCfg['is_enabled']:0,'receiver_last4'=>$oldDigits!==''?substr($oldDigits,-4):''],['gateway'=>$gateway,'enabled'=>$enabled,'receiver_last4'=>$newDigits!==''?substr($newDigits,-4):'']);
+                    _log('Reseller #'.$rid.' updated payment receiver for '.$gateway);
+                    r2(getUrl('reseller/settings&section=payment'),'s','Payment receiver account saved.');
+                }
+            }catch(Throwable $e){r2(getUrl('reseller/settings&section='.$section),'e',$e->getMessage());}
         }
         $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','settings');$ui->assign('profile',$profile);
-        $ui->assign('wallet_gateway_configs',ResellerWallet::getGatewayConfig((int)$profile['id']));
-        $ui->assign('reseller_sms_devices',ORM::for_table('tbl_sms_gateway_devices')->where('owner_type','reseller')->where('reseller_id',(int)$profile['id'])->find_array());
+        $ui->assign('settings_section',$section);$ui->assign('settings_sections',ResellerSettings::sections());
+        $ui->assign('settings_policies',ResellerSettings::policies($rid));$ui->assign('settings_can_edit',array_map(fn($k)=>ResellerSettings::canEdit($rid,$k),array_keys(ResellerSettings::sections())));
+        $ui->assign('wallet_gateway_configs',ResellerWallet::getGatewayConfig($rid));
+        $smsDevices=ORM::for_table('tbl_sms_gateway_devices')->where('owner_type','reseller')->where('reseller_id',$rid)->find_array();foreach($smsDevices as &$smsDevice){$seen=!empty($smsDevice['last_seen_at'])?strtotime($smsDevice['last_seen_at']):false;$smsDevice['connection_status']=$seen!==false&&$seen>=time()-300?'Connected':($seen!==false?'Offline':'Never connected');}unset($smsDevice);$ui->assign('reseller_sms_devices',$smsDevices);
+        $ui->assign('customer_defaults',ResellerSettings::defaults($rid));$ui->assign('settings_audit',ResellerSettings::recentAudit($rid,100));
+        $ui->assign('two_factor_enabled',ResellerTwoFactor::isEnabled((int)$admin['id']));$ui->assign('two_factor_policy',ResellerTwoFactor::policy((int)$admin['id']));
+        $setupState=$_SESSION['reseller_2fa_setup']??null;if($setupState&&(int)($setupState['expires']??0)<time()){unset($_SESSION['reseller_2fa_setup']);$setupState=null;}
+        $ui->assign('two_factor_setup_secret',$setupState['secret']??'');
         $ui->assign('wallet_gateways',ResellerWallet::gateways());$ui->assign('reseller_sms_issued_credential',$_SESSION['reseller_sms_issued_credential']??null);unset($_SESSION['reseller_sms_issued_credential']);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
         $ui->display('admin/reseller/settings.tpl');return;
     }
@@ -353,7 +501,17 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         if(!$selected)r2(getUrl('reseller'),'e','Customer was not found or is not assigned to your reseller.');
         $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$selected->id)->where('status','on')->order_by_desc('id')->find_one();
         $onu=ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','olt.name')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where('o.customer_id',$selected->id)->find_one();$transactions=ORM::for_table('tbl_transactions')->where('user_id',$selected->id)->where('owner_reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_many();
-        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customer-view');$ui->assign('profile',$profile);$ui->assign('selected_customer',$selected);$ui->assign('customer_package',$active);$ui->assign('customer_onu',$onu);$ui->assign('customer_transactions',$transactions);$assignedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','p.routers','p.validity','p.validity_unit')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_array();$ui->assign('reseller_packages',$assignedPackages);$ui->assign('recharge_operation_key',bin2hex(random_bytes(16)));$ui->assign('wallet_operation_key',bin2hex(random_bytes(16)));$ui->assign('expiry_operation_key',bin2hex(random_bytes(16)));$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/dashboard.tpl');return;
+        $customerDb=ORM::get_db();
+        $summaryQ=$customerDb->prepare("SELECT COUNT(*) recharge_count,COALESCE(SUM(CAST(price AS DECIMAL(15,2))),0) lifetime_recharge_total,MAX(recharged_on) last_recharge_date FROM tbl_transactions WHERE user_id=? AND owner_reseller_id=?");
+        $summaryQ->execute([(int)$selected->id,(int)$profile['id']]);
+        $customerRechargeSummary=$summaryQ->fetch(PDO::FETCH_ASSOC)?:[];
+        $lastCustomerTransaction=$transactions?$transactions[0]:null;
+        $walletLedgerQ=$customerDb->prepare("SELECT operation,amount,customer_balance_before,customer_balance_after,note,created_at FROM tbl_reseller_customer_wallet_ledger WHERE reseller_id=? AND customer_id=? ORDER BY id DESC LIMIT 10");
+        $walletLedgerQ->execute([(int)$profile['id'],(int)$selected->id]);
+        $customerWalletLedger=$walletLedgerQ->fetchAll(PDO::FETCH_ASSOC);
+        $expiryDaysRemaining=null;$expiryWarning='';
+        if($active&&!empty($active['expiration'])){try{$expiryDate=new DateTimeImmutable((string)$active['expiration'].' '.(string)($active['time']??'23:59:59'));$todayDate=new DateTimeImmutable('today');$expiryDaysRemaining=(int)$todayDate->diff($expiryDate->setTime(0,0))->format('%r%a');if($expiryDaysRemaining<0)$expiryWarning='expired';elseif($expiryDaysRemaining<=3)$expiryWarning='critical';elseif($expiryDaysRemaining<=7)$expiryWarning='soon';}catch(Throwable $ignored){}}
+        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customer-view');$ui->assign('profile',$profile);$ui->assign('selected_customer',$selected);$ui->assign('customer_package',$active);$ui->assign('customer_onu',$onu);$ui->assign('customer_transactions',$transactions);$ui->assign('customer_recharge_summary',$customerRechargeSummary);$ui->assign('last_customer_transaction',$lastCustomerTransaction);$ui->assign('customer_wallet_ledger',$customerWalletLedger);$ui->assign('expiry_days_remaining',$expiryDaysRemaining);$ui->assign('expiry_warning',$expiryWarning);$assignedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','p.routers','p.validity','p.validity_unit')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_array();$ui->assign('reseller_packages',$assignedPackages);$ui->assign('recharge_operation_key',bin2hex(random_bytes(16)));$ui->assign('wallet_operation_key',bin2hex(random_bytes(16)));$ui->assign('expiry_operation_key',bin2hex(random_bytes(16)));$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/dashboard.tpl');return;
     }
     if($action==='invoice'){
         $transaction=ORM::for_table('tbl_transactions')->table_alias('t')->select_many('t.*')->where('t.id',(int)($routes[2]??0))->where('t.owner_reseller_id',$profile['id'])->find_one();
@@ -386,6 +544,21 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     $ui->assign('owned_total',$total);$ui->assign('owned_online',$online);$ui->assign('owned_offline',$total-$online);$ui->assign('owned_expiring',$expiring);$ui->assign('owned_onu_total',$onuTotal);$ui->assign('owned_onu_online',$onuOnline);$ui->assign('owned_onus',$ownedOnus);
     require_once 'system/autoload/ResellerDebt.php';$ui->assign('debt_summary',ResellerDebt::summary(ORM::get_db(),(int)$profile['id']));$ui->assign('debt_history',ORM::for_table('tbl_reseller_debts')->where('reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_array());
     $ui->assign('month_sales',$sales);$ui->assign('profit_share',round($legacyEarned-$settled,2));$ui->assign('today_profit',$today);$ui->assign('month_profit',$month);$ui->assign('lifetime_profit',$earned);$ui->assign('total_settled',$settled);$ui->assign('recent_earnings',$earnings);$ui->assign('settlements',$settlements);
+    // Dashboard-only wallet snapshot and reseller-scoped activity feed.
+    $dashboardWallet=ORM::for_table('tbl_reseller_wallets')->where('reseller_id',(int)$profile['id'])->find_one();
+    $walletBalance=$dashboardWallet?(float)$dashboardWallet['balance']:0.0;
+    $walletReserved=$dashboardWallet?(float)$dashboardWallet['reserved_balance']:0.0;
+    $ui->assign('dashboard_wallet_balance',$walletBalance);
+    $ui->assign('dashboard_wallet_reserved',$walletReserved);
+    $ui->assign('dashboard_wallet_available',max(0,round($walletBalance-$walletReserved,2)));
+    $recentActivity=[];
+    try {
+        $activityQuery=ORM::get_db()->prepare("SELECT id,customer_id,action,details,created_at FROM tbl_reseller_activity_logs WHERE reseller_id=? ORDER BY id DESC LIMIT 8");
+        $activityQuery->execute([(int)$profile['id']]);
+        $recentActivity=$activityQuery->fetchAll(PDO::FETCH_ASSOC);
+    } catch(Throwable $activityError) { $recentActivity=[]; }
+    $ui->assign('reseller_recent_activity',$recentActivity);
+
     $ui->display('admin/reseller/dashboard.tpl');return;
 }
 if(!$isAdmin)_alert('You do not have permission to access reseller management.','danger','dashboard');
@@ -405,11 +578,11 @@ if($action==='queue-monitor'){
 if($action==='templates'){
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/templates'),'e','Invalid or expired request token');
-        try{$saved=ResellerNotificationTemplates::save(0,(int)$admin['id'],(array)($_POST['templates']??[]));_log('Admin saved '.$saved.' global notification template(s)');r2(getUrl('reseller/templates'),'s','Global notification templates saved.');}
+        try{$saved=ResellerNotificationTemplates::save(0,(int)$admin['id'],(array)($_POST['templates']??[]));ResellerSettings::audit(0,(int)$admin['id'],'admin','notifications','global_templates_saved',null,['template_channels_saved'=>$saved]);_log('Admin saved '.$saved.' global notification template(s)');r2(getUrl('reseller/templates'),'s','Global notification templates saved.');}
         catch(Throwable $e){r2(getUrl('reseller/templates'),'e',$e->getMessage());}
     }
     $ui->assign('is_reseller_view',false);$ui->assign('template_keys',ResellerNotificationTemplates::keys());
-    $ui->assign('template_values',ResellerNotificationTemplates::listForOwner(0));$ui->assign('template_channels',['sms'=>'SMS','whatsapp'=>'WhatsApp']);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
+    $ui->assign('template_values',ResellerNotificationTemplates::listForOwner(0));$ui->assign('template_channels',['sms'=>'SMS','whatsapp'=>'WhatsApp','email'=>'Email']);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
     $ui->display('admin/reseller/templates.tpl');return;
 }
 if($action==='wallet-admin-gateway'){
@@ -467,11 +640,15 @@ if(in_array($action,['wallet-bkash','wallet-nagad','wallet-rocket'],true)){
     $ui->assign('is_reseller_view',false);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->display('admin/reseller/wallet-gateway.tpl');return;
 }
 if($action==='wallets'){
-    $walletRows=ORM::for_table('tbl_reseller_wallets')->raw_query("SELECT w.*,r.name,r.topup_bonus_percent,r.status reseller_status,u.username FROM tbl_reseller_wallets w JOIN tbl_resellers r ON r.id=w.reseller_id JOIN tbl_users u ON u.id=r.user_id ORDER BY r.name")->find_array();
-    $walletLedger=ORM::for_table('tbl_reseller_wallet_transactions')->raw_query("SELECT l.*,r.name reseller_name,u.username FROM tbl_reseller_wallet_transactions l LEFT JOIN tbl_resellers r ON r.id=l.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id ORDER BY l.id DESC LIMIT 100")->find_array();
+    $walletRows=ORM::for_table('tbl_reseller_wallets')->raw_query("SELECT w.*,r.name,r.topup_bonus_percent,r.status reseller_status,u.username,
+        COALESCE(x.lifetime_topups,0) lifetime_topups,COALESCE(x.lifetime_bonus,0) lifetime_bonus
+        FROM tbl_reseller_wallets w JOIN tbl_resellers r ON r.id=w.reseller_id JOIN tbl_users u ON u.id=r.user_id
+        LEFT JOIN (SELECT reseller_id,SUM(CASE WHEN type='topup_deposit' AND direction='credit' THEN amount ELSE 0 END) lifetime_topups,
+        SUM(CASE WHEN type='topup_bonus' AND direction='credit' THEN amount ELSE 0 END) lifetime_bonus
+        FROM tbl_reseller_wallet_transactions GROUP BY reseller_id) x ON x.reseller_id=w.reseller_id ORDER BY r.name")->find_array();
     $gatewayFilter=strtolower(trim((string)_req('gateway','all')));$topupSql="SELECT t.*,r.name AS reseller_name,u.username FROM tbl_reseller_topup_requests t JOIN tbl_resellers r ON r.id=t.reseller_id JOIN tbl_users u ON u.id=r.user_id";$topupParams=[];if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter])){$topupSql.=' WHERE t.gateway=?';$topupParams[]=$gatewayFilter;}$topupSql.=' ORDER BY t.id DESC LIMIT 100';$q=ORM::get_db()->prepare($topupSql);$q->execute($topupParams);$walletTopups=$q->fetchAll(PDO::FETCH_ASSOC);
     $paymentSql="SELECT p.*,r.name AS reseller_name,c.username AS customer_username FROM tbl_reseller_customer_payments p JOIN tbl_resellers r ON r.id=p.reseller_id JOIN tbl_customers c ON c.id=p.customer_id";$paymentParams=[];if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter])){$paymentSql.=' WHERE p.gateway=?';$paymentParams[]=$gatewayFilter;}$paymentSql.=' ORDER BY p.id DESC LIMIT 100';$q=ORM::get_db()->prepare($paymentSql);$q->execute($paymentParams);$walletReview=$q->fetchAll(PDO::FETCH_ASSOC);
-    $ui->assign('admin_wallet_rows',$walletRows);$ui->assign('admin_wallet_ledger',$walletLedger);
+    $ui->assign('admin_wallet_rows',$walletRows);
     $ui->assign('admin_wallet_topups',$walletTopups);$ui->assign('admin_wallet_review',$walletReview);$ui->assign('wallet_gateway_filter',$gatewayFilter);$summaryQuery=ORM::get_db()->query("SELECT gateway,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM (SELECT gateway,status,COALESCE(paid_amount,expected_amount,0) amount FROM tbl_reseller_customer_payments UNION ALL SELECT gateway,status,amount FROM tbl_reseller_topup_requests) tx GROUP BY gateway");$gatewaySummary=[];foreach($summaryQuery->fetchAll(PDO::FETCH_ASSOC) as $row)$gatewaySummary[$row['gateway']]=$row;$ui->assign('gateway_summary',$gatewaySummary);$ui->assign('admin_gateway_settings',ORM::for_table('tbl_autopayment_gateway_settings')->order_by_asc('id')->find_array());$ui->assign('gateway_options',['bkash_personal'=>'bKash Personal','bkash_merchant'=>'bKash Merchant','nagad'=>'Nagad','rocket'=>'Rocket']);
     $senderSettings=[];foreach(['bkash_personal','bkash_merchant','nagad','rocket'] as $gw){$senderSettings[$gw]=(string)(ORM::for_table('tbl_appconfig')->where('setting','sms_gateway_'.$gw.'_senders')->find_one()['value']??'');}$ui->assign('admin_sms_senders',$senderSettings);
     $ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/wallets.tpl');return;
@@ -517,6 +694,27 @@ if($action==='customers'){
     $ui->assign('customer_list_url',Text::url('reseller/customers/').$resellerId);$ui->assign('reseller_customer_view',true);$ui->assign('approval_filter',$approval);
     $ui->assign('selected_reseller',$selectedReseller);$ui->display('admin/customers/list.tpl');return;
 }
+
+if($action==='settings-audit'){
+    if(!$isAdmin)_alert('You do not have permission to view reseller settings audit.','danger','dashboard');
+    $auditReseller=ORM::for_table('tbl_resellers')->find_one((int)($routes[2]??0));
+    if(!$auditReseller)r2(getUrl('reseller/resellers'),'e','Reseller was not found.');
+    $auditSection=trim((string)_req('section',''));if($auditSection!==''&&!isset(ResellerSettings::sections()[$auditSection]))$auditSection='';
+    $auditFrom=trim((string)_req('date_from',''));$auditTo=trim((string)_req('date_to',''));
+    if(!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$auditFrom))$auditFrom='';
+    if(!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$auditTo))$auditTo='';
+    $auditSearch=trim((string)_req('q',''));$where='a.reseller_id=?';$params=[(int)$auditReseller['id']];
+    if($auditSection!==''){$where.=' AND a.section_key=?';$params[]=$auditSection;}
+    if($auditFrom!==''){$where.=' AND a.created_at>=?';$params[]=$auditFrom.' 00:00:00';}
+    if($auditTo!==''){$where.=' AND a.created_at<=?';$params[]=$auditTo.' 23:59:59';}
+    if($auditSearch!==''){$where.=' AND (a.action LIKE ? OR a.section_key LIKE ? OR u.username LIKE ?)';$like='%'.$auditSearch.'%';array_push($params,$like,$like,$like);}
+    $auditRows=ORM::get_db()->prepare('SELECT a.*,u.username AS actor_username FROM tbl_reseller_settings_audit a LEFT JOIN tbl_users u ON u.id=a.actor_user_id WHERE '.$where.' ORDER BY a.id DESC LIMIT 250');
+    $auditRows->execute($params);
+    $ui->assign('audit_reseller',$auditReseller);$ui->assign('settings_audit_admin',$auditRows->fetchAll(PDO::FETCH_ASSOC));
+    $ui->assign('audit_section',$auditSection);$ui->assign('audit_from',$auditFrom);$ui->assign('audit_to',$auditTo);$ui->assign('audit_search',$auditSearch);$ui->assign('audit_sections',ResellerSettings::sections());
+    $ui->display('admin/reseller/settings-audit.tpl');return;
+}
+
 
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller'),'e','Invalid or expired request token');

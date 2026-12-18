@@ -21,59 +21,31 @@ class ResellerBalanceHistory
         }
         unset($entry);
 
-        $queries = [
-            "SELECT pe.recharge_id,pe.owner_reseller_id reseller_id,pe.admin_share admin_profit,
-                    pe.reseller_income profit_amount,
-                    pe.profit_type,pe.profit_value,pe.recharge_amount,pe.effective_on,pe.created_at,
-                    t.recharged_on,t.recharged_time,c.username,t.plan_name
-             FROM tbl_profit_events pe
-             LEFT JOIN tbl_transactions t ON t.id=pe.recharge_id
-             LEFT JOIN tbl_customers c ON c.id=pe.customer_id
-             WHERE pe.status='earned' AND pe.reseller_income>0
-             ORDER BY pe.effective_on DESC,pe.id DESC LIMIT $limit",
-            "SELECT e.recharge_id,e.reseller_id,e.admin_profit,e.profit_amount,e.profit_type,e.profit_value,
-                    e.recharge_amount,e.created_at,t.recharged_on,t.recharged_time,c.username,t.plan_name
-             FROM tbl_reseller_earnings e
-             LEFT JOIN tbl_transactions t ON t.id=e.recharge_id
-             LEFT JOIN tbl_customers c ON c.id=e.customer_id
-             WHERE e.status='earned' AND e.profit_amount>0
-               AND NOT EXISTS(SELECT 1 FROM tbl_profit_events pe WHERE pe.recharge_id=e.recharge_id)
-             ORDER BY e.created_at DESC,e.id DESC LIMIT $limit",
-        ];
-
-        foreach ($queries as $query) {
-            foreach ($db->query($query)->fetchAll(PDO::FETCH_ASSOC) as $profit) {
-                $date = trim((string)($profit['recharged_on'] ?? ''));
-                $time = trim((string)($profit['recharged_time'] ?? ''));
-                if ($date === '') {
-                    $date = substr((string)($profit['effective_on'] ?? $profit['created_at'] ?? date('Y-m-d')), 0, 10);
-                }
-                if ($time === '') {
-                    $time = '00:00:00';
-                }
-
-                $rate = ($profit['profit_type'] ?? 'percentage') === 'fixed'
-                    ? 'fixed Tk '.number_format((float)$profit['profit_value'], 2)
-                    : number_format((float)$profit['profit_value'], 2).'% share';
-                $amount = round((float)$profit['profit_amount'], 2);
-                $adminProfit = round((float)($profit['admin_profit'] ?? 0), 2);
-                $history[] = [
-                    'id' => 'recharge-'.$profit['recharge_id'],
-                    'history_id' => 'Recharge #'.$profit['recharge_id'],
-                    'created_at' => $date.' '.$time,
-                    'reseller_id' => (int)$profit['reseller_id'],
-                    'entry_type' => 'profit_earned',
-                    'balance_change' => null,
-                    'balance_change_abs' => null,
-                    'admin_profit_change' => $adminProfit,
-                    'reseller_profit_change' => $amount,
-                    'note' => 'Reseller profit share earned ('.$rate.')'.(!empty($profit['username']) ? ' for '.$profit['username'] : ''),
-                    'reference' => 'Recharge #'.$profit['recharge_id'].(!empty($profit['plan_name']) ? ' — '.$profit['plan_name'] : ''),
-                    'processed_by' => null,
-                    'history_admin' => 'System',
-                    'reversal_of' => null,
-                ];
-            }
+        $bonuses = $db->query("SELECT w.id,w.reseller_id,w.amount,w.created_at,w.note,w.reference_type,w.reference_id,
+                t.ref_code,t.gateway,r.name reseller_name,u.username
+            FROM tbl_reseller_wallet_transactions w
+            LEFT JOIN tbl_reseller_topup_requests t ON w.reference_type='topup' AND t.id=w.reference_id
+            LEFT JOIN tbl_resellers r ON r.id=w.reseller_id
+            LEFT JOIN tbl_users u ON u.id=r.user_id
+            WHERE w.type='topup_bonus' AND w.direction='credit'
+            ORDER BY w.id DESC LIMIT $limit")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($bonuses as $bonus) {
+            $history[] = [
+                'id' => 'topup-bonus-'.$bonus['id'],
+                'history_id' => 'Top-up Bonus #'.$bonus['id'],
+                'created_at' => $bonus['created_at'],
+                'reseller_id' => (int)$bonus['reseller_id'],
+                'entry_type' => 'topup_bonus',
+                'balance_change' => null,
+                'balance_change_abs' => null,
+                'admin_profit_change' => null,
+                'reseller_profit_change' => round((float)$bonus['amount'],2),
+                'note' => 'Wallet top-up bonus'.(!empty($bonus['note'])?' — '.$bonus['note']:''),
+                'reference' => !empty($bonus['ref_code']) ? $bonus['ref_code'] : ($bonus['reference_type'] ? $bonus['reference_type'].' #'.$bonus['reference_id'] : ''),
+                'processed_by' => null,
+                'history_admin' => 'System',
+                'reversal_of' => null,
+            ];
         }
 
         usort($history, static function (array $left, array $right): int {
