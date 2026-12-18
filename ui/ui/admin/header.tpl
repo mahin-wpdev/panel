@@ -421,7 +421,7 @@
                                         href="{Text::url('settings/app')}">{Lang::T('General Settings')}</a></li>
                                 <li {if $_routes[1] eq 'localisation' }class="active" {/if}><a
                                         href="{Text::url('settings/localisation')}">{Lang::T('Localisation')}</a></li>
-                                <li {if $_routes[1] eq 'sms-gateway' || $_routes[1] eq 'sms-gateway-post'}class="active" {/if}><a href="{Text::url('settings/sms-gateway')}"><i class="fa fa-mobile"></i> SMS Gateway Devices</a></li>
+                                <li {if $_routes[1] eq 'sms-gateway' || $_routes[1] eq 'sms-gateway-post'}class="active" {/if}><a href="{Text::url('settings/sms-gateway')}"><i class="fa fa-mobile"></i> Android Device</a></li>
                                 <li {if $_routes[1] eq 'reseller-permissions'}class="active" {/if}><a href="{Text::url('settings/reseller-permissions')}"><i class="fa fa-shield"></i> Global Reseller Settings</a></li>
                                 <li class="treeview"><a href="#"><i class="fa fa-handshake-o"></i> Reseller Settings <i class="fa fa-angle-left pull-right"></i></a><ul class="treeview-menu">
                                     <li><a href="{Text::url('settings/reseller-permissions')}">Reseller General Settings</a></li>

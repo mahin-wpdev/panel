@@ -53,7 +53,7 @@ class ResellerExpiryExtension
                 throw new RuntimeException('This expiry operation is pending Admin reconciliation and cannot be repeated.');
             }
 
-            $q = $db->prepare('SELECT id,username,balance,status,approval_status,reseller_id,archived_at FROM tbl_customers WHERE id=? AND reseller_id=? AND archived_at IS NULL FOR UPDATE');
+            $q = $db->prepare('SELECT id,username,balance,status,approval_status,reseller_id FROM tbl_customers WHERE id=? AND reseller_id=? AND archived_at IS NULL FOR UPDATE');
             $q->execute([$customerId,$resellerId]);
             $customer = $q->fetch(PDO::FETCH_ASSOC);
             if (!$customer) throw new RuntimeException('Customer does not belong to this reseller.');
@@ -102,12 +102,12 @@ class ResellerExpiryExtension
                 if (!$txn) throw new RuntimeException('Expiry extension invoice is missing; Admin review required.');
 
                 $db->beginTransaction();
-                $q = $db->prepare('SELECT balance FROM tbl_customers WHERE id=? AND reseller_id=? FOR UPDATE');
+                $q = $db->prepare('SELECT balance FROM tbl_customers WHERE id=? AND reseller_id=? AND archived_at IS NULL FOR UPDATE');
                 $q->execute([$customerId,$resellerId]);
                 $before = $q->fetchColumn();
                 if ($before === false || (float)$before + 0.0001 < $amount) throw new RuntimeException('Customer wallet balance changed; Admin reconciliation required.');
                 $after = round((float)$before - $amount,2);
-                $u = $db->prepare('UPDATE tbl_customers SET balance=? WHERE id=? AND reseller_id=? AND balance>=?');
+                $u = $db->prepare('UPDATE tbl_customers SET balance=? WHERE id=? AND reseller_id=? AND archived_at IS NULL AND balance>=?');
                 $u->execute([$after,$customerId,$resellerId,$amount]);
                 if ($u->rowCount() !== 1) throw new RuntimeException('Customer wallet debit failed.');
                 $q = $db->prepare("INSERT INTO tbl_reseller_customer_wallet_ledger

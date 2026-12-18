@@ -4,7 +4,7 @@ Developed by Mohammad Rameez Imdad (Rameez Scripts)
 WhatsApp: https://wa.me/923224083545 (For Custom Projects)
 YouTube: https://www.youtube.com/@rameezimdad (Subscribe for more!)
 
-Send WhatsApp messages from any app with a simple HTTP call. JM Broadband uses one shared WhatsApp account/session for Admin and all Resellers; scan the QR once in the Admin WhatsApp page. Reseller ownership metadata is attached by the authenticated PHPNuxBill server and is not accepted from ordinary API keys.
+Send WhatsApp messages from any app with a simple HTTP call. Scan a QR once — done.
 **Send-only and fire-and-forget** — incoming messages are ignored and delivery/seen receipts
 are not tracked. Built-in **anti-ban protection** (all automatic): one message at a time with a
 **random 5–9s gap**, **"typing…" simulation** before each send, a **30–60s cool-down every 20
@@ -85,7 +85,6 @@ curl -X POST http://YOUR_VPS_IP/api/send-message \
 - Also: `/api/send-image`, `/api/send-document`, `/api/send-audio` (multipart field `file`), `/api/send-location`
 - Bulk? Fire away — extra messages reply `"status":"queued"` instantly and send automatically, safely spaced
 - Make one key per app from the dashboard's **API Keys** panel
-- PHPNuxBill can attribute a send to a reseller by passing `source_type: "reseller"` and `reseller_id` in the server-side `/api/send-message` request using a privileged Admin key. The Gateway persists this ownership alongside the message; regular API keys cannot spoof reseller attribution.
 
 ## 🌐 Domain + HTTPS (optional)
 
