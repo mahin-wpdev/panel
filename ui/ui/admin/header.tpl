@@ -159,11 +159,12 @@
                             <li><a href="{Text::url('reseller/wallet-rocket')}">Rocket</a></li>
                         </ul>
                     </li>
-                    <li class="treeview {if $_routes[0] eq 'reseller' && ($_routes[1] eq 'templates' || $_routes[1] eq 'settings')}active{/if}">
+                    <li class="treeview {if $_routes[0] eq 'reseller' && ($_routes[1] eq 'templates' || $_routes[1] eq 'settings' || $_routes[1] eq 'security')}active{/if}">
                         <a href="#"><i class="fa fa-cog"></i><span>Settings</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
                             <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i> SMS &amp; WhatsApp Templates</a></li>
                             <li><a href="{Text::url('reseller/settings')}"><i class="fa fa-phone"></i> Payment Receiver Numbers</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'security'}active{/if}"><a href="{Text::url('reseller/security')}"><i class="fa fa-shield"></i> Account Security</a></li>
                         </ul>
                     </li>
                     {/if}

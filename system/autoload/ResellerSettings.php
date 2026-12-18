@@ -17,7 +17,7 @@ final class ResellerSettings
         'sms_templates' => ['label' => 'SMS Templates', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow resellers to manage their own SMS and WhatsApp templates.', 'availability' => 'active'],
         'customer_notification' => ['label' => 'Customer Notification', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow reseller-triggered customer SMS, WhatsApp and email notifications.', 'availability' => 'active'],
         'android_device_name' => ['label' => 'Android Device Name', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Reserved for reseller Android device display-name editing; credential/device access is controlled by SMS Management.', 'availability' => 'reserved'],
-        'two_fa_security' => ['label' => '2FA Security', 'default' => false, 'category' => 'Accounts & Security', 'description' => 'Reserved until reseller two-factor enrollment and login verification are implemented.', 'availability' => 'reserved'],
+        'two_fa_security' => ['label' => '2FA Security', 'default' => false, 'category' => 'Accounts & Security', 'description' => 'Allow reseller self-service authenticator enrollment and disablement when Admin policy permits.', 'availability' => 'active'],
         'reseller_profile' => ['label' => 'Reseller Profile', 'default' => true, 'category' => 'Accounts & Security', 'description' => 'Reserved for reseller self-service profile editing; Admin profile management remains available.', 'availability' => 'reserved'],
     ];
 

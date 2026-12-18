@@ -40,14 +40,32 @@ switch ($do) {
                         _log($username . ' blocked login: reseller account ' . $accountAccess, $d['user_type'], $d['id']);
                         _alert($reason, 'danger', 'admin');
                     }
+                    if (($d['user_type'] ?? '') === 'Agent') {
+                        require_once __DIR__ . '/../autoload/ResellerSecurity.php';
+                        if (!ResellerSecurity::loginAllowed($d->as_array())) {
+                            ResellerSecurity::recordEvent(ResellerSecurity::resellerIdForUser((int)$d['id']), (int)$d['id'], 'login_blocked');
+                            _alert('Login is blocked by your reseller account security policy. Contact Admin.', 'danger', 'admin');
+                        }
+                        if (ResellerSecurity::loginChallenge($d->as_array())) {
+                            if ($isApi) showResult(false, 'This reseller account requires interactive authenticator verification.');
+                            session_regenerate_id(true);
+                            ResellerSecurity::recordEvent(ResellerSecurity::resellerIdForUser((int)$d['id']), (int)$d['id'], 'login_password_accepted_2fa_pending');
+                            $_SESSION['pending_2fa_uid'] = (int)$d['id'];
+                            $_SESSION['pending_2fa_at'] = time();
+                            $_SESSION['pending_2fa_attempts'] = 0;
+                            r2(getUrl('admin/verify-2fa'));
+                        }
+                    }
                     if (Password::_needsRehash($d_pass)) {
                         $d->password = Password::_crypt($password);
                     }
+                    if (($d['user_type'] ?? '') === 'Agent') session_regenerate_id(true);
                     $_SESSION['aid'] = $d['id'];
                     $token = Admin::setCookie($d['id']);
                     $d->last_login = date('Y-m-d H:i:s');
                     $d->save();
                     _log($username . ' ' . Lang::T('Login Successful'), $d['user_type'], $d['id']);
+                    if (($d['user_type'] ?? '') === 'Agent') { require_once __DIR__ . '/../autoload/ResellerSecurity.php'; ResellerSecurity::recordEvent(ResellerSecurity::resellerIdForUser((int)$d['id']), (int)$d['id'], 'login_success'); }
                     if ($isApi) {
                         if ($token) {
                             showResult(true, Lang::T('Login Successful'), ['token' => "a." . $token]);
@@ -58,6 +76,7 @@ switch ($do) {
                     _alert(Lang::T('Login Successful'), 'success', "dashboard");
                 } else {
                     _log($username . ' ' . Lang::T('Failed Login'), $d['user_type']);
+                    if (($d['user_type'] ?? '') === 'Agent') { require_once __DIR__ . '/../autoload/ResellerSecurity.php'; ResellerSecurity::recordEvent(ResellerSecurity::resellerIdForUser((int)$d['id']), (int)$d['id'], 'login_failed_password'); }
                     _alert(Lang::T('Invalid Username or Password') . ".", 'danger', "admin");
                 }
             } else {
@@ -68,8 +87,25 @@ switch ($do) {
         }
 
         break;
+    case 'verify-2fa':
+        require_once __DIR__ . '/../autoload/ResellerSecurity.php';
+        $pendingUid=(int)($_SESSION['pending_2fa_uid']??0);$pendingAt=(int)($_SESSION['pending_2fa_at']??0);
+        $pendingUser=$pendingUid?ORM::for_table('tbl_users')->where('user_type','Agent')->find_one($pendingUid):null;
+        if(!$pendingUser||!$pendingAt||time()-$pendingAt>300||!ResellerSecurity::loginChallenge($pendingUser->as_array())){unset($_SESSION['pending_2fa_uid'],$_SESSION['pending_2fa_at'],$_SESSION['pending_2fa_attempts']);_alert('Two-factor login request expired. Please sign in again.','danger','admin');}
+        if($_SERVER['REQUEST_METHOD']==='POST'){
+            if(!Csrf::check(_post('csrf_token')))_alert('Invalid or expired CSRF token.','danger','admin/verify-2fa');
+            $_SESSION['pending_2fa_attempts']=(int)($_SESSION['pending_2fa_attempts']??0)+1;
+            if($_SESSION['pending_2fa_attempts']>5){$rid=ResellerSecurity::resellerIdForUser($pendingUid);ResellerSecurity::recordEvent($rid,$pendingUid,'login_failed_2fa','attempt_limit');unset($_SESSION['pending_2fa_uid'],$_SESSION['pending_2fa_at'],$_SESSION['pending_2fa_attempts']);_alert('Too many verification attempts. Sign in again.','danger','admin');}
+            $secret=ResellerSecurity::secret($pendingUid);
+            if(!$secret||!ResellerSecurity::verify($secret,(string)_post('code'))){ResellerSecurity::recordEvent(ResellerSecurity::resellerIdForUser($pendingUid),$pendingUid,'login_failed_2fa');_alert('Invalid authenticator code.','danger','admin/verify-2fa');}
+            session_regenerate_id(true);$_SESSION['aid_2fa_verified_uid']=$pendingUid;$_SESSION['aid']=$pendingUid;unset($_SESSION['pending_2fa_uid'],$_SESSION['pending_2fa_at'],$_SESSION['pending_2fa_attempts']);
+            $token=Admin::setCookie($pendingUid);ResellerSecurity::recordEvent(ResellerSecurity::resellerIdForUser($pendingUid),$pendingUid,'login_success_2fa');
+            $pendingUser->last_login=date('Y-m-d H:i:s');$pendingUser->save();_log($pendingUser['username'].' Two-factor login successful',$pendingUser['user_type'],$pendingUid);r2(getUrl('dashboard'),'s','Two-factor verification successful.');
+        }
+        $ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/admin/login-2fa.tpl');break;
     default:
         run_hook('view_login'); #HOOK
+        if(!empty($_SESSION['pending_2fa_uid'])){$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/admin/login-2fa.tpl');break;}
         $csrf_token = Csrf::generateAndStoreToken();
         $ui->assign('csrf_token', $csrf_token);
         $ui->display('admin/admin/login.tpl');
