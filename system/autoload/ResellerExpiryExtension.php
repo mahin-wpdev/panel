@@ -1,5 +1,7 @@
 <?php
 /** Customer-wallet-funded prorata extension of an Admin-assigned active package. */
+require_once __DIR__.'/ResellerPackageManager.php';
+
 class ResellerExpiryExtension
 {
     private static function validityDays(array $plan): float
@@ -71,7 +73,7 @@ class ResellerExpiryExtension
             if (!$assigned) throw new RuntimeException('The active package is not assigned to this reseller.');
 
             $validityDays = self::validityDays($plan->as_array());
-            $packagePrice = round((float)$plan['price'],2);
+            $packagePrice = (float)ResellerPackageManager::validatePrice($assigned['customer_price']);
             if ($validityDays <= 0 || $packagePrice <= 0) throw new RuntimeException('Package validity or Admin price is invalid.');
             $baseAmount = round(($packagePrice / $validityDays) * $extraDays,2);
             if ($baseAmount < 0.01) throw new RuntimeException('Prorata extension amount is below the minimum charge.');

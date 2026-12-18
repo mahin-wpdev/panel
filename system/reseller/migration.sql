@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS tbl_reseller_packages (
   KEY idx_reseller_package_plan (plan_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+ALTER TABLE tbl_reseller_packages
+  ADD COLUMN IF NOT EXISTS allow_package_change TINYINT(1) NOT NULL DEFAULT 1 AFTER status,
+  ADD COLUMN IF NOT EXISTS expiry_policy ENUM('standard','block_early_change','carry_forward') NOT NULL DEFAULT 'standard' AFTER allow_package_change;
+
 CREATE TABLE IF NOT EXISTS tbl_reseller_earnings (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   reseller_id INT UNSIGNED NOT NULL,

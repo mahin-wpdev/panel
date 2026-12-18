@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../autoload/ResellerWallet.php';
 require_once __DIR__ . '/../autoload/ResellerCustomerWallet.php';
 require_once __DIR__ . '/../autoload/ResellerExpiryExtension.php';
+require_once __DIR__ . '/../autoload/ResellerPackageManager.php';
 require_once __DIR__ . '/../autoload/ResellerNotificationTemplates.php';
 require_once __DIR__.'/../autoload/ProfitSummary.php';
 require_once __DIR__.'/../autoload/ResellerAccounting.php';
@@ -415,7 +416,7 @@ if($action==='templates'){
 
         $gatewayFilter=strtolower(trim((string)_req('gateway','all')));$paymentsQuery=ORM::for_table('tbl_reseller_customer_payments')->where('reseller_id',(int)$profile['id']);if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter]))$paymentsQuery->where('gateway',$gatewayFilter);$payments=$paymentsQuery->order_by_desc('id')->limit(100)->find_array();$topupsQuery=ORM::for_table('tbl_reseller_topup_requests')->where('reseller_id',(int)$profile['id']);if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter]))$topupsQuery->where('gateway',$gatewayFilter);$topups=$topupsQuery->order_by_desc('id')->limit(100)->find_array();
         $ownedCustomers=ORM::for_table('tbl_customers')->where('reseller_id',(int)$profile['id'])->where('approval_status','approved')->order_by_asc('username')->find_many();
-        $packageOptions=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','rp.customer_price')
+        $packageOptions=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan')->select('rp.customer_price','price')
             ->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_many();
         $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','wallet');$ui->assign('profile',$profile);
         $ui->assign('wallet',$wallet);$ui->assign('wallet_gateway_configs',$gatewayConfigs);$ui->assign('wallet_admin_gateways',$adminGateways);
@@ -541,22 +542,26 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         try { ResellerSettings::assertAllowed((int)$profile['id'], 'customer_recharge'); ResellerSettings::assertAllowed((int)$profile['id'], 'package_change'); } catch (Throwable $e) { r2(getUrl('reseller/customer-view/').$customerId, 'e', $e->getMessage()); }
         $customer=ORM::for_table('tbl_customers')->where('id',$customerId)->where('reseller_id',$profile['id'])->where('approval_status','approved')->where_null('archived_at')->find_one();
         if(!$customer)r2(getUrl('reseller/customers'),'e','Customer was not found or is not approved for this reseller.');
-        $assignment=ORM::for_table('tbl_reseller_packages')->where('reseller_id',$profile['id'])->where('plan_id',$planId)->where('status',1)->find_one();
+        $assignmentRecord=ORM::for_table('tbl_reseller_packages')->where('reseller_id',$profile['id'])->where('plan_id',$planId)->where('status',1)->find_one();
         $plan=ORM::for_table('tbl_plans')->where('id',$planId)->where('enabled',1)->find_one();
-        if(!$assignment||!$plan)r2(getUrl('reseller/customer-view/').$customerId,'e','This package is not assigned to your reseller.');
-        $price=round((float)$plan['price'],2);
-        if($price<=0)r2(getUrl('reseller/customer-view/').$customerId,'e','Admin package price is invalid.');
-        $tax=0.0;if(($config['enable_tax']??'no')==='yes'){$taxRateSetting=$config['tax_rate']??0;$taxRate=$taxRateSetting==='custom'?(float)($config['custom_tax_rate']??0):(float)$taxRateSetting;$tax=round((float)Package::tax($price,$taxRate),2);}
-        $totalCost=round($price+$tax,2);
+        if(!$assignmentRecord||!$plan)r2(getUrl('reseller/customer-view/').$customerId,'e','This package is not assigned to your reseller.');
+        $assignment=$assignmentRecord->as_array();
+        try{$price=ResellerPackageManager::validatePrice($assignment['customer_price']);}catch(Throwable $e){r2(getUrl('reseller/customer-view/').$customerId,'e','Admin-defined reseller package price is invalid.');}
+        $activeRecharge=ORM::for_table('tbl_user_recharges')->where('customer_id',$customerId)->where('status','on')->order_by_desc('id')->find_one();
+        $currentAssignment=$activeRecharge?ORM::for_table('tbl_reseller_packages')->where('reseller_id',(int)$profile['id'])->where('plan_id',(int)$activeRecharge['plan_id'])->find_one():null;
+        try{$expiryOverride=ResellerPackageManager::assertRechargeAllowed($assignment,$activeRecharge?$activeRecharge->as_array():null,$planId,$currentAssignment?$currentAssignment->as_array():null);}catch(Throwable $e){r2(getUrl('reseller/customer-view/').$customerId,'e',$e->getMessage());}
+        $tax=0.0;if(($config['enable_tax']??'no')==='yes'){$taxRateSetting=$config['tax_rate']??0;$taxRate=$taxRateSetting==='custom'?(float)($config['custom_tax_rate']??0):(float)$taxRateSetting;$tax=round((float)Package::tax((float)$price,$taxRate),2);}
+        $totalCost=round((float)$price+$tax,2);
         if(!preg_match('/^[a-f0-9]{32}$/i',$operationKey))r2(getUrl('reseller/customer-view/').$customerId,'e','Invalid operation reference. Refresh and retry.');
         try{
-            $invoice=Balance::purchase($customerId,$totalCost,function()use($customer,$plan,$price,$tax,$operationKey,$customerId){
+            $invoice=Balance::purchase($customerId,$totalCost,function()use($customer,$plan,$price,$tax,$operationKey,$customerId,$expiryOverride){
                 return Package::rechargeUser($customerId,(string)$plan['routers'],(int)$plan['id'],
                     'Customer Wallet','Reseller Assigned Package',
-                    'Reseller #'.(int)$customer['reseller_id'].' applied Admin-assigned package; no reseller commission.',
-                    $tax,$price,$operationKey);
+                    'Reseller #'.(int)$customer['reseller_id'].' applied Admin-priced package; no reseller commission.',
+                    $tax,(float)$price,$operationKey,false,null,$expiryOverride);
             });
             if(!is_string($invoice)||$invoice==='')throw new RuntimeException('Package recharge did not complete.');
+            try{ResellerPackageManager::auditCustomerChange((int)$profile['id'],$customerId,(int)$admin['id'],$activeRecharge?$activeRecharge->as_array():null,$plan->as_array(),$price,$invoice,$expiryOverride);}catch(Throwable $auditError){_log('Package change audit write failed for customer #'.$customerId.': '.$auditError->getMessage());}
             _log('Reseller #'.$profile['id'].' recharged customer #'.$customerId.' with Admin package #'.$planId.' for '.$totalCost.' invoice '.$invoice);
             r2(getUrl('reseller/customer-view/').$customerId,'s','Package activated. Customer wallet charged '.number_format($totalCost,2).'; invoice '.$invoice);
         }catch(Throwable $e){r2(getUrl('reseller/customer-view/').$customerId,'e',$e->getMessage());}
@@ -602,7 +607,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$selected->id)->where('status','on')->order_by_desc('id')->find_one();
         $liveSnapshot=reseller_customer_session_snapshots([$selected],$active?[(int)$selected['id']=>$active]:[])[(int)$selected['id']]??['status'=>'Unknown','ip_address'=>'','mac_address'=>''];
         $onu=ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','olt.name')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where('o.customer_id',$selected->id)->find_one();$transactions=ORM::for_table('tbl_transactions')->where('user_id',$selected->id)->where('owner_reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_many();
-        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customer-view');$ui->assign('profile',$profile);$ui->assign('selected_customer',$selected);$ui->assign('customer_package',$active);$ui->assign('customer_live_snapshot',$liveSnapshot);$ui->assign('customer_onu',$onu);$ui->assign('customer_transactions',$transactions);$assignedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','p.routers','p.validity','p.validity_unit')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_array();$ui->assign('reseller_packages',$assignedPackages);$ui->assign('allow_customer_wallet_transfer',ResellerSettings::effective((int)$profile['id'],'send_money'));$ui->assign('recharge_operation_key',bin2hex(random_bytes(16)));$ui->assign('wallet_operation_key',bin2hex(random_bytes(16)));$ui->assign('expiry_operation_key',bin2hex(random_bytes(16)));$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/dashboard.tpl');return;
+        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customer-view');$ui->assign('profile',$profile);$ui->assign('selected_customer',$selected);$ui->assign('customer_package',$active);$ui->assign('customer_live_snapshot',$liveSnapshot);$ui->assign('customer_onu',$onu);$ui->assign('customer_transactions',$transactions);$assignedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','p.routers','p.validity','p.validity_unit','rp.customer_price','rp.allow_package_change','rp.expiry_policy')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_array();$ui->assign('reseller_packages',$assignedPackages);$ui->assign('allow_customer_wallet_transfer',ResellerSettings::effective((int)$profile['id'],'send_money'));$ui->assign('recharge_operation_key',bin2hex(random_bytes(16)));$ui->assign('wallet_operation_key',bin2hex(random_bytes(16)));$ui->assign('expiry_operation_key',bin2hex(random_bytes(16)));$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/dashboard.tpl');return;
     }
     if($action==='invoice'){
         $transaction=ORM::for_table('tbl_transactions')->table_alias('t')->select_many('t.*')->where('t.id',(int)($routes[2]??0))->where('t.owner_reseller_id',$profile['id'])->find_one();
@@ -643,7 +648,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     $bonusQuery=ORM::get_db()->prepare("SELECT COALESCE(SUM(amount),0) FROM tbl_reseller_wallet_transactions WHERE reseller_id=? AND type='topup_bonus' AND direction='credit' AND created_at>=? AND created_at<=NOW()");
     $bonusQuery->execute([(int)$profile['id'],$periodStart.' 00:00:00']);$month=(float)$bonusQuery->fetchColumn();
     $settlements=ORM::for_table('tbl_reseller_settlements')->where('reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_array();
-    $allowedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.*')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',$profile['id'])->where('p.enabled',1)->order_by_asc('p.name_plan')->find_many();
+    $allowedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.*')->select('rp.customer_price','customer_price')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_many();
     $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','dashboard');$ui->assign('profile',$profile);$ui->assign('owned_customers',$customers);$ui->assign('allowed_packages',$allowedPackages);
     $ui->assign('owned_total',$total);$ui->assign('owned_online',$online);$ui->assign('owned_offline',$offline);$ui->assign('owned_unknown',$unknown);$ui->assign('owned_not_checked',$notChecked);$ui->assign('owned_expiring',$expiring);$ui->assign('owned_onu_total',$onuTotal);$ui->assign('owned_onu_online',$onuOnline);$ui->assign('owned_onus',$ownedOnus);
     require_once 'system/autoload/ResellerDebt.php';$ui->assign('debt_summary',ResellerDebt::summary(ORM::get_db(),(int)$profile['id']));$ui->assign('debt_history',ORM::for_table('tbl_reseller_debts')->where('reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_array());
@@ -911,6 +916,21 @@ if($action==='customers'){
     $ui->assign('selected_reseller',$selectedReseller);$ui->display('admin/customers/list.tpl');return;
 }
 
+if($action==='packages' && $_SERVER['REQUEST_METHOD']!=='POST'){
+    if(!$isAdmin)_alert('Only Admin and SuperAdmin can manage reseller package access and pricing.','danger','dashboard');
+    $selectedResellerId=(int)_req('reseller_id',0);
+    $selectedReseller=$selectedResellerId?ORM::for_table('tbl_resellers')->find_one($selectedResellerId):null;
+    $packageRows=[];
+    if($selectedReseller){
+        $q=ORM::get_db()->prepare('SELECT p.id,p.name_plan,p.price,p.enabled,p.validity,p.validity_unit,p.type,rp.id assignment_id,rp.customer_price,rp.status assignment_status,rp.allow_package_change,rp.expiry_policy FROM tbl_plans p LEFT JOIN tbl_reseller_packages rp ON rp.plan_id=p.id AND rp.reseller_id=? ORDER BY p.name_plan,p.id');
+        $q->execute([$selectedResellerId]);$packageRows=$q->fetchAll(PDO::FETCH_ASSOC);
+    }
+    $ui->assign('package_resellers',ORM::for_table('tbl_resellers')->order_by_asc('name')->find_array());
+    $ui->assign('package_selected_reseller',$selectedReseller);$ui->assign('package_selected_reseller_id',$selectedResellerId);
+    $ui->assign('package_rows',$packageRows);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
+    $ui->display('admin/reseller/packages.tpl');return;
+}
+
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller'),'e','Invalid or expired request token');
     if(in_array($action,['profile-password-reset','profile-revoke-sessions','profile-archive'],true)){
@@ -1163,10 +1183,13 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         r2(getUrl('reseller/settlements'),'s','Balance change recorded.');
     }
     if($action==='packages'){
-        $record=ORM::for_table('tbl_resellers')->find_one((int)_post('reseller_id'));if(!$record)r2(getUrl('reseller'),'e','Reseller was not found.');
-        // Admin controls the only valid price. Legacy reseller margin fields are neutralized.
-        ORM::for_table('tbl_reseller_packages')->where('reseller_id',$record['id'])->delete_many();foreach((array)($_POST['package_ids']??[]) as $packageId){$package=ORM::for_table('tbl_plans')->where('id',(int)$packageId)->where('enabled',1)->find_one();if($package){$allow=ORM::for_table('tbl_reseller_packages')->create();$allow->reseller_id=$record->id;$allow->plan_id=$package->id;$allow->customer_price=(float)$package['price'];$allow->base_cost=(float)$package['price'];$allow->profit_type='percentage';$allow->profit_value=0;$allow->status=1;$allow->created_at=date('Y-m-d H:i:s');$allow->updated_at=date('Y-m-d H:i:s');$allow->save();}}
-        _log('Reseller package permissions updated #'.$record->id);r2(getUrl('reseller'),'s','Allowed packages updated.');
+        if(!$isAdmin)_alert('Only Admin and SuperAdmin can manage reseller package access and pricing.','danger','dashboard');
+        try{
+            $resellerId=(int)_post('reseller_id');
+            $changed=ResellerPackageManager::saveAdminAssignments($resellerId,(array)($_POST['package_settings']??[]),(int)$admin['id']);
+            _log('Admin #'.(int)$admin['id'].' updated reseller package settings for reseller #'.$resellerId);
+            r2(getUrl('reseller/packages').'&reseller_id='.$resellerId,'s',$changed.' package setting(s) saved. Existing assignments and customer subscriptions were preserved.');
+        }catch(Throwable $e){r2(getUrl('reseller/packages').'&reseller_id='.(int)_post('reseller_id'),'e',$e->getMessage());}
     }
 }
 $sql="SELECT r.*,u.username,u.fullname,COUNT(c.id) customer_count,COALESCE(SUM(c.status='Active'),0) active_count,COALESCE(SUM(c.approval_status='pending'),0) pending_count,0 month_sales FROM tbl_resellers r LEFT JOIN tbl_users u ON u.id=r.user_id LEFT JOIN tbl_customers c ON c.reseller_id=r.id GROUP BY r.id ORDER BY r.name";

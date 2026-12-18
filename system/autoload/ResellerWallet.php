@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__.'/ResellerCommission.php';
+require_once __DIR__.'/ResellerPackageManager.php';
 /** Reseller prepaid wallet, immutable ledger and SMS-forwarder intents. */
 class ResellerWallet
 {
@@ -97,11 +98,13 @@ class ResellerWallet
         if(!$pkg)throw new RuntimeException('This package is not assigned to your reseller account.');
         $plan=ORM::for_table('tbl_plans')->where('id',(int)$planId)->where('enabled',1)->find_one();
         if(!$plan)throw new RuntimeException('Package is disabled.');
+        $active=ORM::for_table('tbl_user_recharges')->where('customer_id',(int)$customerId)->where('status','on')->order_by_desc('id')->find_one();
+        $currentAssignment=$active?ORM::for_table('tbl_reseller_packages')->where('reseller_id',(int)$rid)->where('plan_id',(int)$active['plan_id'])->find_one():null;
+        ResellerPackageManager::assertRechargeAllowed($pkg->as_array(),$active?$active->as_array():null,(int)$planId,$currentAssignment?$currentAssignment->as_array():null);
         $cfg=ORM::for_table('tbl_reseller_gateway_configs')->where('reseller_id',(int)$rid)->where('gateway',$gateway)->where('is_enabled',1)->find_one();
         if(!$cfg||trim((string)$cfg['receiver_number'])==='')throw new RuntimeException('Configure your merchant receiver first.');
-        // Admin controls the only valid package price; reseller override is ignored.
-        $price=round((float)$plan['price'],2);
-        if($price<=0)throw new RuntimeException('Invalid package price.');
+        // The Admin-set reseller customer price is authoritative; request data cannot override it.
+        $price=(float)ResellerPackageManager::validatePrice($pkg['customer_price']);
         $ref=self::makeRef();
         $q=self::db()->prepare("INSERT INTO tbl_reseller_customer_payments(reseller_id,customer_id,plan_id,expected_amount,gateway,ref_code,status,expires_at)
             VALUES(?,?,?,?,?,?,'pending',DATE_ADD(NOW(),INTERVAL 30 MINUTE))");
@@ -386,12 +389,18 @@ class ResellerWallet
             $assignedPackage=ORM::for_table('tbl_reseller_packages')->where('reseller_id',$rid)->where('plan_id',(int)$intent['plan_id'])->where('status',1)->find_one();
             if(!$customer||!$plan||!$assignedPackage)throw new RuntimeException('Customer or Admin-assigned package is no longer available; reserved balance held for Admin review.');
             if($customer['status']!=='Active'||($customer['approval_status']??'approved')!=='approved')throw new RuntimeException('Customer is inactive or awaiting Admin approval; reserved balance held for Admin review.');
+            $currentPrice=(float)ResellerPackageManager::validatePrice($assignedPackage['customer_price']);
+            if(abs($currentPrice-$amount)>0.009)throw new RuntimeException('Admin changed this package price after payment intent creation; reserved balance held for Admin review.');
+            $previous=ORM::for_table('tbl_user_recharges')->where('customer_id',(int)$customer['id'])->where('status','on')->order_by_desc('id')->find_one();
+            $currentAssignment=$previous?ORM::for_table('tbl_reseller_packages')->where('reseller_id',$rid)->where('plan_id',(int)$previous['plan_id'])->find_one():null;
+            $expiryOverride=ResellerPackageManager::assertRechargeAllowed($assignedPackage->as_array(),$previous?$previous->as_array():null,(int)$plan['id'],$currentAssignment?$currentAssignment->as_array():null);
             $note="Reseller Wallet customer payment\nRef: {$intent['ref_code']}\nGateway TrxID: {$payment['trxid']}\nPaid: {$amount}";
-            $invoice=Package::rechargeUser((int)$customer['id'],(string)$plan['routers'],(int)$plan['id'],'Reseller Wallet','SmsForwarder',$note,true);
+            $invoice=Package::rechargeUser((int)$customer['id'],(string)$plan['routers'],(int)$plan['id'],'Reseller Wallet','SmsForwarder',$note,0,$amount,null,false,null,$expiryOverride);
             if(!$invoice)throw new RuntimeException('Core recharge engine did not return an invoice; reserved balance held for Admin review.');
             $txn=ORM::for_table('tbl_transactions')->where('invoice',(string)$invoice)->where('user_id',(int)$customer['id'])->find_one();
             if(!$txn)throw new RuntimeException('Recharge invoice was not found; reserved balance held for Admin review.');
             $txn->price=number_format($amount,2,'.','');$txn->note=substr($note,0,250);$txn->save();
+            try{ResellerPackageManager::auditCustomerChange($rid,(int)$customer['id'],$adminId?:0,$previous?$previous->as_array():null,$plan->as_array(),number_format($amount,2,'.',''),(string)$invoice,$expiryOverride);}catch(Throwable $auditError){error_log('Reseller package audit write failed: '.$auditError->getMessage());}
             $db->beginTransaction();
             $q=$db->prepare("SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE");$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
             if(!$w||(float)$w['balance']+0.0001<$amount||(float)$w['reserved_balance']+0.0001<$amount)throw new RuntimeException('Wallet reserve reconciliation required.');
