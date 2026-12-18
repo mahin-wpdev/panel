@@ -98,7 +98,7 @@ EOT;
             }
 
             if ($via == 'wa' || $via == 'both') {
-                $waSent = Message::sendWhatsapp($c['phonenumber'], $message);
+                $waSent = Message::sendWhatsapp($c['phonenumber'], $message, Message::customerOwnershipContext($c));
             }
 
             if (isset($smsSent) || isset($waSent)) {
