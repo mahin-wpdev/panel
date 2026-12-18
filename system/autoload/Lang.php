@@ -159,7 +159,14 @@ class Lang
     {
         global $_notifmsg, $_notifmsg_default;
         if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
-        if (isset(ResellerNotificationTemplates::keys()[$key])) {
+        $allowResellerTemplates = true;
+        if ((int)$resellerId > 0) {
+            try {
+                if (!class_exists('ResellerSettings')) require_once __DIR__ . '/ResellerSettings.php';
+                $allowResellerTemplates = ResellerSettings::effective((int)$resellerId, 'sms_templates');
+            } catch (Throwable $e) { $allowResellerTemplates = false; }
+        }
+        if ($allowResellerTemplates && isset(ResellerNotificationTemplates::keys()[$key])) {
             $custom = ResellerNotificationTemplates::get((int)$resellerId, (string)$key, (string)$channel);
             if ($custom !== null) return $custom;
         }

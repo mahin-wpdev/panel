@@ -4,21 +4,21 @@
 final class ResellerSettings
 {
     private const DEFINITIONS = [
-        'reseller_registration' => ['label' => 'Reseller Registration (reserved: self-signup not built)', 'default' => true],
-        'customer_creation' => ['label' => 'Customer Creation', 'default' => true],
-        'customer_edit' => ['label' => 'Customer Edit', 'default' => true],
-        'customer_delete' => ['label' => 'Customer Delete', 'default' => false],
-        'package_change' => ['label' => 'Package Change', 'default' => true],
-        'customer_recharge' => ['label' => 'Customer Recharge', 'default' => true],
-        'wallet_topup' => ['label' => 'Wallet Top-up', 'default' => true],
-        'send_money' => ['label' => 'Send Money', 'default' => false],
-        'payment_gateway' => ['label' => 'Payment Gateway', 'default' => true],
-        'sms_management' => ['label' => 'SMS Management', 'default' => true],
-        'sms_templates' => ['label' => 'SMS Templates', 'default' => true],
-        'customer_notification' => ['label' => 'Customer Notification', 'default' => true],
-        'android_device_name' => ['label' => 'Android Device Name', 'default' => true],
-        'two_fa_security' => ['label' => '2FA Security', 'default' => false],
-        'reseller_profile' => ['label' => 'Reseller Profile', 'default' => true],
+        'reseller_registration' => ['label' => 'Reseller Registration (reserved: self-signup not built)', 'default' => true, 'category' => 'Accounts & Security', 'description' => 'Controls reseller self-registration. No public self-registration route is currently implemented.', 'availability' => 'reserved'],
+        'customer_creation' => ['label' => 'Customer Creation', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to create customer accounts.', 'availability' => 'active'],
+        'customer_edit' => ['label' => 'Customer Edit', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to edit basic details of their own customers.', 'availability' => 'active'],
+        'customer_delete' => ['label' => 'Customer Delete', 'default' => false, 'category' => 'Customer Management', 'description' => 'Allow reseller customer archive actions. Permanent deletion remains unavailable.', 'availability' => 'active'],
+        'package_change' => ['label' => 'Package Change', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to apply Admin-assigned packages.', 'availability' => 'active'],
+        'customer_recharge' => ['label' => 'Customer Recharge', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to recharge customers and extend service expiry.', 'availability' => 'active'],
+        'wallet_topup' => ['label' => 'Wallet Top-up', 'default' => true, 'category' => 'Wallet & Payments', 'description' => 'Allow resellers to create wallet top-up requests.', 'availability' => 'active'],
+        'send_money' => ['label' => 'Send Money', 'default' => false, 'category' => 'Wallet & Payments', 'description' => 'Allow resellers to transfer funds between their wallet and their own customers’ wallets.', 'availability' => 'active'],
+        'payment_gateway' => ['label' => 'Payment Gateway', 'default' => true, 'category' => 'Wallet & Payments', 'description' => 'Allow reseller payment receiver configuration and customer payment intents.', 'availability' => 'active'],
+        'sms_management' => ['label' => 'SMS Management', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow reseller SMS gateway device credential management and SMS queue access.', 'availability' => 'active'],
+        'sms_templates' => ['label' => 'SMS Templates', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow resellers to manage their own SMS and WhatsApp templates.', 'availability' => 'active'],
+        'customer_notification' => ['label' => 'Customer Notification', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow reseller-triggered customer SMS, WhatsApp and email notifications.', 'availability' => 'active'],
+        'android_device_name' => ['label' => 'Android Device Name', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Reserved for reseller Android device display-name editing; credential/device access is controlled by SMS Management.', 'availability' => 'reserved'],
+        'two_fa_security' => ['label' => '2FA Security', 'default' => false, 'category' => 'Accounts & Security', 'description' => 'Reserved until reseller two-factor enrollment and login verification are implemented.', 'availability' => 'reserved'],
+        'reseller_profile' => ['label' => 'Reseller Profile', 'default' => true, 'category' => 'Accounts & Security', 'description' => 'Reserved for reseller self-service profile editing; Admin profile management remains available.', 'availability' => 'reserved'],
     ];
 
     private static array $globalCache = [];
@@ -31,9 +31,21 @@ final class ResellerSettings
     {
         $keys = [];
         foreach (self::DEFINITIONS as $key => $definition) {
-            $keys[] = ['key' => $key, 'label' => $definition['label'], 'default' => $definition['default']];
+            $keys[] = ['key' => $key, 'label' => $definition['label'], 'default' => $definition['default'], 'category' => $definition['category'], 'description' => $definition['description'], 'availability' => $definition['availability']];
         }
         return $keys;
+    }
+
+    /** Admin UI groups use the same canonical definitions as server enforcement. */
+    public static function groups(): array
+    {
+        $groups = [];
+        foreach (self::keys() as $setting) {
+            $groups[$setting['category']][] = $setting;
+        }
+        $result = [];
+        foreach ($groups as $name => $settings) $result[] = ['name' => $name, 'settings' => $settings];
+        return $result;
     }
 
     private static function definition(string $key): array

@@ -448,7 +448,7 @@ EOT;
                             $messageSent = true;
                         }
                         if (!$messageSent && ($via === 'email' || $via === 'all')) {
-                            $messageSent = Message::sendEmail($customer['email'], $subject, Message::resolveReceivers($currentMessage, Message::customerOwnershipContext($customer)));
+                            $messageSent = Message::sendEmail($customer['email'], $subject, Message::resolveReceivers($currentMessage, Message::customerOwnershipContext($customer)), null, Message::customerOwnershipContext($customer));
                         }
                     } catch (Throwable $e) {
                         $messageSent = false;

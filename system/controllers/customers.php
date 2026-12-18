@@ -603,17 +603,17 @@ switch ($action) {
                     'sms' => [
                         'enabled' => isset($_POST['sms']),
                         'method' => 'sendSMS',
-                        'args' => [$d['phonenumber'], $welcomeMessage]
+                        'args' => [$d['phonenumber'], $welcomeMessage, Message::customerOwnershipContext($d)]
                     ],
                     'whatsapp' => [
                         'enabled' => isset($_POST['wa']),
                         'method' => 'sendWhatsapp',
-                        'args' => [$d['phonenumber'], $welcomeWhatsapp]
+                        'args' => [$d['phonenumber'], $welcomeWhatsapp, Message::customerOwnershipContext($d)]
                     ],
                     'email' => [
                         'enabled' => isset($_POST['mail']),
                         'method' => 'Message::sendEmail',
-                        'args' => [$d['email'], $emailSubject, $welcomeMessage, $d['email']]
+                        'args' => [$d['email'], $emailSubject, $welcomeMessage, $d['email'], Message::customerOwnershipContext($d)]
                     ]
                 ];
 

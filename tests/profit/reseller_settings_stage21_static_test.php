@@ -12,7 +12,7 @@ if ($controller === false || $settings === false || $template === false) {
 if (preg_match("/ResellerSettings::assertAllowed\\s*\\(\\s*0\\s*,\\s*['\\\"]reseller_registration['\\\"]\\s*\\)/", $controller)) {
     throw new RuntimeException('Admin reseller creation path must not call assertAllowed(0, reseller_registration).');
 }
-if (strpos($settings, "'reseller_registration' => ['label' => 'Reseller Registration (reserved: self-signup not built)', 'default' => true]") === false) {
+if (strpos($settings, "'reseller_registration' => ['label' => 'Reseller Registration (reserved: self-signup not built)', 'default' => true,") === false) {
     throw new RuntimeException('Reserved registration label/default is incorrect.');
 }
 if (strpos($template, 'No self-registration route exists yet. This toggle has no effect until one is built.') === false) {

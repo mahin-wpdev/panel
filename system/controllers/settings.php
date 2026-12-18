@@ -1243,12 +1243,33 @@ switch ($action) {
             $settingsDb = ORM::get_db();
             try {
                 $settingsDb->beginTransaction();
+                $submittedGlobal = $_POST['global'] ?? [];
+                if (!is_array($submittedGlobal)) throw new InvalidArgumentException('Invalid global settings payload.');
+                $knownKeys = array_column(ResellerSettings::keys(), 'key');
+                foreach (array_keys($submittedGlobal) as $submittedKey) {
+                    $submittedValue = $submittedGlobal[$submittedKey];
+                    if (!in_array((string)$submittedKey, $knownKeys, true) || !is_scalar($submittedValue) || (string)$submittedValue !== '1') {
+                        throw new InvalidArgumentException('Invalid value submitted for a global reseller setting.');
+                    }
+                }
+                $before = ResellerSettings::globalValues();
+                $after = []; $changes = [];
                 foreach (ResellerSettings::keys() as $setting) {
                     $key = $setting['key'];
-                    ResellerSettings::saveGlobal($key, isset($_POST['global'][$key]), (int)$admin['id']);
+                    $after[$key] = isset($submittedGlobal[$key]) && (string)$submittedGlobal[$key] === '1';
+                    if ($before[$key] !== $after[$key]) {
+                        $changes[$key] = ['old' => $before[$key], 'new' => $after[$key]];
+                        ResellerSettings::saveGlobal($key, $after[$key], (int)$admin['id']);
+                    }
+                }
+                if ($changes) {
+                    $audit = $settingsDb->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (NULL,?,?,?,NOW())');
+                    $audit->execute([(int)$admin['id'], 'reseller.global_settings.updated', json_encode(['admin_username'=>(string)$admin['username'],'admin_id'=>(int)$admin['id'],'timestamp'=>date('Y-m-d H:i:s'),'ip'=>(string)($_SERVER['REMOTE_ADDR']??'Unknown'),'changes'=>$changes], JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);
                 }
                 $settingsDb->commit();
-                r2(getUrl('settings/reseller-permissions'), 's', 'Global reseller permissions saved.');
+                ResellerSettings::invalidate();
+                _log('Admin updated global reseller settings: '.implode(', ',array_keys($changes)));
+                r2(getUrl('settings/reseller-permissions'), 's', 'Global Reseller Settings saved successfully.');
             } catch (Throwable $e) {
                 if ($settingsDb->inTransaction()) $settingsDb->rollBack();
                 ResellerSettings::invalidate();
@@ -1256,9 +1277,10 @@ switch ($action) {
             }
         }
         $ui->assign('reseller_setting_keys', ResellerSettings::keys());
+        $ui->assign('reseller_setting_groups', ResellerSettings::groups());
         $ui->assign('reseller_global_values', ResellerSettings::globalValues());
         $ui->assign('csrf_token', Csrf::generateAndStoreToken());
-        $ui->assign('_title', 'Reseller Permissions');
+        $ui->assign('_title', 'Global Reseller Settings');
         $ui->display('admin/settings/reseller-permissions.tpl');
         break;
 

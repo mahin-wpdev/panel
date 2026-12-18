@@ -60,6 +60,10 @@ class Message
         $query = ORM::for_table('tbl_sms_gateway_devices')->where('is_enabled', 1)->where('owner_type', $sourceType);
         if ($sourceType === 'reseller') {
             if (!$resellerId || $resellerId < 1) return null;
+            try {
+                if (!class_exists('ResellerSettings')) require_once __DIR__ . '/ResellerSettings.php';
+                if (!ResellerSettings::effective($resellerId, 'sms_management')) return null;
+            } catch (Throwable $e) { return null; }
             $query->where('reseller_id', $resellerId);
         } else {
             $query->where_null('reseller_id');
@@ -72,6 +76,10 @@ class Message
         global $config;
         $sourceType = (($context['source_type'] ?? 'admin') === 'reseller') ? 'reseller' : 'admin';
         $resellerId = $sourceType === 'reseller' && !empty($context['reseller_id']) ? (int)$context['reseller_id'] : null;
+        if ($resellerId) {
+            try { if (!class_exists('ResellerSettings')) require_once __DIR__ . '/ResellerSettings.php'; ResellerSettings::assertAllowed($resellerId, 'customer_notification'); }
+            catch (Throwable $e) { self::logMessage('SMS', (string)$phone, (string)$txt, 'Blocked', 'Reseller notification disabled: ' . $e->getMessage(), 'reseller', $resellerId); return ''; }
+        }
         if (empty($txt)) return "";
         if (function_exists('jmapp_replace_placeholder')) $txt = jmapp_replace_placeholder($txt);
         if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
@@ -171,6 +179,10 @@ class Message
         global $config;
         $sourceType = (($context['source_type'] ?? 'admin') === 'reseller') ? 'reseller' : 'admin';
         $resellerId = $sourceType === 'reseller' && !empty($context['reseller_id']) ? (int)$context['reseller_id'] : null;
+        if ($resellerId) {
+            try { if (!class_exists('ResellerSettings')) require_once __DIR__ . '/ResellerSettings.php'; ResellerSettings::assertAllowed($resellerId, 'customer_notification'); }
+            catch (Throwable $e) { self::logMessage('WhatsApp', (string)$phone, (string)$txt, 'Blocked', 'Reseller notification disabled: ' . $e->getMessage(), 'reseller', $resellerId); return ''; }
+        }
         if (empty($txt)) return "";
         if (function_exists('jmapp_replace_placeholder')) $txt = jmapp_replace_placeholder($txt);
         if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
@@ -249,9 +261,18 @@ class Message
         return false;
     }
 
-    public static function sendEmail($to, $subject, $body, $attachmentPath = null)
+    public static function sendEmail($to, $subject, $body, $attachmentPath = null, array $context = [])
     {
         global $config, $PAGES_PATH, $debug_mail;
+        if (($context['source_type'] ?? 'admin') === 'reseller' && !empty($context['reseller_id'])) {
+            try {
+                if (!class_exists('ResellerSettings')) require_once __DIR__ . '/ResellerSettings.php';
+                ResellerSettings::assertAllowed((int)$context['reseller_id'], 'customer_notification');
+            } catch (Throwable $e) {
+                self::logMessage('Email', (string)$to, (string)$body, 'Blocked', 'Reseller notification disabled: ' . $e->getMessage(), 'reseller', (int)$context['reseller_id']);
+                return '';
+            }
+        }
         if (empty($body)) {
             return "";
         }
@@ -404,7 +425,7 @@ class Message
             if ($via == 'sms') {
                 Message::sendSMS($customer['phonenumber'], $msg, self::customerOwnershipContext($customer));
             } else if ($via == 'email') {
-                self::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Internet Plan Reminder"), self::resolveReceivers($msg, self::customerOwnershipContext($customer)));
+                self::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Internet Plan Reminder"), self::resolveReceivers($msg, self::customerOwnershipContext($customer)), null, self::customerOwnershipContext($customer));
             } else if ($via == 'wa') {
                 Message::sendWhatsapp($customer['phonenumber'], $msg, self::customerOwnershipContext($customer));
             }
@@ -426,7 +447,7 @@ class Message
             if ($via == 'sms') {
                 Message::sendSMS($phone, $msg, self::customerOwnershipContext($cust));
             } else if ($via == 'email') {
-                self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Balance Notification"), self::resolveReceivers($msg, self::customerOwnershipContext($cust)));
+                self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Balance Notification"), self::resolveReceivers($msg, self::customerOwnershipContext($cust)), null, self::customerOwnershipContext($cust));
             } else if ($via == 'wa') {
                 Message::sendWhatsapp($phone, $msg, self::customerOwnershipContext($cust));
             }
@@ -485,7 +506,7 @@ class Message
         if ($config['user_notification_payment'] == 'sms') {
             Message::sendSMS($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
         } else if ($config['user_notification_payment'] == 'email') {
-            self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' #' . $trx['invoice'], self::resolveReceivers($textInvoice, self::customerOwnershipContext($cust)));
+            self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' #' . $trx['invoice'], self::resolveReceivers($textInvoice, self::customerOwnershipContext($cust)), null, self::customerOwnershipContext($cust));
         } else if ($config['user_notification_payment'] == 'wa') {
             Message::sendWhatsapp($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
         }
