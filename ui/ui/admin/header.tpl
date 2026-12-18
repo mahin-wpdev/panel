@@ -147,6 +147,7 @@
                     {if $_admin['user_type'] eq 'Agent'}
                     <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'customers'}active{/if}"><a href="{Text::url('reseller/customers')}"><i class="fa fa-users"></i><span>My Customers</span></a></li>
                     <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'customer-add'}active{/if}"><a href="{Text::url('reseller/customer-add')}"><i class="fa fa-user-plus"></i><span>Add Customer</span></a></li>
+                    <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'whatsapp-log'}active{/if}"><a href="{Text::url('reseller/whatsapp-log')}"><i class="fa fa-whatsapp"></i><span>WhatsApp Log</span></a></li>
                     <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'report'}active{/if}"><a href="{Text::url('reseller/report')}"><i class="fa fa-line-chart"></i><span>Earnings &amp; Reports</span></a></li>
                     <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallet','wallet-bkash','wallet-nagad','wallet-rocket']))}active{/if}">
                         <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>

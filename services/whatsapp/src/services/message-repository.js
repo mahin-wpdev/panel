@@ -30,7 +30,8 @@ export class MessageRepository {
       all: db.prepare(`SELECT ${COLS} FROM messages ORDER BY created_at DESC LIMIT ?`),
       status: db.prepare(`SELECT ${COLS} FROM messages WHERE status = ? ORDER BY CASE WHEN status = 'queued' THEN created_at END ASC, created_at DESC LIMIT ?`),
       key: db.prepare(`SELECT ${COLS} FROM messages WHERE api_key_id = ? ORDER BY created_at DESC LIMIT ?`),
-      keyStatus: db.prepare(`SELECT ${COLS} FROM messages WHERE api_key_id = ? AND status = ? ORDER BY CASE WHEN status = 'queued' THEN created_at END ASC, created_at DESC LIMIT ?`)
+      keyStatus: db.prepare(`SELECT ${COLS} FROM messages WHERE api_key_id = ? AND status = ? ORDER BY CASE WHEN status = 'queued' THEN created_at END ASC, created_at DESC LIMIT ?`),
+      owner: db.prepare(`SELECT ${COLS} FROM messages WHERE source_type = 'reseller' AND reseller_id = ? ORDER BY created_at DESC LIMIT ?`)
     }
     this.queuedRows = db.prepare(`SELECT id, recipient, type, payload_json, api_key_id FROM messages WHERE status = 'queued' ORDER BY created_at ASC LIMIT 500`)
     this.countsAll = db.prepare('SELECT status, COUNT(*) AS n FROM messages GROUP BY status')
@@ -45,10 +46,12 @@ export class MessageRepository {
     } catch { return '' }
   }
 
-  list({ status = null, apiKeyId = null, limit = 50 } = {}) {
-    const rows = apiKeyId
-      ? (status ? this.listQ.keyStatus.all(apiKeyId, status, limit) : this.listQ.key.all(apiKeyId, limit))
-      : (status ? this.listQ.status.all(status, limit) : this.listQ.all.all(limit))
+  list({ status = null, apiKeyId = null, limit = 50, ownerResellerId = null } = {}) {
+    const rows = ownerResellerId !== null
+      ? this.listQ.owner.all(ownerResellerId, limit)
+      : apiKeyId
+        ? (status ? this.listQ.keyStatus.all(apiKeyId, status, limit) : this.listQ.key.all(apiKeyId, limit))
+        : (status ? this.listQ.status.all(status, limit) : this.listQ.all.all(limit))
     return rows.map(row => ({
       id: row.id,
       waMessageId: row.wa_message_id,
