@@ -316,6 +316,18 @@ if($action==='templates'){
 }
 if(!$isAdmin)_alert('You do not have permission to access reseller management.','danger','dashboard');
 
+if($action==='queue-monitor'){
+    $qmDb=ORM::get_db();
+    $qmCounts=function(string $sql) use ($qmDb){$rows=[];foreach($qmDb->query($sql)->fetchAll(PDO::FETCH_ASSOC) as $r){$rows[$r['status']]=(int)$r['n'];}return $rows;};
+    $qmRecharge=$qmCounts("SELECT status, COUNT(*) n FROM tbl_recharge_provisioning_outbox GROUP BY status");
+    $qmSms=$qmCounts("SELECT status, COUNT(*) n FROM tbl_sms_gateway_outbox GROUP BY status");
+    $qmInbox=$qmCounts("SELECT payment_status status, COUNT(*) n FROM tbl_sms_gateway_inbox GROUP BY payment_status");
+    $qmExpiry=$qmCounts("SELECT status, COUNT(*) n FROM tbl_reseller_expiry_extension_operations GROUP BY status");
+    $qmReview=$qmDb->query("SELECT operation_key, customer_id, status, last_error, updated_at FROM tbl_recharge_provisioning_outbox WHERE status IN ('manual_review','provisioning','provisioned') ORDER BY updated_at DESC LIMIT 25")->fetchAll(PDO::FETCH_ASSOC);
+    $ui->assign('is_reseller_view',false);
+    $ui->assign('qm_recharge',$qmRecharge);$ui->assign('qm_sms',$qmSms);$ui->assign('qm_inbox',$qmInbox);$ui->assign('qm_expiry',$qmExpiry);$ui->assign('qm_review',$qmReview);
+    $ui->display('admin/reseller/queue-monitor.tpl');return;
+}
 if($action==='templates'){
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/templates'),'e','Invalid or expired request token');

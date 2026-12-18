@@ -18,13 +18,13 @@ The server authenticates the device token and installation ID, then resolves Adm
 ## GET outbox
 Path: /outbox?device_id=01&limit=20
 
-Response messages contain id, to and message. The server leases each item to one device for three minutes. Queued messages and expired leases are returned. Confirmed failed messages are eligible after a ten-minute cooldown while attempts are below five.
+Response messages contain id, to and message. The server leases each item to one device for three minutes. Queued messages and expired leases are returned. Failed messages are eligible for retry on a later handshake; uncertain send outcomes are moved to manual_review and require operator reconciliation.
 
 ## POST status
 Path: /outbox/{id}/status
 
 Request JSON: {"device_id":"01","status":"submitted_to_sim"}.
-Allowed statuses: submitted_to_sim, sent, failed. submitted_to_sim means Android accepted the send request; it is not a delivery receipt.
+Allowed statuses: submitted_to_sim, sent, failed, manual_review. submitted_to_sim means Android accepted the send request; it is not a delivery receipt. Confirmed failures can be retried; uncertain outcomes require manual review.
 
 ## Security
 - Device tokens are hashed at rest.
@@ -32,3 +32,7 @@ Allowed statuses: submitted_to_sim, sent, failed. submitted_to_sim means Android
 - Installation ID is bound to the registered device on first request; mismatched installations are rejected.
 - No PHPNuxBill admin credentials or reseller IDs are embedded in the APK.
 - API requires HTTPS; app validates system trust, pins server SPKI and retains hostname verification.
+
+### Shared WhatsApp Gateway ownership
+
+JM Broadband Admin and all Resellers share one central WhatsApp Gateway instance and one linked WhatsApp account/session. The PHPNuxBill server may send `source_type` (`admin` or `reseller`) and `reseller_id` with `/api/send-message`; reseller attribution is accepted only for privileged Admin API keys, requires a positive reseller ID, and is stored with the Gateway message record. Ordinary API keys cannot set reseller ownership. The connected WhatsApp number is global and is not provisioned per reseller.

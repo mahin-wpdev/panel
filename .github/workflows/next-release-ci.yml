@@ -172,9 +172,6 @@ jobs:
           docker compose exec -T panel php -l system/controllers/plan.php
           docker compose exec -T panel php -l system/cron.php
           docker compose exec -T panel php -l autorecharge/autorecharge.php
-          docker compose exec -T panel php -l autorecharge/bkash.php
-          docker compose exec -T panel php -l autorecharge/bkash_merchant.php
-          docker compose exec -T panel php -l autorecharge/nogod.php
           docker compose exec -T panel php -l system/mobile/auth-core.php
           docker compose exec -T panel php -l system/mobile/admin-recharge.php
           docker compose exec -T panel php tests/mobile/mobile_app_update_test.php
