@@ -98,7 +98,7 @@ EOT;
             }
 
             if ($via == 'wa' || $via == 'both') {
-                $waSent = Message::sendWhatsapp($c['phonenumber'], $message);
+                $waSent = Message::sendWhatsapp($c['phonenumber'], $message, Message::customerOwnershipContext($c));
             }
 
             if (isset($smsSent) || isset($waSent)) {
@@ -444,11 +444,11 @@ EOT;
                             $messageSent = Message::sendWhatsapp($customer['phonenumber'], $currentMessage, Message::customerOwnershipContext($customer));
                         }
                         if (!$messageSent && ($via === 'inbox' || $via === 'all')) {
-                            Message::addToInbox($customer['id'], $subject, $currentMessage, $form);
+                            Message::addToInbox($customer['id'], $subject, Message::resolveReceivers($currentMessage, Message::customerOwnershipContext($customer)), $form);
                             $messageSent = true;
                         }
                         if (!$messageSent && ($via === 'email' || $via === 'all')) {
-                            $messageSent = Message::sendEmail($customer['email'], $subject, $currentMessage);
+                            $messageSent = Message::sendEmail($customer['email'], $subject, Message::resolveReceivers($currentMessage, Message::customerOwnershipContext($customer)));
                         }
                     } catch (Throwable $e) {
                         $messageSent = false;

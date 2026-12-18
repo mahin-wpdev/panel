@@ -10,11 +10,11 @@ $cases = [
 ];
 foreach ($cases as [$result, $expected]) {
     if (autorecharge_response_code($result) !== $expected) {
-        throw new RuntimeException('Unexpected HTTP response code for webhook result.');
+        throw new RuntimeException('Unexpected HTTP response code for API payment-ingest result.');
     }
 }
 if (autorecharge_exception_response_code(new RuntimeException('Invalid Nagad SMS format')) !== 400 ||
     autorecharge_exception_response_code(new RuntimeException('Database connection lost')) !== 500) {
     throw new RuntimeException('Malformed payload and server failures must have distinct response codes.');
 }
-echo "PASS: webhook success, retry, review, and failure response codes\n";
+echo "PASS: API payment-ingest success, retry, review, and failure response codes\n";

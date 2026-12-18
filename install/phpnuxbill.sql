@@ -350,7 +350,10 @@ CREATE TABLE tbl_message_logs (
     `message_content` TEXT,
     `status` VARCHAR(50),
     `error_message` TEXT,
-    `sent_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    `source_type` ENUM('admin','reseller') NOT NULL DEFAULT 'admin',
+    `reseller_id` INT UNSIGNED NULL,
+    `sent_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    KEY `idx_message_logs_owner` (`source_type`,`reseller_id`,`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 ALTER TABLE `rad_acct`

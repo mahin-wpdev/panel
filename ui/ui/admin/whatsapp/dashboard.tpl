@@ -38,10 +38,10 @@
 <div class="box">
   <div class="box-header with-border"><h3 class="box-title">Recent delivery queue</h3></div>
   <div class="box-body table-responsive">
-    <table class="table table-striped table-condensed"><thead><tr><th>ID</th><th>Recipient</th><th>Type</th><th>Status</th><th>Created</th><th>Error</th></tr></thead><tbody>
+    <table class="table table-striped table-condensed"><thead><tr><th>ID</th><th>Recipient</th><th>Owner</th><th>Type</th><th>Status</th><th>Created</th><th>Error</th></tr></thead><tbody>
     {foreach $wa_messages as $m}
-      <tr><td>{$m.id|escape}</td><td>{$m.recipient|escape}</td><td>{$m.type|escape}</td><td>{$m.status|escape}</td><td>{$m.createdAt|escape}</td><td>{$m.error|default:''|escape}</td></tr>
-    {foreachelse}<tr><td colspan="6" class="text-muted text-center">No messages yet.</td></tr>{/foreach}
+      <tr><td>{$m.id|escape}</td><td>{$m.recipient|escape}</td><td>{if $m.sourceType === 'reseller'}Reseller #{$m.resellerId|escape}{else}Admin{/if}</td><td>{$m.type|escape}</td><td>{$m.status|escape}</td><td>{$m.createdAt|escape}</td><td>{$m.error|default:''|escape}</td></tr>
+    {foreachelse}<tr><td colspan="7" class="text-muted text-center">No messages yet.</td></tr>{/foreach}
     </tbody></table>
   </div>
 </div>

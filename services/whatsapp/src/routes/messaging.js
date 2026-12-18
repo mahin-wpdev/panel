@@ -22,7 +22,13 @@ const boolFromForm = z.preprocess(value => {
 
 const textSchema = z.object({
   to: recipient,
-  message: z.string().trim().min(1).max(4096)
+  message: z.string().trim().min(1).max(4096),
+  source_type: z.enum(['admin', 'reseller']).optional().default('admin'),
+  reseller_id: z.coerce.number().int().positive().optional().nullable()
+}).superRefine((value, ctx) => {
+  if (value.source_type === 'reseller' && !value.reseller_id) {
+    ctx.addIssue({ code: 'custom', path: ['reseller_id'], message: 'reseller_id is required for reseller messages' })
+  }
 })
 
 const imageSchema = z.object({
@@ -63,12 +69,17 @@ export const createMessagingRouter = (service, cfg) => {
 
   router.post('/send-message', validate(textSchema), asyncHandler(async (req, res) => {
     const { to, message } = req.body
+    // Ownership metadata is accepted only from the panel's privileged server-side API key.
+    const sourceType = req.apiKey.role === 'admin' ? req.body.source_type : 'admin'
+    const resellerId = sourceType === 'reseller' ? req.body.reseller_id : null
     const result = await service.send({
       to,
       type: 'text',
       content: { text: message },
       payload: { text: message },
-      apiKeyId: req.apiKey.id
+      apiKeyId: req.apiKey.id,
+      sourceType,
+      resellerId: sourceType === 'reseller' ? resellerId : null
     })
     ok(res, result, 201)
   }))
