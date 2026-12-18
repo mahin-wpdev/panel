@@ -109,24 +109,39 @@ if($action==='templates'){
                     ResellerSettings::audit($rid,(int)$admin['id'],'reseller','sms_gateway','test_sms_requested',null,['result'=>'accepted']);
                     r2(getUrl('reseller/settings&section=sms_gateway'),'s','Test SMS accepted by the configured gateway. Check the device queue/delivery status.');
                 }
+                if(_post('create_android_device')==='1'){
+                    if(!ResellerSettings::canEdit($rid,'android_device'))throw new RuntimeException('Android Device settings are read-only or disabled.');
+                    $label=trim((string)_post('new_device_label'));$rawId=trim((string)_post('new_device_id'));
+                    if($label===''||mb_strlen($label)>120)throw new InvalidArgumentException('Enter a device name (maximum 120 characters).');
+                    if($rawId==='')$rawId='JM-'.strtoupper(bin2hex(random_bytes(6)));
+                    if(!preg_match('/^[A-Za-z0-9._:-]{8,64}$/D',$rawId))throw new InvalidArgumentException('Device ID must be 8-64 characters.');
+                    if(ORM::for_table('tbl_sms_gateway_devices')->where('device_id',$rawId)->find_one())throw new RuntimeException('That device ID already exists.');
+                    $token=rtrim(strtr(base64_encode(random_bytes(32)),'+/','-_'),'=');
+                    $device=ORM::for_table('tbl_sms_gateway_devices')->create();
+                    $device->device_id=$rawId;$device->label=$label;$device->owner_type='reseller';$device->reseller_id=$rid;$device->installation_id=null;$device->is_enabled=1;$device->token_hash=hash('sha256',$token);$device->save();
+                    $_SESSION['reseller_sms_issued_credential']=['device_id'=>$rawId,'token'=>$token];
+                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','android_device','device_created',['device_id'=>$rawId],['label'=>$label,'credential'=>'issued']);
+                    _log('Reseller #'.$rid.' created Android SMS device '.$rawId);
+                    r2(getUrl('reseller/settings&section=android_device'),'s','Android device created. Copy the token now; it is shown only once.');
+                }
                 if(_post('device_action')!==''){
                     if(!in_array((string)_post('device_action'),['enable','disable'],true))throw new RuntimeException('Invalid device action.');
-                    if(!ResellerSettings::canEdit($rid,'sms_gateway'))throw new RuntimeException('SMS Gateway settings are read-only or disabled.');
+                    if(!ResellerSettings::canEdit($rid,'android_device'))throw new RuntimeException('Android Device settings are read-only or disabled.');
                     $device=ORM::for_table('tbl_sms_gateway_devices')->where('id',(int)_post('device_id'))->where('owner_type','reseller')->where('reseller_id',$rid)->find_one();
                     if(!$device)throw new RuntimeException('This SMS gateway device is not assigned to your reseller account.');
                     $before=(int)$device['is_enabled'];$enabled=_post('device_action')==='enable'?1:0;$device->is_enabled=$enabled;$device->save();
                     ResellerSettings::audit($rid,(int)$admin['id'],'reseller','sms_gateway','device_'.($enabled?'enabled':'disabled'),['is_enabled'=>$before],['is_enabled'=>$enabled]);
-                    r2(getUrl('reseller/settings&section=sms_gateway'),'s','SMS gateway device status updated.');
+                    r2(getUrl('reseller/settings&section=android_device'),'s','Android device status updated.');
                 }
                 if(_post('rotate_device_id')!==''){
-                    if(!ResellerSettings::canEdit($rid,'sms_gateway'))throw new RuntimeException('SMS Gateway settings are read-only or disabled.');
+                    if(!ResellerSettings::canEdit($rid,'android_device'))throw new RuntimeException('Android Device settings are read-only or disabled.');
                     $device=ORM::for_table('tbl_sms_gateway_devices')->where('id',(int)_post('rotate_device_id'))->where('owner_type','reseller')->where('reseller_id',$rid)->find_one();
                     if(!$device)throw new RuntimeException('This SMS gateway device is not assigned to your reseller account.');
                     $token=rtrim(strtr(base64_encode(random_bytes(32)),'+/','-_'),'=');$device->token_hash=hash('sha256',$token);$device->save();
                     $_SESSION['reseller_sms_issued_credential']=['device_id'=>(string)$device['device_id'],'token'=>$token];
                     ResellerSettings::audit($rid,(int)$admin['id'],'reseller','sms_gateway','credential_rotated',['device_id'=>(string)$device['device_id']],['credential'=>'rotated']);
                     _log('Reseller #'.$rid.' rotated own Android SMS gateway credential for device '.(string)$device['device_id']);
-                    r2(getUrl('reseller/settings&section=sms_gateway'),'s','New device credential issued. Copy the token now; it is shown only once.');
+                    r2(getUrl('reseller/settings&section=android_device'),'s','New device credential issued. Copy the token now; it is shown only once.');
                 }
                 $settingsAction=(string)_post('settings_action');
                 if($settingsAction==='profile'){

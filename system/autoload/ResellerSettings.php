@@ -4,7 +4,7 @@ class ResellerSettings
 {
     public static function sections(): array
     {
-        return ['profile'=>'Profile','payment'=>'Payment','sms_gateway'=>'SMS Gateway','notifications'=>'Notifications','customer_defaults'=>'Customer Defaults','security'=>'Security','activity_log'=>'Activity Log'];
+        return ['profile'=>'Profile','payment'=>'Payment','sms_gateway'=>'SMS Gateway','android_device'=>'Android Device','notifications'=>'Notifications','customer_defaults'=>'Customer Defaults','security'=>'Security','activity_log'=>'Activity Log'];
     }
     public static function policy(int $rid, string $section): string
     {
