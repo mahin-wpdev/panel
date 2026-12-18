@@ -189,14 +189,17 @@ final class ResellerSettings
     public static function saveGlobal(string $key, bool $enabled, int $updatedBy): void
     {
         self::definition($key);
+        if(!class_exists('ResellerAudit'))require_once __DIR__.'/ResellerAudit.php';if(!ResellerAudit::schemaReady())throw new RuntimeException('Reseller audit migration is required before changing permissions.');$db=ORM::get_db();$old=$db->prepare('SELECT enabled FROM tbl_reseller_global_settings WHERE setting_key=?');$old->execute([$key]);$previous=$old->fetchColumn();
         $query = ORM::get_db()->prepare('INSERT INTO tbl_reseller_global_settings (setting_key, enabled, updated_by, updated_at) VALUES (?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), updated_by = VALUES(updated_by), updated_at = NOW()');
         $query->execute([$key, $enabled ? 1 : 0, $updatedBy]);
+        ResellerAudit::record('permission.global_setting_changed',0,['setting'=>$key,'enabled'=>$previous===false?null:(bool)$previous],['setting'=>$key,'enabled'=>$enabled]);
         self::invalidate();
     }
 
     public static function saveOverride(int $resellerId, string $key, ?bool $enabled, int $updatedBy): void
     {
         self::definition($key);
+        if(!class_exists('ResellerAudit'))require_once __DIR__.'/ResellerAudit.php';if(!ResellerAudit::schemaReady())throw new RuntimeException('Reseller audit migration is required before changing permissions.');$db=ORM::get_db();$old=$db->prepare('SELECT enabled FROM tbl_reseller_setting_overrides WHERE reseller_id=? AND setting_key=?');$old->execute([$resellerId,$key]);$previous=$old->fetchColumn();
         if ($resellerId <= 0) {
             throw new InvalidArgumentException('A valid reseller is required for a setting override.');
         }
@@ -207,6 +210,7 @@ final class ResellerSettings
             $query = ORM::get_db()->prepare('INSERT INTO tbl_reseller_setting_overrides (reseller_id, setting_key, enabled, updated_by, updated_at) VALUES (?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), updated_by = VALUES(updated_by), updated_at = NOW()');
             $query->execute([$resellerId, $key, $enabled ? 1 : 0, $updatedBy]);
         }
+        ResellerAudit::record('permission.reseller_override_changed',$resellerId,['setting'=>$key,'enabled'=>$previous===false?null:(bool)$previous],['setting'=>$key,'enabled'=>$enabled]);
         self::invalidate();
     }
 

@@ -179,6 +179,7 @@
                                 <li><a href="{Text::url('reseller/earnings')}"><i class="fa fa-line-chart"></i> Earnings</a></li>
                                 <li><a href="{Text::url('reseller/settlements')}"><i class="fa fa-money"></i> Settlements</a></li>
                                 <li><a href="{Text::url('reseller/activity')}"><i class="fa fa-history"></i> Activity Logs</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'audit'}active{/if}"><a href="{Text::url('reseller/audit')}"><i class="fa fa-shield"></i> Audit Dashboard</a></li>
                             </ul>
                         </li>
                         <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallets','wallet-bkash','wallet-nagad','wallet-rocket','payment-review']))}active{/if}">

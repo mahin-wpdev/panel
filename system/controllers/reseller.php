@@ -9,7 +9,9 @@ require_once __DIR__.'/../autoload/ProfitSummary.php';
 require_once __DIR__.'/../autoload/ResellerAccounting.php';
 require_once __DIR__.'/../autoload/ResellerSettings.php';
 require_once __DIR__.'/../autoload/ResellerSecurity.php';
+require_once __DIR__.'/../autoload/ResellerAudit.php';
 _admin();
+$GLOBALS['admin']=$admin;
 
 /** Resolve the configured/fallback driver path without invoking a helper that persists inferred device values. */
 function reseller_readonly_device_class($plan): string
@@ -226,26 +228,38 @@ $ui->assign('_title',$isReseller?'Reseller Dashboard':'Reseller Management');
 $ui->assign('_system_menu','reseller');
 $ui->assign('_admin',$admin);
 $action=$routes[1] ?? 'list';
+if($action==='audit'){
+    if(!$isAdmin){http_response_code(403);r2(getUrl('reseller'),'e','Only Admin and SuperAdmin may view the reseller audit trail.');}
+    if(!ResellerAudit::schemaReady())r2(getUrl('reseller'),'e','Reseller audit migration is required before opening the Audit Dashboard.');
+    $filters=['search'=>trim((string)_req('search','')),'action'=>trim((string)_req('event','')),'actor'=>trim((string)_req('actor','')),'reseller_id'=>(int)_req('reseller_id',0),'from'=>trim((string)_req('from','')),'to'=>trim((string)_req('to',''))];
+    foreach(['from','to'] as $field)if($filters[$field]!==''){$d=DateTime::createFromFormat('!Y-m-d',$filters[$field]);if(!$d||$d->format('Y-m-d')!==$filters[$field])r2(getUrl('reseller/audit'),'e','Invalid audit date filter.');}
+    if($filters['from']!==''&&$filters['to']!==''&&$filters['from']>$filters['to'])r2(getUrl('reseller/audit'),'e','Audit start date cannot be after end date.');
+    $where=[];$params=[];if($filters['search']!==''){$like='%'.$filters['search'].'%';$where[]='(a.action LIKE ? OR a.actor_username LIKE ? OR a.ip_address LIKE ? OR a.previous_value LIKE ? OR a.new_value LIKE ? OR a.meta LIKE ?)';array_push($params,$like,$like,$like,$like,$like,$like);}if($filters['action']!==''){$where[]='a.action LIKE ?';$params[]='%'.$filters['action'].'%';}if($filters['actor']!==''){$where[]='a.actor_username LIKE ?';$params[]='%'.$filters['actor'].'%';}if($filters['reseller_id']>0){$where[]='a.reseller_id=?';$params[]=$filters['reseller_id'];}if($filters['from']!==''){$where[]='a.created_at>=?';$params[]=$filters['from'].' 00:00:00';}if($filters['to']!==''){$where[]='a.created_at<=?';$params[]=$filters['to'].' 23:59:59';}
+    $sql='SELECT a.*,r.name reseller_name,u.username reseller_username FROM tbl_reseller_audit_trail a LEFT JOIN tbl_resellers r ON r.id=a.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id'.($where?' WHERE '.implode(' AND ',$where):'').' ORDER BY a.id DESC LIMIT 500';$q=ORM::get_db()->prepare($sql);$q->execute($params);$auditRows=$q->fetchAll(PDO::FETCH_ASSOC);
+    $ui->assign('audit_rows',$auditRows);$ui->assign('audit_filters',$filters);$ui->assign('audit_resellers',ORM::for_table('tbl_resellers')->order_by_asc('name')->find_array());$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/audit.tpl');return;
+}
 if(in_array($action,['payment-review','payment-approve','payment-reject','payment-reverse'],true)){
+    if(in_array($action,['payment-approve','payment-reject','payment-reverse'],true)&&!ResellerAudit::schemaReady())r2(getUrl('reseller/payment-review'),'e','Reseller audit migration is required before processing payments.');
     if(!$isAdmin)_alert('Unified Admin Payment Management is restricted to Admin and SuperAdmin.','danger','dashboard');
     require_once __DIR__.'/../autoload/AdminPaymentManagement.php';
     if($action==='payment-approve'){
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_payment_action')!=='1')r2(getUrl('reseller/payment-review'),'e','Invalid request or missing Admin confirmation.');
-        try{$result=AdminPaymentManagement::approve((string)_post('source_type'),(int)_post('source_id'),[
+        try{$sourceType=(string)_post('source_type');$sourceId=(int)_post('source_id');$beforePayment=ResellerAudit::paymentSnapshot($sourceType,$sourceId);$result=AdminPaymentManagement::approve($sourceType,$sourceId,[
             'gateway'=>(string)_post('gateway'),'transaction_id'=>(string)_post('transaction_id'),'sender_number'=>(string)_post('sender_number'),
             'amount'=>(string)_post('amount'),'reference'=>(string)_post('reference'),'reason'=>(string)_post('reason')],(int)$admin['id']);
+            $afterPayment=ResellerAudit::paymentSnapshot($sourceType,$sourceId);ResellerAudit::record('payment.approved',(int)($afterPayment['reseller_id']??$beforePayment['reseller_id']??0),$beforePayment,$afterPayment,['source_type'=>$sourceType,'source_id'=>$sourceId]);
             _log('Admin payment verification source '.(string)_post('source_type').' #'.(int)_post('source_id').' by Admin #'.$admin['id']);
             r2(getUrl('reseller/payment-review'),'s',!empty($result['duplicate'])?'Payment was already processed.':'Payment verified and approved.');
         }catch(Throwable $e){r2(getUrl('reseller/payment-review'),'e',$e->getMessage());}
     }
     if($action==='payment-reject'){
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_payment_reject')!=='1')r2(getUrl('reseller/payment-review'),'e','Invalid request or missing Admin confirmation.');
-        try{AdminPaymentManagement::reject((string)_post('source_type'),(int)_post('source_id'),(int)$admin['id'],(string)_post('reason'));_log('Admin rejected payment '.(string)_post('source_type').' #'.(int)_post('source_id'));r2(getUrl('reseller/payment-review'),'s','Payment rejected. Original financial history was preserved.');}
+        try{$sourceType=(string)_post('source_type');$sourceId=(int)_post('source_id');$beforePayment=ResellerAudit::paymentSnapshot($sourceType,$sourceId);AdminPaymentManagement::reject($sourceType,$sourceId,(int)$admin['id'],(string)_post('reason'));$afterPayment=ResellerAudit::paymentSnapshot($sourceType,$sourceId);ResellerAudit::record('payment.rejected',(int)($afterPayment['reseller_id']??$beforePayment['reseller_id']??0),$beforePayment,$afterPayment,['source_type'=>$sourceType,'source_id'=>$sourceId,'reason'=>(string)_post('reason')]);_log('Admin rejected payment '.(string)_post('source_type').' #'.(int)_post('source_id'));r2(getUrl('reseller/payment-review'),'s','Payment rejected. Original financial history was preserved.');}
         catch(Throwable $e){r2(getUrl('reseller/payment-review'),'e',$e->getMessage());}
     }
     if($action==='payment-reverse'){
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_payment_reversal')!=='1')r2(getUrl('reseller/payment-review'),'e','Invalid request or missing Admin reversal confirmation.');
-        try{$result=AdminPaymentManagement::reverse((string)_post('source_type'),(int)_post('source_id'),(int)$admin['id'],(string)_post('reason'),(string)_post('operation_key'));_log('Admin payment reversal '.(string)_post('source_type').' #'.(int)_post('source_id').' by Admin #'.$admin['id']);r2(getUrl('reseller/payment-review'),'s',!empty($result['duplicate'])?'This payment was already reversed.':'Payment reversal adjustment recorded; original payment retained.');}
+        try{$sourceType=(string)_post('source_type');$sourceId=(int)_post('source_id');$beforePayment=ResellerAudit::paymentSnapshot($sourceType,$sourceId);$result=AdminPaymentManagement::reverse($sourceType,$sourceId,(int)$admin['id'],(string)_post('reason'),(string)_post('operation_key'));if(empty($result['duplicate']))ResellerAudit::record('payment.reversed',(int)($beforePayment['reseller_id']??0),$beforePayment,['reversed'=>true,'adjustment_id'=>$result['adjustment_id']??null],['source_type'=>$sourceType,'source_id'=>$sourceId,'reason'=>(string)_post('reason')]);_log('Admin payment reversal '.(string)_post('source_type').' #'.(int)_post('source_id').' by Admin #'.$admin['id']);r2(getUrl('reseller/payment-review'),'s',!empty($result['duplicate'])?'This payment was already reversed.':'Payment reversal adjustment recorded; original payment retained.');}
         catch(Throwable $e){r2(getUrl('reseller/payment-review'),'e',$e->getMessage());}
     }
     $filters=['from'=>(string)_req('from',''),'to'=>(string)_req('to',''),'reseller_id'=>(int)_req('reseller_id',0),'payment_type'=>(string)_req('payment_type','all'),'search'=>(string)_req('search','')];
@@ -300,6 +314,7 @@ if($isReseller){
         $profile->customer_prefix=preg_replace('/[^a-z0-9_-]/i','',strtolower($profile['reseller_code']));
     }
     if($action==='security'){
+        if($_SERVER['REQUEST_METHOD']==='POST'&&!ResellerAudit::schemaReady())r2(getUrl('reseller/security'),'e','Reseller audit migration is required before changing security settings.');
         if(!ResellerSecurity::schemaReady())r2(getUrl('reseller'),'e','Reseller security database migration is required before using Account Security.');
         $rid=(int)$profile['id'];$uid=(int)$admin['id'];$security=ResellerSecurity::config($rid);
         $selfAllowed=ResellerSettings::effective($rid,'two_fa_security') && (int)$security['allow_self_service']===1 && $security['two_fa_policy']==='optional';
@@ -513,12 +528,15 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         r2($statusViewUrl,'s','Customer activated. Service resumes only after an Admin-assigned package is applied.');
     }
     if($action==='customer-archive'){
+        if(!ResellerAudit::schemaReady())r2(getUrl('reseller/customers'),'e','Reseller audit migration is required before deleting customers.');
+        $customerBefore=ResellerAudit::snapshot('tbl_customers','id',$statusCustomerId,['id','username','fullname','status','approval_status','balance','reseller_id','archived_at']);
         try{ResellerSettings::assertAllowed((int)$profile['id'],'customer_delete');}catch(Throwable $e){r2($statusViewUrl,'e',$e->getMessage());}
         if($statusActiveRecharge)r2($statusViewUrl,'e','Suspend the customer before archiving.');
         if(round((float)$statusCustomer['balance'],2)!==0.0)r2($statusViewUrl,'e','Customer wallet balance must be zero before archiving.');
         $openInvoices=ORM::for_table('tbl_transactions')->where('username',$statusCustomer['username'])->where_in('status',['Unpaid','Pending','unpaid','pending'])->count();
         if($openInvoices>0)r2($statusViewUrl,'e','Customer has unpaid or pending invoices. Resolve them before archiving.');
         $statusCustomer->status='Inactive';$statusCustomer->archived_at=date('Y-m-d H:i:s');$statusCustomer->save();
+        ResellerAudit::record('customer.deleted',(int)$profile['id'],$customerBefore,ResellerAudit::snapshot('tbl_customers','id',$statusCustomerId,['id','username','fullname','status','approval_status','balance','reseller_id','archived_at']),['customer_id'=>$statusCustomerId]);
         _log('Reseller #'.$profile['id'].' archived customer #'.$statusCustomerId);
         r2(getUrl('reseller/customers'),'s','Customer archived. An Admin can restore it.');
     }
@@ -806,50 +824,58 @@ if($action==='wallet-sms-senders'){
     r2(getUrl('reseller/wallets'),'s','SMS sender allowlists saved. Empty sender list means automatic credit is disabled for that gateway.');
 }
 if($action==='wallet-commission-settings'){
+    if(!ResellerAudit::schemaReady())r2(getUrl('reseller/wallets'),'e','Reseller audit migration is required before changing commission settings.');
     if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can change commission settings.');
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
     if((string)_post('confirm_commission_settings')!=='1')r2(getUrl('reseller/wallets'),'e','Confirm the commission setting change.');
-    try{ResellerCommission::setEnabled((string)_post('commission_enabled')==='1',(int)$admin['id']);_log('Reseller wallet top-up commission '.((string)_post('commission_enabled')==='1'?'enabled':'disabled').' by Admin #'.$admin['id']);r2(getUrl('reseller/wallets'),'s','Reseller wallet top-up commission setting saved.');}
+    try{$beforeEnabled=ResellerCommission::enabled();$newEnabled=(string)_post('commission_enabled')==='1';ResellerCommission::setEnabled($newEnabled,(int)$admin['id']);ResellerAudit::record('commission.global_setting_changed',0,['enabled'=>$beforeEnabled],['enabled'=>$newEnabled]);_log('Reseller wallet top-up commission '.((string)_post('commission_enabled')==='1'?'enabled':'disabled').' by Admin #'.$admin['id']);r2(getUrl('reseller/wallets'),'s','Reseller wallet top-up commission setting saved.');}
     catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
 }
 if($action==='wallet-commission-adjust'){
+    if(!ResellerAudit::schemaReady())r2(getUrl('reseller/wallets'),'e','Reseller audit migration is required before adjusting commission.');
     if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can adjust reseller commission.');
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
     if((string)_post('confirm_commission_adjustment')!=='1')r2(getUrl('reseller/wallets'),'e','Confirm this commission adjustment.');
-    try{$result=ResellerCommission::adjust((int)_post('reseller_id'),trim((string)_post('amount')),(int)$admin['id'],trim((string)_post('note')),(string)_post('operation_key'));_log('Reseller commission adjustment #'.(int)_post('reseller_id').' '.$result['amount'].' by Admin #'.$admin['id']);r2(getUrl('reseller/wallets'),'s',!empty($result['duplicate'])?'Commission adjustment was already recorded.':'Commission adjustment recorded in the canonical profit ledger.');}
+    try{$rid=(int)_post('reseller_id');$beforeCommission=ResellerAudit::commissionSnapshot($rid);$result=ResellerCommission::adjust($rid,trim((string)_post('amount')),(int)$admin['id'],trim((string)_post('note')),(string)_post('operation_key'));$afterCommission=ResellerAudit::commissionSnapshot($rid);if(empty($result['duplicate']))ResellerAudit::record('commission.adjusted',$rid,$beforeCommission,$afterCommission,['amount'=>$result['amount']??(string)_post('amount'),'note'=>(string)_post('note')]);_log('Reseller commission adjustment #'.(int)_post('reseller_id').' '.$result['amount'].' by Admin #'.$admin['id']);r2(getUrl('reseller/wallets'),'s',!empty($result['duplicate'])?'Commission adjustment was already recorded.':'Commission adjustment recorded in the canonical profit ledger.');}
     catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
 }
 if($action==='wallet-adjust'){
+    if(!ResellerAudit::schemaReady())r2(getUrl('reseller/wallets'),'e','Reseller audit migration is required before wallet operations.');
     if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can manage reseller wallets.');
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
     if((string)_post('confirm_financial_action')!=='1')r2(getUrl('reseller/wallets'),'e','Confirm this financial operation before submitting.');
     $rid=(int)_post('reseller_id');$amount=trim((string)_post('amount'));$operation=(string)_post('operation');$note=trim((string)_post('note'));$operationKey=(string)_post('operation_key');
     if($note==='')r2(getUrl('reseller/wallets'),'e','A reason/reference note is required for every manual wallet operation.');
     try{
+        $beforeWallet=ResellerAudit::snapshot('tbl_reseller_wallets','reseller_id',$rid,['reseller_id','balance','reserved_balance','status']);
         if($operation==='credit')$result=ResellerWallet::adminCredit($rid,$amount,(int)$admin['id'],$note,$operationKey);
         elseif($operation==='debit')$result=ResellerWallet::adminDebit($rid,$amount,(int)$admin['id'],$note,$operationKey);
         elseif($operation==='adjustment')$result=ResellerWallet::adminAdjust($rid,$amount,(int)$admin['id'],$note,$operationKey);
         else throw new RuntimeException('Choose a valid wallet operation.');
+        $afterWallet=ResellerAudit::snapshot('tbl_reseller_wallets','reseller_id',$rid,['reseller_id','balance','reserved_balance','status']);if(empty($result['duplicate']))ResellerAudit::record('wallet.'.($operation==='adjustment'?'adjustment':($operation==='debit'?'debit':'credit')),$rid,$beforeWallet,$afterWallet,['note'=>$note,'operation'=>$operation]);
         _log('Reseller wallet '.$operation.' #'.$rid.' amount '.$amount.' by admin #'.$admin['id']);
         $message=!empty($result['duplicate'])?'This wallet request was already processed. Current balance: '.number_format((float)$result['balance'],2):'Wallet '.$operation.' completed. Current balance: '.number_format((float)$result['balance'],2);
         r2(getUrl('reseller/wallets'),'s',$message);
     }catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
 }
 if($action==='wallet-status'){
+    if(!ResellerAudit::schemaReady())r2(getUrl('reseller/wallets'),'e','Reseller audit migration is required before changing wallet status.');
     if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can freeze reseller wallets.');
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
     if((string)_post('confirm_wallet_status')!=='1')r2(getUrl('reseller/wallets'),'e','Confirm the wallet freeze/unfreeze action.');
     $rid=(int)_post('reseller_id');$status=(string)_post('status');$note=trim((string)_post('note'));if($note==='')r2(getUrl('reseller/wallets'),'e','A reason is required to freeze or unfreeze a wallet.');
-    try{$result=ResellerWallet::adminSetWalletStatus($rid,$status,(int)$admin['id'],$note);r2(getUrl('reseller/wallets'),'s',!empty($result['duplicate'])?'Wallet already has this status.':'Wallet status updated: '.$status.'.');}
+    try{$beforeStatus=ResellerAudit::snapshot('tbl_reseller_wallets','reseller_id',$rid,['reseller_id','balance','reserved_balance','status']);$result=ResellerWallet::adminSetWalletStatus($rid,$status,(int)$admin['id'],$note);$afterStatus=ResellerAudit::snapshot('tbl_reseller_wallets','reseller_id',$rid,['reseller_id','balance','reserved_balance','status']);if(empty($result['duplicate']))ResellerAudit::record('wallet.status_changed',$rid,$beforeStatus,$afterStatus,['note'=>$note]);r2(getUrl('reseller/wallets'),'s',!empty($result['duplicate'])?'Wallet already has this status.':'Wallet status updated: '.$status.'.');}
     catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
 }
 if($action==='wallet-bonus'){
+    if(!ResellerAudit::schemaReady())r2(getUrl('reseller/wallets'),'e','Reseller audit migration is required before changing commission rates.');
     if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can change reseller commission rates.');
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
     $rid=(int)_post('reseller_id');$rate=(float)_post('topup_bonus_percent');
     if($rate<0||$rate>100)r2(getUrl('reseller/wallets'),'e','Bonus rate must be between 0 and 100.');
-    $record=ORM::for_table('tbl_resellers')->find_one($rid);if(!$record)r2(getUrl('reseller/wallets'),'e','Reseller not found.');
+    $record=ORM::for_table('tbl_resellers')->find_one($rid);if(!$record)r2(getUrl('reseller/wallets'),'e','Reseller not found.');$beforeRate=['topup_bonus_percent'=>$record['topup_bonus_percent']];
     $record->topup_bonus_percent=round($rate,2);$record->save();
+    ResellerAudit::record('commission.rate_changed',$rid,$beforeRate,['topup_bonus_percent'=>$record['topup_bonus_percent']]);
     _log('Updated reseller wallet bonus rate for reseller #'.$rid.' to '.$rate.'%');
     r2(getUrl('reseller/wallets'),'s','Top-up bonus rate updated. New rate applies to future deposits only.');
 }
@@ -983,23 +1009,25 @@ if($action==='packages' && $_SERVER['REQUEST_METHOD']!=='POST'){
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller'),'e','Invalid or expired request token');
     if(in_array($action,['profile-password-reset','profile-revoke-sessions','profile-archive','profile-security-update'],true)){
+        if(!ResellerAudit::schemaReady())r2(getUrl('reseller/resellers'),'e','Reseller audit migration is required before administering reseller accounts.');
         if(!$isAdmin){http_response_code(403);r2(getUrl('reseller/resellers'),'e','Only Admin can administer reseller accounts.');}
         $targetId=(int)_post('reseller_id');if($targetId<1)r2(getUrl('reseller/resellers'),'e','Invalid reseller account.');$db=ORM::get_db();
         try{$db->beginTransaction();$lock=$db->prepare("SELECT r.id,r.user_id,r.status,u.username,u.user_type,u.status user_status FROM tbl_resellers r INNER JOIN tbl_users u ON u.id=r.user_id WHERE r.id=? FOR UPDATE");$lock->execute([$targetId]);$target=$lock->fetch(PDO::FETCH_ASSOC);
             if(!$target||$target['user_type']!=='Agent')throw new RuntimeException('Only a linked Agent reseller account can be administered.');
             if($action==='profile-archive'&&$target['status']==='disabled')throw new RuntimeException('This reseller account is already archived.');
             if((int)$target['user_id']===(int)$admin['id'])throw new RuntimeException('You cannot administer your own account from this page.');
-            $actionName=$action==='profile-password-reset'?'password_reset':($action==='profile-revoke-sessions'?'sessions_revoked':($action==='profile-security-update'?'security_updated':'archived'));
+            $auditBefore=ResellerAudit::snapshot('tbl_resellers','id',$targetId,['id','user_id','name','reseller_code','status']);$actionName=$action==='profile-password-reset'?'password_reset':($action==='profile-revoke-sessions'?'sessions_revoked':($action==='profile-security-update'?'security_updated':'archived'));
             $details=['admin_username'=>(string)$admin['username'],'admin_id'=>(int)$admin['id'],'timestamp'=>date('Y-m-d H:i:s'),'ip'=>(string)($_SERVER['REMOTE_ADDR']??'Unknown')];
             if($action==='profile-password-reset'){$newPassword=(string)_post('new_password');if(strlen($newPassword)<12||strlen($newPassword)>4096)throw new RuntimeException('Password must be at least 12 characters.');$update=$db->prepare("UPDATE tbl_users SET password=? WHERE id=? AND user_type='Agent'");$update->execute([Password::_crypt($newPassword),(int)$target['user_id']]);ResellerSecurity::revokeSessions((int)$target['user_id'],'admin_password_reset');ResellerSecurity::audit($targetId,'admin',(int)$admin['id'],'password_reset',['password_changed'=>true]);$details['password_changed']=true;}
             elseif($action==='profile-revoke-sessions'){ResellerSecurity::revokeSessions((int)$target['user_id'],'admin_revoked');ResellerSecurity::audit($targetId,'admin',(int)$admin['id'],'sessions_revoked',['reason'=>'admin_revoked']);$details['revoked']=true;}
             elseif($action==='profile-security-update'){$securityAction=(string)_post('security_action');if($securityAction==='policy'){ResellerSecurity::setPolicy($targetId,(int)$admin['id'],(string)_post('two_fa_policy'),(bool)_post('allow_self_service'));$details['two_fa_policy']=(string)_post('two_fa_policy');$details['allow_self_service']=(bool)_post('allow_self_service');}elseif($securityAction==='ip'){ResellerSecurity::setIpRules($targetId,(int)$admin['id'],(bool)_post('ip_restriction_enabled'),(string)_post('allowed_ips'));$details['ip_restriction_updated']=true;}elseif($securityAction==='lock'){ResellerSecurity::setLock($targetId,(int)$admin['id'],true,(string)_post('lock_reason'),(string)_post('lock_until')!==''?str_replace('T',' ',(string)_post('lock_until')).':00':null);$details['account_locked']=true;}elseif($securityAction==='unlock'){ResellerSecurity::setLock($targetId,(int)$admin['id'],false,'',null);$details['account_locked']=false;}else throw new RuntimeException('Unknown security action.');}
             else{$customerCountQuery=$db->prepare('SELECT COUNT(*) FROM tbl_customers WHERE reseller_id=?');$customerCountQuery->execute([$targetId]);$details['archive_only']=true;$details['customer_count']=(int)$customerCountQuery->fetchColumn();$financialTables=['tbl_reseller_wallet_transactions','tbl_reseller_customer_wallet_ledger','tbl_reseller_earnings','tbl_reseller_settlements','tbl_reseller_customer_payments','tbl_reseller_topup_requests'];$details['financial_record_counts']=[];foreach($financialTables as $table){try{$check=$db->prepare("SELECT COUNT(*) FROM `{$table}` WHERE reseller_id=?");$check->execute([$targetId]);$details['financial_record_counts'][$table]=(int)$check->fetchColumn();}catch(Throwable $missingTable){$details['financial_record_counts'][$table]='not_available';}}$db->prepare("UPDATE tbl_resellers SET status='disabled',updated_at=NOW() WHERE id=?")->execute([$targetId]);$db->prepare("UPDATE tbl_users SET status='Inactive',login_token=? WHERE id=? AND user_type='Agent'")->execute([hash('sha1',random_bytes(32)),(int)$target['user_id']]);ResellerSecurity::revokeSessions((int)$target['user_id'],'account_archived');ResellerSecurity::audit($targetId,'admin',(int)$admin['id'],'account_archived',['archived'=>true]);}
-            $audit=$db->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (?,?,?,?,NOW())');$audit->execute([$targetId,(int)$admin['id'],'reseller.admin.'.$actionName,json_encode($details,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);$db->commit();
+            $audit=$db->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (?,?,?,?,NOW())');$audit->execute([$targetId,(int)$admin['id'],'reseller.admin.'.$actionName,json_encode($details,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);$auditAfter=ResellerAudit::snapshot('tbl_resellers','id',$targetId,['id','user_id','name','reseller_code','status']);ResellerAudit::record('reseller.'.$actionName,$targetId,$action==='profile-password-reset'?['password_changed'=>false]:$auditBefore,$action==='profile-password-reset'?['password_changed'=>true]:$auditAfter,['admin_action'=>$actionName]);$db->commit();
             _log('Admin '.$actionName.' reseller account '.$target['username'].' (#'.$targetId.')',$admin['user_type'],$admin['id']);$message=$action==='profile-password-reset'?'Password reset successfully. Existing login sessions were revoked.':($action==='profile-revoke-sessions'?'All reseller login sessions were revoked.':($action==='profile-security-update'?'Reseller security settings updated and affected sessions revoked.':'Reseller account archived. Customer ownership and all financial records were preserved.'));r2(getUrl('reseller/profile/').$targetId,'s',$message);
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();_log('Reseller admin action rejected for #'.$targetId.': '.$e->getMessage(),$admin['user_type'],$admin['id']);r2(getUrl('reseller/profile/').$targetId,'e',$e->getMessage());}
     }
     if($action==='status'){
+        if(!ResellerAudit::schemaReady())r2(getUrl('reseller/resellers'),'e','Reseller audit migration is required before changing reseller status.');
         if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin can change reseller account status.');
         $targetId=(int)_post('reseller_id');
         $operation=(string)_post('status_action');
@@ -1037,6 +1065,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $auditDetails=json_encode(['previous_status'=>$previousStatus,'new_status'=>$newStatus,'admin_username'=>(string)$admin['username'],'admin_id'=>(int)$admin['id'],'ip'=>$remote,'timestamp'=>date('Y-m-d H:i:s'),'user_status_before'=>(string)$target['user_status'],'user_status_after'=>$userStatusAfter],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
             $audit=$db->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (?,?,?,?,NOW())');
             $audit->execute([$targetId,(int)$admin['id'],'reseller.status.'.$operation,$auditDetails]);
+            ResellerAudit::record('reseller.status.'.$operation,$targetId,['status'=>$previousStatus,'user_status'=>$target['user_status']],['status'=>$newStatus,'user_status'=>$userStatusAfter]);
             $db->commit();
             _log('['.$admin['username'].'] '.$operation.' reseller '.$target['username'].' ('.$previousStatus.' -> '.$newStatus.')',$admin['user_type'],$admin['id']);
             $statusLabels=['active'=>'Active','disabled'=>'Inactive','suspended'=>'Suspended'];
@@ -1055,6 +1084,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         r2(getUrl('reseller/customers/').$customer['reseller_id'].'&approval=pending','s','Customer approved successfully.');
     }
     if($action==='save'){
+        if(!ResellerAudit::schemaReady())r2(getUrl('reseller/resellers'),'e','Reseller audit migration is required before creating or editing resellers.');
         $mode=($_POST['account_mode']??'existing')==='new'?'new':'existing';
         $editProfileId=(int)_post('reseller_id');
         $username=trim((string)_post('username'));
@@ -1154,7 +1184,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $record=ORM::for_table('tbl_resellers')->where('user_id',$user['id'])->find_one();
             $isNewProfile=!$record;
             $before=[];
-            if($record){foreach(['name','reseller_code','customer_prefix','mobile','email','status','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','notes'] as $field)$before[$field]=$record[$field];}
+            if($record){foreach(['name','reseller_code','customer_prefix','mobile','email','status','topup_bonus_percent','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','notes'] as $field)$before[$field]=$record[$field];}
             if(!$record){$record=ORM::for_table('tbl_resellers')->create();$record->user_id=$user['id'];$record->created_at=date('Y-m-d H:i:s');}
             $record->reseller_code=$resellerCode;$record->customer_prefix=$customerPrefix;$record->name=$profileName!==''?$profileName:$user['fullname'];
             $record->mobile=$profileMobile!==''?$profileMobile:$user['phone'];$record->email=$profileEmail!==''?$profileEmail:$user['email'];
@@ -1171,11 +1201,12 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     if($package){$allow=ORM::for_table('tbl_reseller_packages')->create();$allow->reseller_id=$record->id;$allow->plan_id=$package->id;$allow->customer_price=(float)$package['price'];$allow->base_cost=(float)$package['price'];$allow->profit_type='percentage';$allow->profit_value=0;$allow->status=1;$allow->created_at=date('Y-m-d H:i:s');$allow->updated_at=date('Y-m-d H:i:s');$allow->save();}
                 }
             }
-            $after=[];foreach(['name','reseller_code','customer_prefix','mobile','email','status','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','notes'] as $field)$after[$field]=$record[$field];
+            $after=[];foreach(['name','reseller_code','customer_prefix','mobile','email','status','topup_bonus_percent','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','notes'] as $field)$after[$field]=$record[$field];
             $changed=[];foreach($after as $field=>$value){if(!array_key_exists($field,$before)|| (string)$before[$field] !== (string)$value)$changed[]=$field;}
             foreach(['username','fullname','email','phone'] as $field){if(!array_key_exists($field,$userBefore)||(string)$userBefore[$field] !== (string)$user[$field])$changed[]='account_'.$field;}
             $changed=array_values(array_unique($changed));
             $auditAction=$isNewProfile?'reseller.created':'reseller.updated';
+            ResellerAudit::record($auditAction,(int)$record->id,['reseller'=>$before,'account'=>$userBefore],['reseller'=>$after,'account'=>array_intersect_key($user->as_array(),array_flip(['username','fullname','email','phone']))],['changed_fields'=>$changed]);
             $auditDetails=json_encode(['username'=>(string)$user['username'],'changed_fields'=>$changed],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
             $audit=$db->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (?,?,?,?,NOW())');
             $audit->execute([(int)$record->id,(int)$admin['id'],$auditAction,$auditDetails]);
@@ -1233,10 +1264,12 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         r2(getUrl('reseller/settlements'),'s','Balance change recorded.');
     }
     if($action==='packages'){
+        if(!ResellerAudit::schemaReady())r2(getUrl('reseller/packages'),'e','Reseller audit migration is required before changing package assignments.');
         if(!$isAdmin)_alert('Only Admin and SuperAdmin can manage reseller package access and pricing.','danger','dashboard');
         try{
-            $resellerId=(int)_post('reseller_id');
+            $resellerId=(int)_post('reseller_id');$beforePackages=ResellerAudit::packageSnapshot($resellerId);
             $changed=ResellerPackageManager::saveAdminAssignments($resellerId,(array)($_POST['package_settings']??[]),(int)$admin['id']);
+            $afterPackages=ResellerAudit::packageSnapshot($resellerId);ResellerAudit::record('package.assignments.changed',$resellerId,$beforePackages,$afterPackages,['changed_count'=>$changed]);
             _log('Admin #'.(int)$admin['id'].' updated reseller package settings for reseller #'.$resellerId);
             r2(getUrl('reseller/packages').'&reseller_id='.$resellerId,'s',$changed.' package setting(s) saved. Existing assignments and customer subscriptions were preserved.');
         }catch(Throwable $e){r2(getUrl('reseller/packages').'&reseller_id='.(int)_post('reseller_id'),'e',$e->getMessage());}

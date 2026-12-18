@@ -5,6 +5,8 @@
  *  by the PHPNuxBill upstream contributors
  **/
 _admin();
+$GLOBALS['admin']=$admin;
+require_once __DIR__ . '/../autoload/ResellerAudit.php';
 require_once __DIR__ . '/../autoload/ResellerSettings.php';
 require_once __DIR__ . '/../autoload/ResellerSmsManagement.php';
 require_once __DIR__ . '/../autoload/ResellerNotificationTemplates.php';
@@ -83,13 +85,14 @@ switch ($action) {
     case 'sms-gateway-post':
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) _alert('You do not have permission to access this page', 'danger', 'dashboard');
         if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) r2(getUrl('settings/sms-gateway'), 'e', 'Invalid or expired request token.');
+        if(!ResellerAudit::schemaReady())r2(getUrl('settings/sms-gateway'),'e','Reseller audit migration is required before changing SMS permissions.');
         try {
             if(isset($_POST['save_sms_global_controls'])){
-                $globalEnabled=(string)($_POST['sms_gateway_global_enabled']??'0')==='1';
+                $beforeGlobal=['global_enabled'=>ResellerSmsManagement::globalEnabled(),'reseller_global_access'=>ResellerSmsManagement::globalResellerAccessEnabled()];$globalEnabled=(string)($_POST['sms_gateway_global_enabled']??'0')==='1';
                 $resellerGlobal=(string)($_POST['sms_gateway_allow_reseller_global']??'0')==='1';
                 ResellerSmsManagement::saveAppConfig('sms_gateway_global_enabled',$globalEnabled?'1':'0');
                 ResellerSmsManagement::saveAppConfig('sms_gateway_allow_reseller_global',$resellerGlobal?'1':'0');
-                ResellerSmsManagement::audit('sms.global_controls.updated','admin',(int)$admin['id'],null,['global_enabled'=>$globalEnabled,'reseller_global_access'=>$resellerGlobal]);
+                ResellerSmsManagement::audit('sms.global_controls.updated','admin',(int)$admin['id'],null,['global_enabled'=>$globalEnabled,'reseller_global_access'=>$resellerGlobal]);ResellerAudit::record('permission.sms_global_changed',0,$beforeGlobal,['global_enabled'=>$globalEnabled,'reseller_global_access'=>$resellerGlobal]);
                 _log('Admin updated global SMS gateway controls');
                 r2(getUrl('settings/sms-gateway'),'s','Global SMS gateway controls saved.');
             }
@@ -97,7 +100,7 @@ switch ($action) {
                 $resellerId=(int)($_POST['reseller_id']??0);
                 $reseller=ORM::for_table('tbl_resellers')->where('id',$resellerId)->find_one();
                 if(!$reseller)throw new RuntimeException('Select a valid reseller.');
-                $permissions=['use_global_gateway'=>(int)($_POST['use_global_gateway']??0)===1?1:0,'allow_own_gateway'=>(int)($_POST['allow_own_gateway']??0)===1?1:0,'allow_test_sms'=>(int)($_POST['allow_test_sms']??0)===1?1:0];
+                $beforePermissions=ResellerSmsManagement::config($resellerId);$beforeTemplateStates=[];foreach(array_keys(ResellerNotificationTemplates::keys()) as $templateKey)$beforeTemplateStates[$templateKey]=ResellerSmsManagement::templateAllowed($resellerId,$templateKey);$permissions=['use_global_gateway'=>(int)($_POST['use_global_gateway']??0)===1?1:0,'allow_own_gateway'=>(int)($_POST['allow_own_gateway']??0)===1?1:0,'allow_test_sms'=>(int)($_POST['allow_test_sms']??0)===1?1:0];
                 $db=ORM::get_db();$db->beginTransaction();
                 try{
                     $save=$db->prepare('INSERT INTO tbl_reseller_sms_permissions(reseller_id,use_global_gateway,allow_own_gateway,allow_test_sms,updated_by,updated_at) VALUES(?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE use_global_gateway=VALUES(use_global_gateway),allow_own_gateway=VALUES(allow_own_gateway),allow_test_sms=VALUES(allow_test_sms),updated_by=VALUES(updated_by),updated_at=NOW()');
@@ -105,7 +108,7 @@ switch ($action) {
                     $templateSave=$db->prepare('INSERT INTO tbl_reseller_sms_template_permissions(reseller_id,template_key,allowed,updated_by,updated_at) VALUES(?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE allowed=VALUES(allowed),updated_by=VALUES(updated_by),updated_at=NOW()');
                     $templateStates=[];
                     foreach(array_keys(ResellerNotificationTemplates::keys()) as $key){$allowed=(string)($_POST['template_permissions'][$key]??'0')==='1'?1:0;$templateSave->execute([$resellerId,$key,$allowed,(int)$admin['id']]);$templateStates[$key]=(bool)$allowed;}
-                    ResellerSmsManagement::audit('sms.reseller_permissions.updated','admin',(int)$admin['id'],$resellerId,['permissions'=>$permissions,'templates'=>$templateStates]);
+                    ResellerSmsManagement::audit('sms.reseller_permissions.updated','admin',(int)$admin['id'],$resellerId,['permissions'=>$permissions,'templates'=>$templateStates]);ResellerAudit::record('permission.reseller_sms_changed',$resellerId,['permissions'=>$beforePermissions,'templates'=>$beforeTemplateStates],['permissions'=>$permissions,'templates'=>$templateStates]);
                     $db->commit();
                 }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
                 _log('Admin updated SMS gateway and template permissions for reseller #'.$resellerId);
@@ -1289,6 +1292,7 @@ switch ($action) {
         break;
 
     case 'reseller-permissions':
+        if ($_SERVER['REQUEST_METHOD']==='POST' && (!class_exists('ResellerAudit') || !ResellerAudit::schemaReady())) r2(getUrl('settings/reseller-permissions'),'e','Reseller audit migration is required before changing reseller permissions.');
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) {
             _alert('You do not have permission to access reseller permissions.', 'danger', 'dashboard');
         }

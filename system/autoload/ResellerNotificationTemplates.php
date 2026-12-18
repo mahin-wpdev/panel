@@ -77,7 +77,7 @@ class ResellerNotificationTemplates
 
     public static function save(int $ownerId, int $actorId, array $templates): int
     {
-        $db=ORM::get_db();$saved=0;
+        $db=ORM::get_db();$saved=0;if(!class_exists('ResellerAudit'))require_once __DIR__.'/ResellerAudit.php';if(!ResellerAudit::schemaReady())throw new RuntimeException('Reseller audit migration is required before changing templates.');$before=self::listForOwner($ownerId);$ownsTransaction=!$db->inTransaction();if($ownsTransaction)$db->beginTransaction();try{
         $q=$db->prepare('INSERT INTO tbl_reseller_notification_templates(reseller_id,template_key,channel,body,is_enabled,updated_by,created_at,updated_at) VALUES(?,?,?,?,1,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE body=VALUES(body),is_enabled=1,updated_by=VALUES(updated_by),updated_at=NOW()');
         foreach (array_keys(self::keys()) as $key) foreach (['sms','whatsapp'] as $channel) {
             if($ownerId>0){
@@ -97,6 +97,7 @@ class ResellerNotificationTemplates
         }
         if(!class_exists('ResellerSmsManagement'))require_once __DIR__.'/ResellerSmsManagement.php';
         ResellerSmsManagement::audit('sms.templates.saved',$ownerId>0?'reseller':'admin',$actorId,$ownerId>0?$ownerId:null,['saved_count'=>$saved]);
-        return $saved;
+        if(!class_exists('ResellerAudit'))require_once __DIR__.'/ResellerAudit.php';$after=self::listForOwner($ownerId);$fingerprint=static function(array $items):array{$out=[];foreach($items as $key=>$channels)foreach($channels as $channel=>$body)$out[$key][$channel]=hash('sha256',(string)$body);return $out;};ResellerAudit::record('sms.templates.changed',$ownerId>0?$ownerId:0,$fingerprint($before),$fingerprint($after),['saved_count'=>$saved,'content_representation'=>'sha256_fingerprint'],['id'=>$actorId,'type'=>$ownerId>0?'Agent':'Admin']);if($ownsTransaction)$db->commit();
+        return $saved;}catch(Throwable $e){if($ownsTransaction&&$db->inTransaction())$db->rollBack();throw $e;}
     }
 }
