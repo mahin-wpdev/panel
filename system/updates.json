@@ -270,5 +270,63 @@
     ],
     "2026.12.18.11": [
         "UPDATE tbl_appconfig SET value='10' WHERE setting='sms_gateway_heartbeat_minutes' AND value='1'"
+    ],
+    "2026.12.19.1": [
+        "ALTER TABLE tbl_resellers ALTER COLUMN topup_bonus_percent SET DEFAULT 0.00"
+    ],
+    "2026.12.19.2": [
+        "ALTER TABLE tbl_customers ADD COLUMN IF NOT EXISTS archived_at DATETIME NULL"
+    ],
+    "2026.12.19.3": [
+        "ALTER TABLE tbl_message_logs ADD COLUMN IF NOT EXISTS source_type ENUM('admin','reseller') NOT NULL DEFAULT 'admin' AFTER error_message",
+        "ALTER TABLE tbl_message_logs ADD COLUMN IF NOT EXISTS reseller_id INT UNSIGNED NULL AFTER source_type",
+        "CREATE INDEX idx_message_logs_owner ON tbl_message_logs (source_type, reseller_id, id)"
+    ],
+    "2026.12.19.4": [
+        "ALTER TABLE tbl_profit_events MODIFY recharge_id INT NULL",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS event_type VARCHAR(32) NOT NULL DEFAULT 'package_recharge' AFTER id",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS source_type VARCHAR(32) NULL AFTER event_type",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS source_id BIGINT UNSIGNED NULL AFTER source_type",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128) NULL AFTER source_id",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS actor_id INT UNSIGNED NULL AFTER status",
+        "ALTER TABLE tbl_profit_events ADD COLUMN IF NOT EXISTS note VARCHAR(255) NOT NULL DEFAULT '' AFTER actor_id",
+        "ALTER TABLE tbl_profit_events ADD UNIQUE KEY IF NOT EXISTS uq_profit_event_idempotency (idempotency_key)",
+        "ALTER TABLE tbl_profit_events ADD KEY IF NOT EXISTS idx_profit_event_source (event_type,source_type,source_id)",
+        "INSERT IGNORE INTO tbl_appconfig (setting,value) VALUES ('reseller_wallet_topup_commission_enabled','1')"
+    ],
+    "2026.12.19.5": [
+        "CREATE TABLE IF NOT EXISTS tbl_payment_reversal_adjustments (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,source_type VARCHAR(40) NOT NULL,source_id BIGINT UNSIGNED NOT NULL,reseller_id INT UNSIGNED NULL,customer_id INT UNSIGNED NULL,amount DECIMAL(15,2) NOT NULL,customer_balance_before DECIMAL(15,2) NULL,customer_balance_after DECIMAL(15,2) NULL,reseller_balance_before DECIMAL(15,2) NULL,reseller_balance_after DECIMAL(15,2) NULL,admin_id INT UNSIGNED NOT NULL,reason VARCHAR(255) NOT NULL,idempotency_key VARCHAR(128) NOT NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id),UNIQUE KEY uq_payment_reversal_source(source_type,source_id),UNIQUE KEY uq_payment_reversal_idempotency(idempotency_key),KEY idx_payment_reversal_customer(customer_id,created_at),KEY idx_payment_reversal_reseller(reseller_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    ],
+    "2026.12.19.6": [
+        "ALTER TABLE tbl_reseller_packages ADD COLUMN IF NOT EXISTS allow_package_change TINYINT(1) NOT NULL DEFAULT 1 AFTER status",
+        "ALTER TABLE tbl_reseller_packages ADD COLUMN IF NOT EXISTS expiry_policy ENUM('standard','block_early_change','carry_forward') NOT NULL DEFAULT 'standard' AFTER allow_package_change"
+    ],
+    "2026.12.19.7": [
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_sms_permissions (reseller_id INT UNSIGNED NOT NULL,use_global_gateway TINYINT(1) NOT NULL DEFAULT 0,allow_own_gateway TINYINT(1) NOT NULL DEFAULT 1,allow_test_sms TINYINT(1) NOT NULL DEFAULT 0,updated_by INT UNSIGNED NULL,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(reseller_id),KEY idx_reseller_sms_gateway_access(use_global_gateway,allow_own_gateway)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_sms_template_permissions (reseller_id INT UNSIGNED NOT NULL,template_key VARCHAR(64) NOT NULL,allowed TINYINT(1) NOT NULL DEFAULT 1,updated_by INT UNSIGNED NULL,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(reseller_id,template_key),KEY idx_reseller_sms_template_allowed(reseller_id,allowed)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS tbl_sms_audit_logs (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,event_type VARCHAR(80) NOT NULL,actor_type ENUM('admin','reseller','system') NOT NULL DEFAULT 'system',actor_id BIGINT UNSIGNED NOT NULL DEFAULT 0,reseller_id INT UNSIGNED NULL,details TEXT NULL,ip_address VARCHAR(45) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id),KEY idx_sms_audit_event(event_type,created_at),KEY idx_sms_audit_owner(reseller_id,created_at),KEY idx_sms_audit_actor(actor_type,actor_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "ALTER TABLE tbl_sms_gateway_outbox ADD COLUMN IF NOT EXISTS source_type ENUM('admin','reseller') NOT NULL DEFAULT 'admin' AFTER error_message",
+        "ALTER TABLE tbl_sms_gateway_outbox ADD COLUMN IF NOT EXISTS reseller_id INT UNSIGNED NULL AFTER source_type",
+        "ALTER TABLE tbl_sms_gateway_outbox MODIFY status ENUM('queued','leased','failed','submitted_to_sim','sent','manual_review') NOT NULL DEFAULT 'queued'",
+        "ALTER TABLE tbl_sms_gateway_outbox ADD COLUMN IF NOT EXISTS message_log_id BIGINT UNSIGNED NULL AFTER reseller_id",
+        "ALTER TABLE tbl_sms_gateway_outbox ADD COLUMN IF NOT EXISTS idempotency_key CHAR(64) NULL AFTER message_log_id",
+        "ALTER TABLE tbl_sms_gateway_outbox ADD UNIQUE KEY IF NOT EXISTS uq_sms_outbox_idempotency(idempotency_key)",
+        "ALTER TABLE tbl_sms_gateway_outbox ADD KEY IF NOT EXISTS idx_sms_outbox_message_log(message_log_id)",
+        "INSERT IGNORE INTO tbl_appconfig(setting,value) VALUES ('sms_gateway_global_enabled','1'),('sms_gateway_allow_reseller_global','0')",
+        "CREATE TABLE IF NOT EXISTS tbl_sms_send_dedup (idempotency_key CHAR(64) NOT NULL,recipient VARCHAR(32) NOT NULL,message_hash CHAR(64) NOT NULL,status ENUM('processing','sent','failed') NOT NULL DEFAULT 'processing',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(idempotency_key),KEY idx_sms_send_dedup_status(status,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    ],
+    "2026.12.19.8": [
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_security_settings (reseller_id INT UNSIGNED NOT NULL,two_fa_policy ENUM('optional','force_enable','force_disable') NOT NULL DEFAULT 'optional',allow_self_service TINYINT(1) NOT NULL DEFAULT 0,ip_restriction_enabled TINYINT(1) NOT NULL DEFAULT 0,allowed_ips TEXT NULL,account_locked TINYINT(1) NOT NULL DEFAULT 0,lock_reason VARCHAR(255) NOT NULL DEFAULT '',lock_until DATETIME NULL,failed_login_count INT UNSIGNED NOT NULL DEFAULT 0,updated_by INT UNSIGNED NULL,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(reseller_id),KEY idx_reseller_security_lock(account_locked,lock_until)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_security_credentials (reseller_id INT UNSIGNED NOT NULL,secret_enc TEXT NULL,enabled TINYINT(1) NOT NULL DEFAULT 0,enabled_at DATETIME NULL,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(reseller_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_login_sessions (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,reseller_id INT UNSIGNED NOT NULL,user_id INT UNSIGNED NOT NULL,token_hash CHAR(64) NOT NULL,ip_address VARCHAR(45) NOT NULL DEFAULT '',user_agent VARCHAR(255) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,revoked_at DATETIME NULL,revoke_reason VARCHAR(80) NULL,PRIMARY KEY(id),UNIQUE KEY uq_reseller_login_token(token_hash),KEY idx_reseller_login_sessions(reseller_id,user_id,revoked_at),KEY idx_reseller_login_seen(last_seen_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_login_events (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,reseller_id INT UNSIGNED NOT NULL,user_id INT UNSIGNED NOT NULL DEFAULT 0,event_type VARCHAR(64) NOT NULL,ip_address VARCHAR(45) NOT NULL DEFAULT '',user_agent VARCHAR(255) NOT NULL DEFAULT '',details VARCHAR(500) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id),KEY idx_reseller_login_events_owner(reseller_id,created_at),KEY idx_reseller_login_events_type(event_type,created_at),KEY idx_reseller_login_events_ip(ip_address,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_security_audit (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,reseller_id INT UNSIGNED NOT NULL,actor_type ENUM('admin','reseller','system') NOT NULL DEFAULT 'system',actor_id BIGINT UNSIGNED NOT NULL DEFAULT 0,event_type VARCHAR(80) NOT NULL,details TEXT NULL,ip_address VARCHAR(45) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id),KEY idx_reseller_security_audit_owner(reseller_id,created_at),KEY idx_reseller_security_audit_event(event_type,created_at),KEY idx_reseller_security_audit_actor(actor_type,actor_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    ],
+    "2026.12.19.9": [
+        "CREATE TABLE IF NOT EXISTS tbl_reseller_audit_trail (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,reseller_id INT UNSIGNED NULL,actor_id BIGINT UNSIGNED NOT NULL DEFAULT 0,actor_username VARCHAR(80) NOT NULL DEFAULT '',actor_type ENUM('Admin','SuperAdmin','Agent','system') NOT NULL DEFAULT 'system',action VARCHAR(100) NOT NULL,previous_value LONGTEXT NULL,new_value LONGTEXT NULL,meta LONGTEXT NULL,ip_address VARCHAR(45) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id),KEY idx_reseller_audit_date(created_at),KEY idx_reseller_audit_owner(reseller_id,created_at),KEY idx_reseller_audit_actor(actor_username,created_at),KEY idx_reseller_audit_action(action,created_at),KEY idx_reseller_audit_ip(ip_address,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "DROP TRIGGER IF EXISTS trg_reseller_audit_no_update",
+        "CREATE TRIGGER trg_reseller_audit_no_update BEFORE UPDATE ON tbl_reseller_audit_trail FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Reseller audit history is append-only'",
+        "DROP TRIGGER IF EXISTS trg_reseller_audit_no_delete",
+        "CREATE TRIGGER trg_reseller_audit_no_delete BEFORE DELETE ON tbl_reseller_audit_trail FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Reseller audit history is append-only'"
     ]
 }

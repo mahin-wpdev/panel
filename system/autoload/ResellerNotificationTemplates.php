@@ -21,23 +21,18 @@ class ResellerNotificationTemplates
     {
         if (!isset(self::keys()[$key]) || !in_array($channel,['sms','whatsapp'],true)) return null;
         try {
-            if ($resellerId>0 && strpos($key,'reminder_')===0) {
-                $pref=ORM::get_db()->prepare('SELECT expiry_reminder FROM tbl_reseller_customer_defaults WHERE reseller_id=? LIMIT 1');
-                $pref->execute([$resellerId]);$enabled=$pref->fetchColumn();
-                if ($enabled!==false && !(int)$enabled) return null;
-            }
-            $q=ORM::get_db()->prepare('SELECT body,is_enabled FROM tbl_reseller_notification_templates WHERE reseller_id=? AND template_key=? AND channel=? LIMIT 1');
+            $q=ORM::get_db()->prepare('SELECT body FROM tbl_reseller_notification_templates WHERE reseller_id=? AND template_key=? AND channel=? AND is_enabled=1 LIMIT 1');
             if ($resellerId>0) {
-                $q->execute([$resellerId,$key,$channel]);
-                $own=$q->fetch(PDO::FETCH_ASSOC);
-                if ($own) {
-                    if (!(int)$own['is_enabled']) return null;
-                    if (is_string($own['body']) && $own['body']!=='') return $own['body'];
+                if (!class_exists('ResellerSmsManagement')) require_once __DIR__.'/ResellerSmsManagement.php';
+                if (ResellerSmsManagement::templateAllowed($resellerId,$key)) {
+                    $q->execute([$resellerId,$key,$channel]);
+                    $body=$q->fetchColumn();
+                    if (is_string($body) && $body!=='') return $body;
                 }
             }
             $q->execute([0,$key,$channel]);
-            $row=$q->fetch(PDO::FETCH_ASSOC);
-            return $row && (int)$row['is_enabled'] && (string)$row['body']!=='' ? $row['body'] : null;
+            $body=$q->fetchColumn();
+            return is_string($body) && $body!=='' ? $body : null;
         } catch (Throwable $e) {
             return null;
         }
@@ -55,16 +50,6 @@ class ResellerNotificationTemplates
         return $values;
     }
 
-    public static function modeForOwner(int $ownerId): array
-    {
-        $values=[];
-        foreach(array_keys(self::keys()) as $key)foreach(['sms','whatsapp'] as $channel)$values[$key][$channel]='inherit';
-        $q=ORM::get_db()->prepare('SELECT template_key,channel,is_enabled FROM tbl_reseller_notification_templates WHERE reseller_id=?');
-        $q->execute([$ownerId]);
-        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)if(isset($values[$row['template_key']][$row['channel']]))$values[$row['template_key']][$row['channel']] = !(int)$row['is_enabled'] ? 'disabled' : 'custom';
-        return $values;
-    }
-
     public static function replaceReceiverPlaceholders(string $message, ?int $resellerId): string
     {
         $gateways=['bkash_personal','bkash_merchant','nagad','rocket'];
@@ -79,24 +64,40 @@ class ResellerNotificationTemplates
                 $q->execute([$gateway]);$receiver=(string)($q->fetchColumn()?:'');
             }
             $placeholder='[['.$gateway.'_receiver]]';
+            if (strpos($message, $placeholder) === false) continue;
+            if ($receiver === '') {
+                // Never substitute another owner's number. Leave the placeholder visible and log it.
+                if (function_exists('_log')) _log('Receiver not configured for '.$gateway.' (owner '.($resellerId ?? 'admin').')');
+                continue;
+            }
             $message=str_replace($placeholder,$receiver,$message);
         }
         return $message;
     }
 
-    public static function save(int $ownerId, int $actorId, array $templates, array $modes=[]): int
+    public static function save(int $ownerId, int $actorId, array $templates): int
     {
-        $db=ORM::get_db();$saved=0;
-        $upsert=$db->prepare('INSERT INTO tbl_reseller_notification_templates(reseller_id,template_key,channel,body,is_enabled,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE body=VALUES(body),is_enabled=VALUES(is_enabled),updated_by=VALUES(updated_by),updated_at=NOW()');
-        $delete=$db->prepare('DELETE FROM tbl_reseller_notification_templates WHERE reseller_id=? AND template_key=? AND channel=?');
-        foreach(array_keys(self::keys()) as $key)foreach(['sms','whatsapp'] as $channel){
-            $body=trim((string)($templates[$key][$channel]??''));$mode=(string)($modes[$key][$channel]??($body!==''?'custom':'inherit'));
-            if(!in_array($mode,['inherit','custom','disabled'],true))throw new InvalidArgumentException('Invalid mode for '.$key.' '.$channel.'.');
-            if(mb_strlen($body)>4000)throw new InvalidArgumentException('Template '.$key.' is too long.');
-            if($mode==='inherit'){$delete->execute([$ownerId,$key,$channel]);continue;}
-            if($mode==='custom'&&$body==='')throw new InvalidArgumentException('Add a message for the '.$key.' '.$channel.' template or select Inherit/Disabled.');
-            $upsert->execute([$ownerId,$key,$channel,$mode==='custom'?$body:'',$mode==='custom'?1:0,$actorId]);$saved++;
+        $db=ORM::get_db();$saved=0;if(!class_exists('ResellerAudit'))require_once __DIR__.'/ResellerAudit.php';if(!ResellerAudit::schemaReady())throw new RuntimeException('Reseller audit migration is required before changing templates.');$before=self::listForOwner($ownerId);$ownsTransaction=!$db->inTransaction();if($ownsTransaction)$db->beginTransaction();try{
+        $q=$db->prepare('INSERT INTO tbl_reseller_notification_templates(reseller_id,template_key,channel,body,is_enabled,updated_by,created_at,updated_at) VALUES(?,?,?,?,1,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE body=VALUES(body),is_enabled=1,updated_by=VALUES(updated_by),updated_at=NOW()');
+        foreach (array_keys(self::keys()) as $key) foreach (['sms','whatsapp'] as $channel) {
+            if($ownerId>0){
+                if(!class_exists('ResellerSmsManagement'))require_once __DIR__.'/ResellerSmsManagement.php';
+                if(!ResellerSmsManagement::templateAllowed($ownerId,$key)){
+                    if(isset($templates[$key][$channel]) && trim((string)$templates[$key][$channel])!=='')throw new RuntimeException('Admin has not allowed the '.$key.' template for this reseller.');
+                    continue;
+                }
+            }
+            $body=trim((string)($templates[$key][$channel]??''));
+            if ($body==='') {
+                $delete=$db->prepare('DELETE FROM tbl_reseller_notification_templates WHERE reseller_id=? AND template_key=? AND channel=?');
+                $delete->execute([$ownerId,$key,$channel]);continue;
+            }
+            if (mb_strlen($body)>4000) throw new InvalidArgumentException('Template '.$key.' is too long.');
+            $q->execute([$ownerId,$key,$channel,$body,$actorId]);$saved++;
         }
-        return $saved;
+        if(!class_exists('ResellerSmsManagement'))require_once __DIR__.'/ResellerSmsManagement.php';
+        ResellerSmsManagement::audit('sms.templates.saved',$ownerId>0?'reseller':'admin',$actorId,$ownerId>0?$ownerId:null,['saved_count'=>$saved]);
+        if(!class_exists('ResellerAudit'))require_once __DIR__.'/ResellerAudit.php';$after=self::listForOwner($ownerId);$fingerprint=static function(array $items):array{$out=[];foreach($items as $key=>$channels)foreach($channels as $channel=>$body)$out[$key][$channel]=hash('sha256',(string)$body);return $out;};ResellerAudit::record('sms.templates.changed',$ownerId>0?$ownerId:0,$fingerprint($before),$fingerprint($after),['saved_count'=>$saved,'content_representation'=>'sha256_fingerprint'],['id'=>$actorId,'type'=>$ownerId>0?'Agent':'Admin']);if($ownsTransaction)$db->commit();
+        return $saved;}catch(Throwable $e){if($ownsTransaction&&$db->inTransaction())$db->rollBack();throw $e;}
     }
 }

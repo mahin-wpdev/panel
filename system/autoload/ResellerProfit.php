@@ -52,63 +52,11 @@ class ResellerProfit
                 return true;
             }
 
-            $lock = $db->prepare('SELECT id FROM tbl_resellers WHERE id=? FOR UPDATE');
-            $lock->execute([$resellerId]);
-
-            if (ORM::for_table('tbl_reseller_earnings')->where('recharge_id', $transaction['id'])->find_one()) {
-                if ($ownsTransaction) $db->rollBack();
-                return false;
-            }
-            $reseller = ORM::for_table('tbl_resellers')->where('id', $resellerId)->where('status', 'active')->find_one();
-            if (!$reseller) {
-                self::recordDirect($db,$customer,$transaction,$actorType,$method,$ownsTransaction);
-                return true;
-            }
-            $rp = ORM::for_table('tbl_reseller_packages')->where('reseller_id', $resellerId)
-                ->where('plan_id', $plan['id'])->find_one();
-            if ($rp && empty($rp['status'])) {
-                self::recordDirect($db,$customer,$transaction,$actorType,$method,$ownsTransaction);
-                return true;
-            }
-            $rp = self::resolvePackageConfig($rp, $reseller);
-
-            $selling = round((float)$transaction['price'], 2);
-            $split = self::calculateSplit($selling, $rp);
-            $base = $split['base_cost'];
-            $gross = $split['gross_profit'];
-            $type = $split['profit_type'];
-            $value = $split['profit_value'];
-            $resellerProfit = $split['reseller_profit'];
-            $adminProfit = $split['admin_profit'];
-
-            $e = ORM::for_table('tbl_reseller_earnings')->create();
-            $e->reseller_id = $resellerId; $e->customer_id = $customer['id'];
-            $e->recharge_id = $transaction['id']; $e->package_id = $plan['id'];
-            $e->reseller_package_id = $rp['id']; $e->recharge_amount = $selling;
-            $e->base_cost = $base; $e->gross_profit = $gross; $e->profit_type = $type;
-            $e->profit_value = $value; $e->profit_percentage = $type === 'percentage' ? $value : 0;
-            $e->profit_amount = $resellerProfit; $e->admin_profit = $adminProfit;
-            $e->status = 'earned'; $e->created_at = date('Y-m-d H:i:s');
-            $e->updated_at = date('Y-m-d H:i:s'); $e->save();
-
-            $event = $db->prepare("INSERT INTO tbl_profit_events
-                (recharge_id,customer_id,owner_reseller_id,actor_type,method,recharge_amount,
-                 base_cost,gross_profit,profit_type,profit_value,direct_income,admin_share,
-                 reseller_income,status,effective_on,created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,'earned',?,NOW())");
-            $event->execute([(int)$transaction['id'], (int)$customer['id'], $resellerId,
-                $actorType, $method, $selling, $base,
-                $gross, $type, $value, $adminProfit, $resellerProfit,
-                (string)($transaction['recharged_on'] ?? date('Y-m-d'))]);
-
-            require_once __DIR__.'/ResellerDebt.php';
-            ResellerDebt::recover($db, $resellerId, (int)$transaction['id'], $resellerProfit);
-            if ($ownsTransaction) $db->commit();
-            _log('Reseller earning #'.$e->id.' created for recharge #'.$transaction['id']);
-            return true;
+            // Every reseller-owned recharge returns above with a zero-share canonical profit event.
+            // The former commission/legacy earnings path was unreachable and is intentionally removed.
         } catch (Throwable $e) {
             if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
-            _log('Reseller earning skipped: '.$e->getMessage());
+            _log('Reseller profit event skipped: '.$e->getMessage());
             if (!$ownsTransaction) throw $e;
             return false;
         }
@@ -120,7 +68,10 @@ class ResellerProfit
             || in_array($userType, ['Admin', 'SuperAdmin'], true);
     }
 
-    /** Use the reseller profile rate when a plan has no explicit package rule. */
+    /**
+     * @deprecated Legacy commission helper. Package recharges use zero reseller share;
+     * this helper is intentionally not called by record() and must not create earnings.
+     */
     public static function resolvePackageConfig($packageRule, $reseller)
     {
         if ($packageRule) return $packageRule;
@@ -132,6 +83,7 @@ class ResellerProfit
         ];
     }
 
+    /** @deprecated Legacy helper retained for compatibility; not used by canonical recharge accounting. */
     public static function calculateSplit(float $selling, $packageRule): array
     {
         $base = round(max(0, (float)$packageRule['base_cost']), 2);
@@ -149,17 +101,4 @@ class ResellerProfit
         ];
     }
 
-    private static function recordDirect(PDO $db,$customer,$transaction,$actorType,$method,$ownsTransaction):void
-    {
-        $amount=round((float)$transaction['price'],2);
-        $event=$db->prepare("INSERT INTO tbl_profit_events
-            (recharge_id,customer_id,owner_reseller_id,actor_type,method,recharge_amount,
-             base_cost,gross_profit,profit_type,profit_value,direct_income,admin_share,
-             reseller_income,status,effective_on,created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'earned',?,NOW())");
-        $event->execute([(int)$transaction['id'],(int)$customer['id'],(int)($customer['reseller_id']??0)?:null,
-            $actorType,$method,$amount,$amount,$amount,'direct',0,$amount,0,0,
-            (string)($transaction['recharged_on']??date('Y-m-d'))]);
-        if($ownsTransaction)$db->commit();
-    }
 }

@@ -51,4 +51,47 @@
         </div>
     </div>
 </div>
+
+
+<div class="box box-warning">
+ <div class="box-header with-border"><h4 class="box-title">Global SMS Gateway Policy</h4></div>
+ <form method="post" action="{Text::url('settings/sms-gateway-post')}">
+  <div class="box-body">
+   <input type="hidden" name="csrf_token" value="{$csrf_token}">
+   <input type="hidden" name="sms_gateway_global_enabled" value="0"><div class="checkbox"><label><input type="checkbox" name="sms_gateway_global_enabled" value="1" {if $sms_global_enabled}checked{/if}> Enable global SMS sending</label></div>
+   <input type="hidden" name="sms_gateway_allow_reseller_global" value="0"><div class="checkbox"><label><input type="checkbox" name="sms_gateway_allow_reseller_global" value="1" {if $sms_global_reseller_access}checked{/if}> Allow approved resellers to use the Admin-owned global gateway as fallback</label></div>
+   <p class="help-block">When global SMS sending is disabled, neither Admin nor Resellers can send SMS. Resellers never receive Admin gateway credentials.</p>
+  </div>
+  <div class="box-footer"><button class="btn btn-warning" type="submit" name="save_sms_global_controls" value="1">Save Global SMS Policy</button></div>
+ </form>
+</div>
+
+<div class="box box-info">
+ <div class="box-header with-border"><h4 class="box-title">Reseller SMS Gateway &amp; Template Permissions</h4></div>
+ <div class="box-body">
+  <form method="get" action="{Text::url('')}"><input type="hidden" name="_route" value="settings/sms-gateway"><div class="row"><div class="col-md-6"><label>Select reseller</label><select class="form-control" name="reseller_id" required><option value="">Choose reseller</option>{foreach $sms_permission_resellers as $r}<option value="{$r['id']}" {if $sms_permission_reseller_id==$r['id']}selected{/if}>{$r['name']|escape} ({$r['reseller_code']|escape})</option>{/foreach}</select></div><div class="col-md-2"><label>&nbsp;</label><button class="btn btn-info btn-block">Load</button></div></div></form>
+  {if $sms_permission_reseller}
+  <hr>
+  <form method="post" action="{Text::url('settings/sms-gateway-post')}">
+   <input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="reseller_id" value="{$sms_permission_reseller_id}">
+   <h4>{$sms_permission_reseller['name']|escape}</h4>
+   <input type="hidden" name="allow_own_gateway" value="0"><div class="checkbox"><label><input type="checkbox" name="allow_own_gateway" value="1" {if $sms_reseller_permissions['allow_own_gateway']}checked{/if}> Allow this reseller's own Android SMS gateway device</label></div>
+   <input type="hidden" name="use_global_gateway" value="0"><div class="checkbox"><label><input type="checkbox" name="use_global_gateway" value="1" {if $sms_reseller_permissions['use_global_gateway']}checked{/if}> Allow Admin-owned global gateway fallback</label></div>
+   <input type="hidden" name="allow_test_sms" value="0"><div class="checkbox"><label><input type="checkbox" name="allow_test_sms" value="1" {if $sms_reseller_permissions['allow_test_sms']}checked{/if}> Allow reseller test SMS to its registered mobile number</label></div>
+   <h4>Allowed customer notification templates</h4>
+   <div class="row">{foreach $sms_template_keys as $key=>$label}<div class="col-md-6"><div class="checkbox"><label><input type="hidden" name="template_permissions[{$key}]" value="0"><input type="checkbox" name="template_permissions[{$key}]" value="1" {if $sms_template_permissions[$key]}checked{/if}> {$label|escape} <code>{$key|escape}</code></label></div></div>{/foreach}</div>
+   <button class="btn btn-primary" type="submit" name="save_sms_reseller_controls" value="1">Save Reseller SMS Permissions</button>
+  </form>
+  {/if}
+ </div>
+</div>
+
+<div class="box box-default">
+ <div class="box-header with-border"><h4 class="box-title">Send Test SMS</h4></div>
+ <form method="post" action="{Text::url('settings/sms-gateway-post')}">
+  <div class="box-body"><input type="hidden" name="csrf_token" value="{$csrf_token}"><div class="form-group"><label>Test phone number</label><input class="form-control" name="test_sms_phone" required maxlength="24" placeholder="01XXXXXXXXX"></div><p class="help-block">Sends one test message through the Admin-owned gateway. Credentials are never shown here after initial issuance.</p></div>
+  <div class="box-footer"><button class="btn btn-default" type="submit" name="send_sms_test" value="1">Send Test SMS</button></div>
+ </form>
+<p><a href="{Text::url('logs/sms-audit')}">View SMS Audit Log</a> · <a href="{Text::url('logs/message')}">View SMS History</a></p>
+</div>
 {include file="sections/footer.tpl"}

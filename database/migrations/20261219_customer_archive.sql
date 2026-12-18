@@ -1,0 +1,1 @@
+ALTER TABLE tbl_customers ADD COLUMN IF NOT EXISTS archived_at DATETIME NULL;

@@ -1,54 +1,225 @@
 <?php
-/** Reseller Settings policies, safe defaults and dedicated audit trail. */
-class ResellerSettings
+
+/** Centralized global and per-reseller feature permissions. */
+final class ResellerSettings
 {
-    public static function sections(): array
+    private const DEFINITIONS = [
+        'reseller_registration' => ['label' => 'Reseller Registration (reserved: self-signup not built)', 'default' => true, 'category' => 'Accounts & Security', 'description' => 'Controls reseller self-registration. No public self-registration route is currently implemented.', 'availability' => 'reserved'],
+        'customer_creation' => ['label' => 'Customer Creation', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to create customer accounts.', 'availability' => 'active'],
+        'customer_edit' => ['label' => 'Customer Edit', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to edit basic details of their own customers.', 'availability' => 'active'],
+        'customer_delete' => ['label' => 'Customer Delete', 'default' => false, 'category' => 'Customer Management', 'description' => 'Allow reseller customer archive actions. Permanent deletion remains unavailable.', 'availability' => 'active'],
+        'package_change' => ['label' => 'Package Change', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to apply Admin-assigned packages.', 'availability' => 'active'],
+        'customer_recharge' => ['label' => 'Customer Recharge', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to recharge customers and extend service expiry.', 'availability' => 'active'],
+        'wallet_topup' => ['label' => 'Wallet Top-up', 'default' => true, 'category' => 'Wallet & Payments', 'description' => 'Allow resellers to create wallet top-up requests.', 'availability' => 'active'],
+        'send_money' => ['label' => 'Send Money', 'default' => false, 'category' => 'Wallet & Payments', 'description' => 'Allow resellers to transfer funds between their wallet and their own customers’ wallets.', 'availability' => 'active'],
+        'payment_gateway' => ['label' => 'Payment Gateway', 'default' => true, 'category' => 'Wallet & Payments', 'description' => 'Allow reseller payment receiver configuration and customer payment intents.', 'availability' => 'active'],
+        'sms_management' => ['label' => 'SMS Management', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow reseller SMS gateway device credential management and SMS queue access.', 'availability' => 'active'],
+        'sms_templates' => ['label' => 'SMS Templates', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow resellers to manage their own SMS and WhatsApp templates.', 'availability' => 'active'],
+        'customer_notification' => ['label' => 'Customer Notification', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow reseller-triggered customer SMS, WhatsApp and email notifications.', 'availability' => 'active'],
+        'android_device_name' => ['label' => 'Android Device Name', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Reserved for reseller Android device display-name editing; credential/device access is controlled by SMS Management.', 'availability' => 'reserved'],
+        'two_fa_security' => ['label' => '2FA Security', 'default' => false, 'category' => 'Accounts & Security', 'description' => 'Allow reseller self-service authenticator enrollment and disablement when Admin policy permits.', 'availability' => 'active'],
+        'reseller_profile' => ['label' => 'Reseller Profile', 'default' => true, 'category' => 'Accounts & Security', 'description' => 'Reserved for reseller self-service profile editing; Admin profile management remains available.', 'availability' => 'reserved'],
+    ];
+
+    private static array $globalCache = [];
+    private static array $overrideCache = [];
+    private static array $effectiveCache = [];
+    private static bool $globalLoaded = false;
+    private static array $overrideLoaded = [];
+
+    public static function keys(): array
     {
-        return ['profile'=>'Profile','payment'=>'Payment','sms_gateway'=>'SMS Gateway','android_device'=>'Android Device','notifications'=>'Notifications','customer_defaults'=>'Customer Defaults','security'=>'Security','activity_log'=>'Activity Log'];
+        $keys = [];
+        foreach (self::DEFINITIONS as $key => $definition) {
+            $keys[] = ['key' => $key, 'label' => $definition['label'], 'default' => $definition['default'], 'category' => $definition['category'], 'description' => $definition['description'], 'availability' => $definition['availability']];
+        }
+        return $keys;
     }
-    public static function policy(int $rid, string $section): string
+
+    /** Admin UI groups use the same canonical definitions as server enforcement. */
+    public static function groups(): array
     {
-        if (!isset(self::sections()[$section])) return 'disabled';
-        $q=ORM::get_db()->prepare('SELECT access_mode FROM tbl_reseller_setting_policies WHERE reseller_id=? AND section_key=? LIMIT 1');
-        $q->execute([$rid,$section]);$mode=$q->fetchColumn();
-        return in_array($mode,['enabled','read_only','disabled'],true)?$mode:'enabled';
+        $groups = [];
+        foreach (self::keys() as $setting) {
+            $groups[$setting['category']][] = $setting;
+        }
+        $result = [];
+        foreach ($groups as $name => $settings) $result[] = ['name' => $name, 'settings' => $settings];
+        return $result;
     }
-    public static function canView(int $rid,string $section): bool { return self::policy($rid,$section)!=='disabled'; }
-    public static function canEdit(int $rid,string $section): bool { return self::policy($rid,$section)==='enabled'; }
-    public static function policies(int $rid): array
+
+    private static function definition(string $key): array
     {
-        $out=array_fill_keys(array_keys(self::sections()),'enabled');
-        $q=ORM::get_db()->prepare('SELECT section_key,access_mode FROM tbl_reseller_setting_policies WHERE reseller_id=?');$q->execute([$rid]);
-        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)if(isset($out[$r['section_key']])&&in_array($r['access_mode'],['enabled','read_only','disabled'],true))$out[$r['section_key']]=$r['access_mode'];
-        return $out;
+        if (!array_key_exists($key, self::DEFINITIONS)) {
+            throw new InvalidArgumentException('Unknown reseller setting: ' . $key);
+        }
+        return self::DEFINITIONS[$key];
     }
-    public static function savePolicies(int $rid,int $actor,array $input): void
+
+    /** Pure D5 precedence function; global OFF always wins. */
+    public static function evaluate(?bool $global, ?bool $override, bool $default): bool
     {
-        $db=ORM::get_db();$db->beginTransaction();
-        try{foreach(self::sections() as $key=>$label){$mode=(string)($input[$key]??'enabled');if(!in_array($mode,['enabled','read_only','disabled'],true))throw new InvalidArgumentException('Invalid permission for '.$label.'.');$old=self::policy($rid,$key);$q=$db->prepare('INSERT INTO tbl_reseller_setting_policies(reseller_id,section_key,access_mode,updated_by,created_at,updated_at) VALUES(?,?,?,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE access_mode=VALUES(access_mode),updated_by=VALUES(updated_by),updated_at=NOW()');$q->execute([$rid,$key,$mode,$actor]);if($old!==$mode)self::audit($rid,$actor,'admin','permissions',$key,['access_mode'=>$old],['access_mode'=>$mode]);}$db->commit();}
-        catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+        $globalEnabled = $global ?? $default;
+        if (!$globalEnabled) {
+            return false;
+        }
+        return $override ?? $globalEnabled;
     }
-    public static function defaults(int $rid): array
+
+    private static function loadGlobalSettings(): void
     {
-        $q=ORM::get_db()->prepare('SELECT * FROM tbl_reseller_customer_defaults WHERE reseller_id=? LIMIT 1');$q->execute([$rid]);$r=$q->fetch(PDO::FETCH_ASSOC);
-        return $r?:['default_service_type'=>'PPPoE','default_gateway'=>'','welcome_sms'=>1,'welcome_whatsapp'=>0,'expiry_reminder'=>1];
+        if (self::$globalLoaded) return;
+        foreach (self::DEFINITIONS as $key => $_definition) self::$globalCache[$key] = null;
+        $query = ORM::get_db()->query('SELECT setting_key, enabled FROM tbl_reseller_global_settings');
+        foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (array_key_exists($row['setting_key'], self::DEFINITIONS)) {
+                self::$globalCache[$row['setting_key']] = (int)$row['enabled'] === 1;
+            }
+        }
+        self::$globalLoaded = true;
     }
-    public static function saveDefaults(int $rid,int $actor,array $in): void
+
+    private static function globalValue(string $key): ?bool
     {
-        $service=(string)($in['default_service_type']??'PPPoE');if(!in_array($service,['PPPoE','Hotspot','Others'],true))throw new InvalidArgumentException('Invalid default service type.');
-        $gateway=(string)($in['default_gateway']??'');if($gateway!==''&&!in_array($gateway,array_keys(ResellerWallet::gateways()),true))throw new InvalidArgumentException('Invalid default payment gateway.');
-        if($gateway!==''){$q=ORM::get_db()->prepare("SELECT COUNT(*) FROM tbl_reseller_gateway_configs WHERE reseller_id=? AND gateway=? AND is_enabled=1 AND receiver_number<>''");$q->execute([$rid,$gateway]);if(!(int)$q->fetchColumn())throw new InvalidArgumentException('The default payment gateway must have an enabled receiver account in Payment Settings.');}
-        $before=self::defaults($rid);$after=['default_service_type'=>$service,'default_gateway'=>$gateway,'welcome_sms'=>!empty($in['welcome_sms'])?1:0,'welcome_whatsapp'=>!empty($in['welcome_whatsapp'])?1:0,'expiry_reminder'=>!empty($in['expiry_reminder'])?1:0];
-        $q=ORM::get_db()->prepare('INSERT INTO tbl_reseller_customer_defaults(reseller_id,default_service_type,default_gateway,welcome_sms,welcome_whatsapp,expiry_reminder,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE default_service_type=VALUES(default_service_type),default_gateway=VALUES(default_gateway),welcome_sms=VALUES(welcome_sms),welcome_whatsapp=VALUES(welcome_whatsapp),expiry_reminder=VALUES(expiry_reminder),updated_by=VALUES(updated_by),updated_at=NOW()');
-        $q->execute([$rid,$after['default_service_type'],$after['default_gateway'],$after['welcome_sms'],$after['welcome_whatsapp'],$after['expiry_reminder'],$actor]);self::audit($rid,$actor,'reseller','customer_defaults','updated',$before,$after);
+        self::definition($key);
+        self::loadGlobalSettings();
+        return self::$globalCache[$key];
     }
-    public static function audit(int $rid,int $actor,string $role,string $section,string $action,$before=null,$after=null): void
+
+    private static function loadOverrides(int $resellerId): void
     {
-        $q=ORM::get_db()->prepare('INSERT INTO tbl_reseller_settings_audit(reseller_id,actor_user_id,actor_role,section_key,action,before_data,after_data,ip_address,user_agent,created_at) VALUES(?,?,?,?,?,?,?,?,?,NOW())');
-        $q->execute([$rid>0?$rid:null,$actor>0?$actor:null,substr($role,0,32),substr($section,0,64),substr($action,0,100),$before===null?null:json_encode($before,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$after===null?null:json_encode($after,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),substr((string)($_SERVER['REMOTE_ADDR']??''),0,45),substr((string)($_SERVER['HTTP_USER_AGENT']??''),0,500)]);
+        if (isset(self::$overrideLoaded[$resellerId])) return;
+        foreach (self::DEFINITIONS as $key => $_definition) self::$overrideCache[$resellerId . ':' . $key] = null;
+        if ($resellerId > 0) {
+            $query = ORM::get_db()->prepare('SELECT setting_key, enabled FROM tbl_reseller_setting_overrides WHERE reseller_id = ?');
+            $query->execute([$resellerId]);
+            foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                if (array_key_exists($row['setting_key'], self::DEFINITIONS)) {
+                    self::$overrideCache[$resellerId . ':' . $row['setting_key']] = (int)$row['enabled'] === 1;
+                }
+            }
+        }
+        self::$overrideLoaded[$resellerId] = true;
     }
-    public static function recentAudit(int $rid,int $limit=100): array
+
+    private static function overrideValue(int $resellerId, string $key): ?bool
     {
-        $limit=max(1,min(250,$limit));$q=ORM::get_db()->prepare('SELECT id,actor_user_id,actor_role,section_key,action,before_data,after_data,ip_address,created_at FROM tbl_reseller_settings_audit WHERE reseller_id=? ORDER BY id DESC LIMIT '.$limit);$q->execute([$rid]);return $q->fetchAll(PDO::FETCH_ASSOC);
+        self::definition($key);
+        self::loadOverrides($resellerId);
+        return self::$overrideCache[$resellerId . ':' . $key];
+    }
+
+    public static function effective(int $resellerId, string $key): bool
+    {
+        $definition = self::definition($key);
+        $cacheKey = $resellerId . ':' . $key;
+        if (array_key_exists($cacheKey, self::$effectiveCache)) {
+            return self::$effectiveCache[$cacheKey];
+        }
+        $global = self::globalValue($key);
+        $globalEnabled = $global ?? (bool)$definition['default'];
+        // Do not even read an override when Admin has globally disabled the key.
+        if (!$globalEnabled) {
+            return self::$effectiveCache[$cacheKey] = false;
+        }
+        $override = $resellerId > 0 ? self::overrideValue($resellerId, $key) : null;
+        return self::$effectiveCache[$cacheKey] = self::evaluate($global, $override, (bool)$definition['default']);
+    }
+
+    public static function assertAllowed(int $resellerId, string $key): void
+    {
+        $definition = self::definition($key);
+        if (!self::effective($resellerId, $key)) {
+            throw new RuntimeException($definition['label'] . ($resellerId === 0 ? ' is disabled by Admin globally.' : ' is disabled by Admin for this reseller account.'));
+        }
+    }
+
+    public static function globalValues(): array
+    {
+        $values = [];
+        foreach (self::DEFINITIONS as $key => $definition) {
+            $values[$key] = self::globalValue($key) ?? (bool)$definition['default'];
+        }
+        return $values;
+    }
+
+    public static function overrideValues(int $resellerId): array
+    {
+        self::loadOverrides($resellerId);
+        $values = [];
+        foreach (self::DEFINITIONS as $key => $_definition) {
+            $value = self::$overrideCache[$resellerId . ':' . $key];
+            if ($value !== null) $values[$key] = $value;
+        }
+        return $values;
+    }
+
+    public static function effectiveValues(int $resellerId): array
+    {
+        $values = [];
+        foreach (self::DEFINITIONS as $key => $_definition) {
+            $values[$key] = self::effective($resellerId, $key);
+        }
+        return $values;
+    }
+
+    /** Return the Admin boundary, stored override and final permission for every control. */
+    public static function permissionStates(int $resellerId): array
+    {
+        $globals = self::globalValues();
+        $overrides = self::overrideValues($resellerId);
+        $states = [];
+        foreach (self::DEFINITIONS as $key => $definition) {
+            $globalEnabled = (bool)$globals[$key];
+            $override = array_key_exists($key, $overrides) ? (bool)$overrides[$key] : null;
+            $effective = self::evaluate($globalEnabled, $override, (bool)$definition['default']);
+            $states[$key] = [
+                'global_enabled' => $globalEnabled,
+                'global_state' => $globalEnabled ? 'Allowed' : 'Disabled',
+                'override_value' => $override,
+                'override_state' => $override === null ? 'Inherited' : ($override ? 'Allowed' : 'Disabled'),
+                'effective_enabled' => $effective,
+                'effective_state' => $effective ? 'Allowed' : 'Disabled',
+                'blocked_by_global' => !$globalEnabled && $override === true,
+            ];
+        }
+        return $states;
+    }
+
+    public static function saveGlobal(string $key, bool $enabled, int $updatedBy): void
+    {
+        self::definition($key);
+        if(!class_exists('ResellerAudit'))require_once __DIR__.'/ResellerAudit.php';if(!ResellerAudit::schemaReady())throw new RuntimeException('Reseller audit migration is required before changing permissions.');$db=ORM::get_db();$old=$db->prepare('SELECT enabled FROM tbl_reseller_global_settings WHERE setting_key=?');$old->execute([$key]);$previous=$old->fetchColumn();
+        $query = ORM::get_db()->prepare('INSERT INTO tbl_reseller_global_settings (setting_key, enabled, updated_by, updated_at) VALUES (?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), updated_by = VALUES(updated_by), updated_at = NOW()');
+        $query->execute([$key, $enabled ? 1 : 0, $updatedBy]);
+        ResellerAudit::record('permission.global_setting_changed',0,['setting'=>$key,'enabled'=>$previous===false?null:(bool)$previous],['setting'=>$key,'enabled'=>$enabled]);
+        self::invalidate();
+    }
+
+    public static function saveOverride(int $resellerId, string $key, ?bool $enabled, int $updatedBy): void
+    {
+        self::definition($key);
+        if(!class_exists('ResellerAudit'))require_once __DIR__.'/ResellerAudit.php';if(!ResellerAudit::schemaReady())throw new RuntimeException('Reseller audit migration is required before changing permissions.');$db=ORM::get_db();$old=$db->prepare('SELECT enabled FROM tbl_reseller_setting_overrides WHERE reseller_id=? AND setting_key=?');$old->execute([$resellerId,$key]);$previous=$old->fetchColumn();
+        if ($resellerId <= 0) {
+            throw new InvalidArgumentException('A valid reseller is required for a setting override.');
+        }
+        if ($enabled === null) {
+            $query = ORM::get_db()->prepare('DELETE FROM tbl_reseller_setting_overrides WHERE reseller_id = ? AND setting_key = ?');
+            $query->execute([$resellerId, $key]);
+        } else {
+            $query = ORM::get_db()->prepare('INSERT INTO tbl_reseller_setting_overrides (reseller_id, setting_key, enabled, updated_by, updated_at) VALUES (?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), updated_by = VALUES(updated_by), updated_at = NOW()');
+            $query->execute([$resellerId, $key, $enabled ? 1 : 0, $updatedBy]);
+        }
+        ResellerAudit::record('permission.reseller_override_changed',$resellerId,['setting'=>$key,'enabled'=>$previous===false?null:(bool)$previous],['setting'=>$key,'enabled'=>$enabled]);
+        self::invalidate();
+    }
+
+    public static function invalidate(): void
+    {
+        self::$globalCache = [];
+        self::$overrideCache = [];
+        self::$effectiveCache = [];
+        self::$globalLoaded = false;
+        self::$overrideLoaded = [];
     }
 }

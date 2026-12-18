@@ -1,0 +1,38 @@
+<?php
+declare(strict_types=1);
+$root=dirname(__DIR__,2);
+$service=file_get_contents($root.'/system/autoload/AdminPaymentManagement.php');
+$wallet=file_get_contents($root.'/system/autoload/ResellerWallet.php');
+$controller=file_get_contents($root.'/system/controllers/reseller.php');
+$template=file_get_contents($root.'/ui/ui/admin/reseller/payment-management.tpl');
+$header=file_get_contents($root.'/ui/ui/admin/header.tpl');
+$updates=file_get_contents($root.'/system/updates.json');
+$migration=file_get_contents($root.'/database/migrations/2026121905_payment_reversal_adjustments.sql');
+$checks=[];
+$checks['Rocket SMS supports evidence-based manual verification when no parser exists']=strpos($service,"gatewayEventKey(\$gateway)==='rocket'")!==false&&strpos($service,"'gateway'=>'Rocket'")!==false;
+$checks['Android SMS inbox records are included for manual review']=strpos($service,'tbl_sms_gateway_inbox')!==false&&strpos($service,'approveSmsInbox')!==false&&strpos($service,'tbl_mobile_payment_receipts')!==false;
+$checks['existing gateway, reseller top-up, customer payment, transaction and Send Money sources reused']=strpos($service,'tbl_payment_gateway')!==false&&strpos($service,'tbl_reseller_topup_requests')!==false&&strpos($service,'tbl_reseller_customer_payments')!==false&&strpos($service,'tbl_transactions')!==false&&strpos($service,'tbl_reseller_customer_wallet_ledger')!==false;
+$checks['all seven requested payment categories exposed']=strpos($controller,"'bkash'=>'bKash'")!==false&&strpos($controller,"'nagad'=>'Nagad'")!==false&&strpos($controller,"'rocket'=>'Rocket'")!==false&&strpos($controller,"'reseller_wallet_topup'=>'Reseller Wallet Top-up'")!==false&&strpos($controller,"'customer_wallet_topup'=>'Customer Wallet Top-up'")!==false&&strpos($controller,"'customer_package_payment'=>'Customer Package Payment'")!==false&&strpos($controller,"'send_money'=>'Send Money'")!==false;
+$checks['requested payment detail columns present']=strpos($template,'Reseller</th>')!==false&&strpos($template,'Customer</th>')!==false&&strpos($template,'Username</th>')!==false&&strpos($template,'Sender Number</th>')!==false&&strpos($template,'Transaction ID</th>')!==false&&strpos($template,'Reference</th>')!==false&&strpos($template,'Invoice</th>')!==false&&strpos($template,'Payment Time')!==false;
+$checks['invoice history respects reseller ownership filter']=strpos($service,'COALESCE(NULLIF(t.owner_reseller_id,0),c.reseller_id) reseller_id')!==false;
+$checks['search, date, reseller and payment type filters']=strpos($controller,"_req('search'")!==false&&strpos($controller,"_req('from'")!==false&&strpos($controller,"_req('to'")!==false&&strpos($controller,"_req('reseller_id'")!==false&&strpos($controller,"_req('payment_type'")!==false;
+$checks['Admin-only POST, CSRF and confirmation guards']=strpos($controller,"if(!\$isAdmin)_alert('Unified Admin Payment Management")!==false&&strpos($controller,"payment-approve")!==false&&strpos($controller,"payment-reject")!==false&&strpos($controller,"payment-reverse")!==false&&strpos($controller,"confirm_payment_action")!==false;
+$checks['manual verification checks amount, sender and transaction ID']=strpos($service,'Transaction ID, sender number, exact amount and verification reason are required.')!==false&&strpos($service,'duplicateGatewayTrx')!==false;
+$checks['cross-source TrxID duplicate checks and unique provider-level event claim']=strpos($service,'tbl_reseller_wallet_payment_events')!==false&&strpos($wallet,'gatewayEventKey')!==false&&strpos($wallet,'Duplicate gateway TrxID already used by another payment.')!==false&&strpos($service,'admin_core_payment')!==false;
+$checks['reseller wallet top-up approval uses existing atomic wallet/commission flow']=strpos($service,'ResellerWallet::creditTopupFromSms')!==false&&strpos($wallet,'ResellerCommission::recordWalletTopup')!==false;
+$checks['customer package payment approval uses existing recharge flow']=strpos($service,'ResellerWallet::processCustomerPayment')!==false&&strpos($service,'Package::rechargeUser')!==false;
+$checks['customer wallet top-up approval is idempotent']=strpos($service,'creditCustomerWalletForPayment')!==false&&strpos($service,'recharge_operation_key')!==false;
+$checks['reject changes status and retains payment record']=strpos($service,"SET status='failed'")!==false&&strpos($service,'DELETE FROM tbl_payment_gateway')===false;
+$checks['Admin review metadata is appended without overwriting original gateway response']=strpos($service,'_admin_verification')!==false&&strpos($service,'_admin_review')!==false&&strpos($service,'original_response')!==false;
+$checks['reversal is append-only and source-idempotent']=strpos($service,'tbl_payment_reversal_adjustments')!==false&&strpos($migration,'uq_payment_reversal_source')!==false&&strpos($migration,'uq_payment_reversal_idempotency')!==false;
+$checks['reversal protects reserved and already-spent balances']=strpos($service,'reserved_balance')!==false&&strpos($service,'Customer has already spent these funds; reversal blocked.')!==false;
+$checks['package payment reversal is blocked pending service reconciliation']=strpos($service,'Package payments require service/expiry reconciliation')!==false;
+$checks['Send Money reversal writes compensating wallet ledger entries']=strpos($service,"'debit',?,?,?,?,?,?,?)")!==false&&strpos($service,"'payment_reversal','credit'")!==false;
+$checks['Admin reversal is audit logged and uses existing activity-log columns']=strpos($service,"'payment.reversed'")!==false&&strpos($controller,'Admin payment reversal')!==false&&strpos($service,'tbl_reseller_activity_logs(reseller_id,customer_id')===false;
+$checks['duplicate TrxIDs are visibly flagged']=strpos($service,'duplicate_detected')!==false&&strpos($template,'Duplicate TrxID')!==false;
+$checks['reversal migration is registered with updater']=strpos($updates,'2026.12.19.5')!==false&&strpos($updates,'tbl_payment_reversal_adjustments')!==false;
+$checks['Admin menu links to unified payment management']=strpos($header,'reseller/payment-review')!==false;
+$checks['no financial history delete statements']=strpos($service,'DELETE FROM')===false;
+foreach($checks as $name=>$ok){echo ($ok?'PASS':'FAIL').': '.$name."\n";if(!$ok)$failed[]=$name;}
+if(!empty($failed))throw new RuntimeException('Phase 5.1 static checks failed: '.implode('; ',$failed));
+echo "PASS: all Phase 5.1 static checks\n";

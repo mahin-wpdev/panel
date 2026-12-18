@@ -33,6 +33,14 @@ class Message
     }
 
 
+    public static function resolveReceivers(string $txt, array $context = []): string
+    {
+        if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
+        $resellerId = (($context['source_type'] ?? 'admin') === 'reseller' && !empty($context['reseller_id']))
+            ? (int)$context['reseller_id'] : null;
+        return ResellerNotificationTemplates::replaceReceiverPlaceholders($txt, $resellerId);
+    }
+
     public static function customerOwnershipContext($customer): array
     {
         $resellerId = 0;
@@ -48,15 +56,27 @@ class Message
 
     public static function findSmsGatewayDevice(string $sourceType = 'admin', ?int $resellerId = null)
     {
+        if (!class_exists('ResellerSmsManagement')) require_once __DIR__ . '/ResellerSmsManagement.php';
+        if (!ResellerSmsManagement::globalEnabled()) return null;
         $sourceType = $sourceType === 'reseller' ? 'reseller' : 'admin';
-        $query = ORM::for_table('tbl_sms_gateway_devices')->where('is_enabled', 1)->where('owner_type', $sourceType);
-        if ($sourceType === 'reseller') {
-            if (!$resellerId || $resellerId < 1) return null;
-            $query->where('reseller_id', $resellerId);
-        } else {
-            $query->where_null('reseller_id');
+        if ($sourceType === 'admin') {
+            return ORM::for_table('tbl_sms_gateway_devices')->where('is_enabled', 1)->where('owner_type', 'admin')->where_null('reseller_id')->order_by_desc('last_seen_at')->find_one();
         }
-        return $query->order_by_desc('last_seen_at')->find_one();
+        if (!$resellerId || $resellerId < 1) return null;
+        try {
+            if (!class_exists('ResellerSettings')) require_once __DIR__ . '/ResellerSettings.php';
+            ResellerSettings::assertAllowed($resellerId, 'sms_management');
+            ResellerSettings::assertAllowed($resellerId, 'customer_notification');
+        } catch (Throwable $e) { return null; }
+        $permission=ResellerSmsManagement::config($resellerId);
+        if (!empty($permission['allow_own_gateway'])) {
+            $own=ORM::for_table('tbl_sms_gateway_devices')->where('is_enabled',1)->where('owner_type','reseller')->where('reseller_id',$resellerId)->order_by_desc('last_seen_at')->find_one();
+            if($own)return $own;
+        }
+        if (!empty($permission['use_global_gateway']) && ResellerSmsManagement::globalResellerAccessEnabled()) {
+            return ORM::for_table('tbl_sms_gateway_devices')->where('is_enabled',1)->where('owner_type','admin')->where_null('reseller_id')->order_by_desc('last_seen_at')->find_one();
+        }
+        return null;
     }
 
     public static function sendSMS($phone, $txt, array $context = [])
@@ -64,7 +84,33 @@ class Message
         global $config;
         $sourceType = (($context['source_type'] ?? 'admin') === 'reseller') ? 'reseller' : 'admin';
         $resellerId = $sourceType === 'reseller' && !empty($context['reseller_id']) ? (int)$context['reseller_id'] : null;
+        if (!class_exists('ResellerSmsManagement')) require_once __DIR__ . '/ResellerSmsManagement.php';
+        if (!ResellerSmsManagement::globalEnabled()) {
+            self::logMessage('SMS', (string)$phone, (string)$txt, 'Blocked', 'SMS gateway is globally disabled by Admin.', $sourceType, $resellerId);
+            ResellerSmsManagement::audit('sms.send.blocked_global',$sourceType,$resellerId??0,$resellerId,['recipient'=>(string)$phone]);
+            return false;
+        }
+        if ($resellerId) {
+            try { if (!class_exists('ResellerSettings')) require_once __DIR__ . '/ResellerSettings.php'; ResellerSettings::assertAllowed($resellerId, 'customer_notification'); }
+            catch (Throwable $e) { self::logMessage('SMS', (string)$phone, (string)$txt, 'Blocked', 'Reseller notification disabled: ' . $e->getMessage(), 'reseller', $resellerId); return ''; }
+        }
+        if($resellerId && strtolower(trim((string)($config['sms_url']??'')))!=='android-sim'){
+            $smsPermission=ResellerSmsManagement::config($resellerId);
+            if(empty($smsPermission['use_global_gateway']) || !ResellerSmsManagement::globalResellerAccessEnabled()){
+                self::logMessage('SMS',(string)$phone,(string)$txt,'Blocked','Admin has not allowed this reseller to use the global SMS gateway.','reseller',$resellerId);
+                ResellerSmsManagement::audit('sms.send.blocked_gateway_permission','reseller',$resellerId,$resellerId,['recipient'=>(string)$phone]);
+                return false;
+            }
+        }
         if (empty($txt)) return "";
+        $smsIdempotencyKey=trim((string)($context['idempotency_key']??''));
+        if($smsIdempotencyKey!=='' && !empty($config['sms_url']) && strtolower(trim((string)($config['sms_url']??'')))!=='android-sim'){
+            if(!preg_match('/^[A-Za-z0-9._:-]{8,128}$/D',$smsIdempotencyKey))throw new InvalidArgumentException('Invalid SMS idempotency key.');
+            if(!ResellerSmsManagement::claimIdempotency($smsIdempotencyKey,Lang::phoneFormat($phone),(string)$txt)){
+                ResellerSmsManagement::audit('sms.send.duplicate_suppressed',$sourceType,$resellerId??0,$resellerId,['recipient'=>(string)$phone]);
+                return false;
+            }
+        }
         if (function_exists('jmapp_replace_placeholder')) $txt = jmapp_replace_placeholder($txt);
         if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
         $txt = ResellerNotificationTemplates::replaceReceiverPlaceholders((string)$txt,$resellerId);
@@ -72,13 +118,20 @@ class Message
 
         if (strtolower(trim((string) ($config['sms_url'] ?? ''))) === 'android-sim') {
             try {
+                $idempotencyKey=trim((string)($context['idempotency_key']??''));
+                if($idempotencyKey!==''){
+                    if(!preg_match('/^[A-Za-z0-9._:-]{8,128}$/D',$idempotencyKey))throw new InvalidArgumentException('Invalid SMS idempotency key.');
+                    $existing=ORM::for_table('tbl_sms_gateway_outbox')->where('idempotency_key',hash('sha256',$idempotencyKey))->find_one();
+                    if($existing){
+                        if((string)$existing['recipient']!==Lang::phoneFormat($phone)||(string)$existing['message_content']!==(string)$txt)throw new RuntimeException('SMS idempotency key was already used for a different message.');
+                        return (string)$existing['id'];
+                    }
+                }
                 $device = self::findSmsGatewayDevice($sourceType, $resellerId);
-                if (!$device) throw new RuntimeException('No enabled Android SMS gateway device is assigned to this owner');
+                if (!$device) throw new RuntimeException('No enabled SMS gateway device is available under the Admin permissions for this owner');
 
-                $messageId = bin2hex(random_bytes(16));
-                $now = date('Y-m-d H:i:s');
+                $now=date('Y-m-d H:i:s');
                 $outbox = ORM::for_table('tbl_sms_gateway_outbox')->create();
-                $outbox->id = $messageId;
                 $outbox->device_id = (string) $device['device_id'];
                 $outbox->recipient = Lang::phoneFormat($phone);
                 $outbox->message_content = $txt;
@@ -91,36 +144,49 @@ class Message
                 $outbox->sent_at = null;
                 $outbox->source_type = $sourceType;
                 $outbox->reseller_id = $resellerId;
+                $outbox->idempotency_key = $idempotencyKey!=='' ? hash('sha256',$idempotencyKey) : null;
                 $outbox->save();
-
-                try { self::logMessage('Android SIM SMS', $phone, $txt, 'Queued', 'Outbox ID: ' . $messageId, $sourceType, $resellerId); }
+                $messageId=(string)$outbox->id;
+                try {
+                    $logId=self::logMessage('Android SIM SMS', $phone, $txt, 'Queued', 'Outbox ID: ' . $messageId, $sourceType, $resellerId);
+                    if($logId){$link=ORM::for_table('tbl_sms_gateway_outbox')->where('id',(int)$messageId)->find_one();if($link){$link->message_log_id=(int)$logId;$link->save();}}
+                }
                 catch (Throwable $logError) { error_log('[JM SMS Gateway] Queue log failed: ' . $logError->getMessage()); }
+                ResellerSmsManagement::audit('sms.outbox.queued',$sourceType,$resellerId??0,$resellerId,['outbox_id'=>$messageId,'recipient'=>(string)$phone,'device_owner'=>(string)$device['owner_type']]);
                 return $messageId;
             } catch (Throwable $e) {
-                try { self::logMessage('Android SIM SMS', $phone, $txt, 'Error', $e->getMessage(), $sourceType, $resellerId); }
+                try { self::logMessage('Android SIM SMS', $phone, $txt, 'Error', $sourceType==='reseller'?'Gateway submission failed. Ask Admin to review the SMS audit log.':$e->getMessage(), $sourceType, $resellerId); }
                 catch (Throwable $logError) { error_log('[JM SMS Gateway] Error log failed: ' . $logError->getMessage()); }
+                ResellerSmsManagement::audit('sms.outbox.failed',$sourceType,$resellerId??0,$resellerId,['recipient'=>(string)$phone,'error'=>$e->getMessage()]);
                 return false;
             }
         }
 
         if (!empty($config['sms_url'])) {
             if (strlen($config['sms_url']) > 4 && substr($config['sms_url'], 0, 4) != "http") {
-                if (strlen($txt) > 160) {
-                    $parts = str_split($txt, 160);
-                    try {
-                        foreach ($parts as $part) {
-                            self::sendSMS($phone, $part, $context);
-                            self::logMessage('SMS', $phone, $part, 'Success', null, $sourceType, $resellerId);
-                        }
-                    } catch (Throwable $e) {
-                        self::logMessage('SMS', $phone, $txt, 'Error', $e->getMessage(), $sourceType, $resellerId);
+                $isGsm=preg_match('/^[\x00-\x7F]*$/D',(string)$txt)===1;
+                $singleLimit=$isGsm?160:70;$partLimit=$isGsm?153:67;
+                if (mb_strlen($txt,'UTF-8') > $singleLimit) {
+                    $parts=[];$length=mb_strlen($txt,'UTF-8');
+                    for($offset=0;$offset<$length;$offset+=$partLimit)$parts[]=mb_substr($txt,$offset,$partLimit,'UTF-8');
+                    $sendContext=$context;unset($sendContext['idempotency_key']);$allSent=true;
+                    foreach ($parts as $part) {
+                        try{$partResult=self::sendSMS($phone,$part,$sendContext);if($partResult===false)$allSent=false;self::logMessage('SMS',$phone,$part,$partResult===false?'Error':'Success',null,$sourceType,$resellerId);}
+                        catch(Throwable $e){$allSent=false;self::logMessage('SMS',$phone,$part,'Error',$e->getMessage(),$sourceType,$resellerId);}
                     }
+                    if($smsIdempotencyKey!=='')ResellerSmsManagement::finishIdempotency($smsIdempotencyKey,$allSent?'sent':'failed');
+                    ResellerSmsManagement::audit($allSent?'sms.send.sent':'sms.send.failed',$sourceType,$resellerId??0,$resellerId,['recipient'=>(string)$phone,'gateway'=>'mikrotik','segments'=>count($parts)]);
+                    return $allSent;
                 } else {
                     try {
                         self::MikrotikSendSMS($config['sms_url'], $phone, $txt);
                         self::logMessage('MikroTikSMS', $phone, $txt, 'Success', null, $sourceType, $resellerId);
+                        if($smsIdempotencyKey!=='')ResellerSmsManagement::finishIdempotency($smsIdempotencyKey,'sent');
+                        ResellerSmsManagement::audit('sms.send.sent',$sourceType,$resellerId??0,$resellerId,['recipient'=>(string)$phone,'gateway'=>'mikrotik']);
                     } catch (Throwable $e) {
-                        self::logMessage('MikroTikSMS', $phone, $txt, 'Error', $e->getMessage(), $sourceType, $resellerId);
+                        self::logMessage('MikroTikSMS', $phone, $txt, 'Error', $sourceType==='reseller'?'Gateway request failed. Ask Admin to review the SMS audit log.':$e->getMessage(), $sourceType, $resellerId);
+                        if($smsIdempotencyKey!=='')ResellerSmsManagement::finishIdempotency($smsIdempotencyKey,'failed');
+                        ResellerSmsManagement::audit('sms.send.failed',$sourceType,$resellerId??0,$resellerId,['recipient'=>(string)$phone,'gateway'=>'mikrotik','error'=>$e->getMessage()]);
                     }
                 }
             } else {
@@ -129,9 +195,13 @@ class Message
                 try {
                     $response = Http::getData($smsurl);
                     self::logMessage('SMS HTTP Response', $phone, $txt, 'Success', $response, $sourceType, $resellerId);
+                    if($smsIdempotencyKey!=='')ResellerSmsManagement::finishIdempotency($smsIdempotencyKey,'sent');
+                    ResellerSmsManagement::audit('sms.send.sent',$sourceType,$resellerId??0,$resellerId,['recipient'=>(string)$phone,'gateway'=>'http']);
                     return $response;
                 } catch (Throwable $e) {
-                    self::logMessage('SMS HTTP Request', $phone, $txt, 'Error', $e->getMessage(), $sourceType, $resellerId);
+                    self::logMessage('SMS HTTP Request', $phone, $txt, 'Error', $sourceType==='reseller'?'Gateway request failed. Ask Admin to review the SMS audit log.':$e->getMessage(), $sourceType, $resellerId);
+                    if($smsIdempotencyKey!=='')ResellerSmsManagement::finishIdempotency($smsIdempotencyKey,'failed');
+                    ResellerSmsManagement::audit('sms.send.failed',$sourceType,$resellerId??0,$resellerId,['recipient'=>(string)$phone,'gateway'=>'http','error'=>$e->getMessage()]);
                 }
             }
         }
@@ -163,6 +233,10 @@ class Message
         global $config;
         $sourceType = (($context['source_type'] ?? 'admin') === 'reseller') ? 'reseller' : 'admin';
         $resellerId = $sourceType === 'reseller' && !empty($context['reseller_id']) ? (int)$context['reseller_id'] : null;
+        if ($resellerId) {
+            try { if (!class_exists('ResellerSettings')) require_once __DIR__ . '/ResellerSettings.php'; ResellerSettings::assertAllowed($resellerId, 'customer_notification'); }
+            catch (Throwable $e) { self::logMessage('WhatsApp', (string)$phone, (string)$txt, 'Blocked', 'Reseller notification disabled: ' . $e->getMessage(), 'reseller', $resellerId); return ''; }
+        }
         if (empty($txt)) return "";
         if (function_exists('jmapp_replace_placeholder')) $txt = jmapp_replace_placeholder($txt);
         if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
@@ -241,9 +315,18 @@ class Message
         return false;
     }
 
-    public static function sendEmail($to, $subject, $body, $attachmentPath = null)
+    public static function sendEmail($to, $subject, $body, $attachmentPath = null, array $context = [])
     {
         global $config, $PAGES_PATH, $debug_mail;
+        if (($context['source_type'] ?? 'admin') === 'reseller' && !empty($context['reseller_id'])) {
+            try {
+                if (!class_exists('ResellerSettings')) require_once __DIR__ . '/ResellerSettings.php';
+                ResellerSettings::assertAllowed((int)$context['reseller_id'], 'customer_notification');
+            } catch (Throwable $e) {
+                self::logMessage('Email', (string)$to, (string)$body, 'Blocked', 'Reseller notification disabled: ' . $e->getMessage(), 'reseller', (int)$context['reseller_id']);
+                return '';
+            }
+        }
         if (empty($body)) {
             return "";
         }
@@ -396,7 +479,7 @@ class Message
             if ($via == 'sms') {
                 Message::sendSMS($customer['phonenumber'], $msg, self::customerOwnershipContext($customer));
             } else if ($via == 'email') {
-                self::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Internet Plan Reminder"), $msg);
+                self::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Internet Plan Reminder"), self::resolveReceivers($msg, self::customerOwnershipContext($customer)), null, self::customerOwnershipContext($customer));
             } else if ($via == 'wa') {
                 Message::sendWhatsapp($customer['phonenumber'], $msg, self::customerOwnershipContext($customer));
             }
@@ -418,11 +501,11 @@ class Message
             if ($via == 'sms') {
                 Message::sendSMS($phone, $msg, self::customerOwnershipContext($cust));
             } else if ($via == 'email') {
-                self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Balance Notification"), $msg);
+                self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Balance Notification"), self::resolveReceivers($msg, self::customerOwnershipContext($cust)), null, self::customerOwnershipContext($cust));
             } else if ($via == 'wa') {
                 Message::sendWhatsapp($phone, $msg, self::customerOwnershipContext($cust));
             }
-            self::addToInbox($cust['id'], Lang::T('Balance Notification'), $msg);
+            self::addToInbox($cust['id'], Lang::T('Balance Notification'), self::resolveReceivers($msg, self::customerOwnershipContext($cust)));
         }
         return "$via: $msg";
     }
@@ -477,7 +560,7 @@ class Message
         if ($config['user_notification_payment'] == 'sms') {
             Message::sendSMS($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
         } else if ($config['user_notification_payment'] == 'email') {
-            self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' #' . $trx['invoice'], $textInvoice);
+            self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' #' . $trx['invoice'], self::resolveReceivers($textInvoice, self::customerOwnershipContext($cust)), null, self::customerOwnershipContext($cust));
         } else if ($config['user_notification_payment'] == 'wa') {
             Message::sendWhatsapp($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
         }
@@ -526,5 +609,6 @@ class Message
         $log->source_type = $sourceType === 'reseller' ? 'reseller' : 'admin';
         $log->reseller_id = $sourceType === 'reseller' && $resellerId ? (int)$resellerId : null;
         $log->save();
+        return (int)$log->id;
     }
 }

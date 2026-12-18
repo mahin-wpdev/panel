@@ -6,6 +6,8 @@
  */
 declare(strict_types=1);
 
+require_once __DIR__ . '/../autoload/ResellerSettings.php';
+
 function jm_app_table(PDO $db, string $table): bool {
     static $cache = [];
     if (!preg_match('/^[a-z0-9_]+$/', $table)) return false;
@@ -158,9 +160,9 @@ function jm_app_home(PDO $db, array $identity): array {
         }
         if (jm_app_table($db,'tbl_reseller_packages') && jm_app_table($db,'tbl_plans')) {
             $allowedPackages=jm_app_rows($db,
-                "SELECT p.id,p.name_plan,p.type,p.price,p.validity,p.validity_unit
+                "SELECT p.id,p.name_plan,p.type,rp.customer_price AS price,p.validity,p.validity_unit
                  FROM tbl_reseller_packages rp JOIN tbl_plans p ON p.id=rp.plan_id
-                 WHERE rp.reseller_id=? AND p.enabled=1 ORDER BY p.name_plan ASC LIMIT 20",[$resellerId]);
+                 WHERE rp.reseller_id=? AND rp.status=1 AND p.enabled=1 ORDER BY p.name_plan ASC LIMIT 20",[$resellerId]);
         }
         $summary['profit_payable_bdt']=jm_app_num($earned-$settled);
         $summary['profit_today_bdt']=jm_app_num($today);
@@ -356,6 +358,9 @@ function jm_app_routers(PDO $db, array $identity): array {
 function jm_app_sms(PDO $db,array $identity,string $filter='all'): array {
     if (!jm_app_table($db,'tbl_message_logs')) return jm_app_disabled('SMS logs are unavailable.');
     if (!in_array($identity['role'],['admin','reseller'],true)) respond(403,['error'=>'FORBIDDEN']);
+    if ($identity['role']==='reseller' && !ResellerSettings::effective((int)$identity['reseller_id'], 'sms_management')) {
+        respond(403,['error'=>'FEATURE_DISABLED','feature'=>'sms_management']);
+    }
     $where=[];$params=[];
     if ($identity['role']==='reseller') {
         $where[]="source_type='reseller' AND reseller_id=?";

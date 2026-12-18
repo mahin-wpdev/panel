@@ -1,5 +1,7 @@
 <?php
 /** Customer-wallet-funded prorata extension of an Admin-assigned active package. */
+require_once __DIR__.'/ResellerPackageManager.php';
+
 class ResellerExpiryExtension
 {
     private static function validityDays(array $plan): float
@@ -51,7 +53,7 @@ class ResellerExpiryExtension
                 throw new RuntimeException('This expiry operation is pending Admin reconciliation and cannot be repeated.');
             }
 
-            $q = $db->prepare('SELECT id,username,balance,status,approval_status,reseller_id FROM tbl_customers WHERE id=? AND reseller_id=? FOR UPDATE');
+            $q = $db->prepare('SELECT id,username,balance,status,approval_status,reseller_id FROM tbl_customers WHERE id=? AND reseller_id=? AND archived_at IS NULL FOR UPDATE');
             $q->execute([$customerId,$resellerId]);
             $customer = $q->fetch(PDO::FETCH_ASSOC);
             if (!$customer) throw new RuntimeException('Customer does not belong to this reseller.');
@@ -71,7 +73,7 @@ class ResellerExpiryExtension
             if (!$assigned) throw new RuntimeException('The active package is not assigned to this reseller.');
 
             $validityDays = self::validityDays($plan->as_array());
-            $packagePrice = round((float)$plan['price'],2);
+            $packagePrice = (float)ResellerPackageManager::validatePrice($assigned['customer_price']);
             if ($validityDays <= 0 || $packagePrice <= 0) throw new RuntimeException('Package validity or Admin price is invalid.');
             $baseAmount = round(($packagePrice / $validityDays) * $extraDays,2);
             if ($baseAmount < 0.01) throw new RuntimeException('Prorata extension amount is below the minimum charge.');
@@ -100,12 +102,12 @@ class ResellerExpiryExtension
                 if (!$txn) throw new RuntimeException('Expiry extension invoice is missing; Admin review required.');
 
                 $db->beginTransaction();
-                $q = $db->prepare('SELECT balance FROM tbl_customers WHERE id=? AND reseller_id=? FOR UPDATE');
+                $q = $db->prepare('SELECT balance FROM tbl_customers WHERE id=? AND reseller_id=? AND archived_at IS NULL FOR UPDATE');
                 $q->execute([$customerId,$resellerId]);
                 $before = $q->fetchColumn();
                 if ($before === false || (float)$before + 0.0001 < $amount) throw new RuntimeException('Customer wallet balance changed; Admin reconciliation required.');
                 $after = round((float)$before - $amount,2);
-                $u = $db->prepare('UPDATE tbl_customers SET balance=? WHERE id=? AND reseller_id=? AND balance>=?');
+                $u = $db->prepare('UPDATE tbl_customers SET balance=? WHERE id=? AND reseller_id=? AND archived_at IS NULL AND balance>=?');
                 $u->execute([$after,$customerId,$resellerId,$amount]);
                 if ($u->rowCount() !== 1) throw new RuntimeException('Customer wallet debit failed.');
                 $q = $db->prepare("INSERT INTO tbl_reseller_customer_wallet_ledger

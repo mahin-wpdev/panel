@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../autoload/ResellerAudit.php';
 
 /**
  *  PHP Mikrotik Billing (https://github.com/hotspotbilling/phpnuxbill/)
@@ -6,6 +7,7 @@
  **/
 
 _admin();
+$GLOBALS['admin']=$admin;
 if ($admin['user_type'] === 'Agent') {
     r2(getUrl('reseller'), 'e', 'Customer access is available from your reseller dashboard only.');
 }
@@ -472,6 +474,8 @@ switch ($action) {
         run_hook('delete_customer'); #HOOK
         $c = ORM::for_table('tbl_customers')->find_one($id);
         if ($c) {
+            $auditResellerId=(int)($c['reseller_id']??0);$auditCustomerBefore=[];
+            if($auditResellerId>0){if(!ResellerAudit::schemaReady())r2(getUrl('customers/view/').$id,'e','Reseller audit migration is required before deleting a reseller-owned customer.');$auditCustomerBefore=ResellerAudit::snapshot('tbl_customers','id',(int)$id,['id','username','fullname','status','approval_status','balance','reseller_id','archived_at']);}
             // Delete the associated Customers Attributes records from tbl_customer_custom_fields table
             ORM::for_table('tbl_customers_fields')->where('customer_id', $id)->delete_many();
             //Delete active package
@@ -495,10 +499,9 @@ switch ($action) {
                 } catch (Exception $e) {
                 }
             }
-            try {
-                $c->delete();
-            } catch (Exception $e) {
-            }
+            $c->delete();
+            $stillExists=ORM::for_table('tbl_customers')->find_one($id);if($stillExists)throw new RuntimeException('Customer deletion failed; the audit entry was not recorded as successful.');
+            if($auditResellerId>0)ResellerAudit::record('customer.deleted',$auditResellerId,$auditCustomerBefore,['deleted'=>true],['customer_id'=>(int)$id]);
             r2(getUrl('customers/list'), 's', Lang::T('User deleted Successfully'));
         }
         break;
@@ -603,17 +606,17 @@ switch ($action) {
                     'sms' => [
                         'enabled' => isset($_POST['sms']),
                         'method' => 'sendSMS',
-                        'args' => [$d['phonenumber'], $welcomeMessage]
+                        'args' => [$d['phonenumber'], $welcomeMessage, Message::customerOwnershipContext($d)]
                     ],
                     'whatsapp' => [
                         'enabled' => isset($_POST['wa']),
                         'method' => 'sendWhatsapp',
-                        'args' => [$d['phonenumber'], $welcomeWhatsapp]
+                        'args' => [$d['phonenumber'], $welcomeWhatsapp, Message::customerOwnershipContext($d)]
                     ],
                     'email' => [
                         'enabled' => isset($_POST['mail']),
                         'method' => 'Message::sendEmail',
-                        'args' => [$d['email'], $emailSubject, $welcomeMessage, $d['email']]
+                        'args' => [$d['email'], $emailSubject, $welcomeMessage, $d['email'], Message::customerOwnershipContext($d)]
                     ]
                 ];
 

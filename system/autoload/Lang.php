@@ -159,15 +159,21 @@ class Lang
     {
         global $_notifmsg, $_notifmsg_default;
         if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
-        if (isset(ResellerNotificationTemplates::keys()[$key])) {
-            $custom = ResellerNotificationTemplates::get((int)$resellerId, (string)$key, (string)$channel);
-            if ($custom !== null) return $custom;
+        $templateOwner=0;
+        if((int)$resellerId>0){
+            $allowResellerTemplates=false;
+            try{
+                if(!class_exists('ResellerSettings'))require_once __DIR__.'/ResellerSettings.php';
+                $allowResellerTemplates=ResellerSettings::effective((int)$resellerId,'sms_templates');
+            }catch(Throwable $e){$allowResellerTemplates=false;}
+            if($allowResellerTemplates)$templateOwner=(int)$resellerId;
         }
-        if (isset($_notifmsg[$key])) {
-            return $_notifmsg[$key];
-        } else {
-            return $_notifmsg_default[$key];
+        if(isset(ResellerNotificationTemplates::keys()[$key])){
+            $custom=ResellerNotificationTemplates::get($templateOwner,(string)$key,(string)$channel);
+            if($custom!==null)return $custom;
         }
+        if(isset($_notifmsg[$key]))return $_notifmsg[$key];
+        return $_notifmsg_default[$key]??'';
     }
 
     public static function ucWords($text)
