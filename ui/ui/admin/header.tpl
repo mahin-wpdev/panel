@@ -169,30 +169,39 @@
                     </li>
                     {/if}
                     {if in_array($_admin['user_type'],['SuperAdmin','Admin'])}
-                        <li class="reseller-only {if $_routes[0] eq 'reseller' && !in_array($_routes[1],['wallets','wallet-bkash','wallet-nagad','wallet-rocket','payment-review'])}active{/if} treeview">
+                        <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'dashboard'}active{/if}"><a href="{Text::url('reseller/dashboard')}"><i class="fa fa-dashboard"></i><span>Reseller Overview</span></a></li>
+                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['resellers','profile','customers'])}active{/if}">
                             <a href="#"><i class="fa fa-sitemap"></i><span>Reseller Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
-                                <li><a href="{Text::url('reseller/dashboard')}"><i class="fa fa-dashboard"></i> Dashboard</a></li>
-                                <li><a href="{Text::url('reseller/resellers')}"><i class="fa fa-users"></i> Resellers</a></li>
-                                <li><a href="{Text::url('reseller/ownership')}"><i class="fa fa-exchange"></i> Customers &amp; Ownership</a></li>
-                                <li><a href="{Text::url('reseller/packages')}"><i class="fa fa-cubes"></i> Assigned Packages</a></li>
-                                <li><a href="{Text::url('reseller/earnings')}"><i class="fa fa-line-chart"></i> Earnings</a></li>
-                                <li><a href="{Text::url('reseller/settlements')}"><i class="fa fa-money"></i> Settlements</a></li>
-                                <li><a href="{Text::url('reseller/activity')}"><i class="fa fa-history"></i> Activity Logs</a></li>
-                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'audit'}active{/if}"><a href="{Text::url('reseller/audit')}"><i class="fa fa-shield"></i> Audit Dashboard</a></li>
+                                <li><a href="{Text::url('reseller/resellers')}"><i class="fa fa-list"></i> Reseller List</a></li>
+                                <li><a href="{Text::url('reseller/resellers/add')}"><i class="fa fa-user-plus"></i> Add Reseller</a></li>
+                                <li><a href="{Text::url('reseller/resellers')}"><i class="fa fa-id-card"></i> Reseller Profile</a></li>
+                                <li><a href="{Text::url('reseller/resellers')}&amp;status=suspended"><i class="fa fa-ban"></i> Suspended Resellers</a></li>
                             </ul>
                         </li>
-                        <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallets','wallet-bkash','wallet-nagad','wallet-rocket','payment-review']))}active{/if}">
-                            <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['wallets','settlements','earnings'])}active{/if}">
+                            <a href="#"><i class="fa fa-money"></i><span>Wallet &amp; Commission</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
-                                <li><a href="{Text::url('reseller/payment-review')}"><i class="fa fa-dashboard"></i> Unified Payment Management</a></li><li><a href="{Text::url('reseller/payment-overview')}"><i class="fa fa-mobile"></i> SMS Gateway Inbox</a></li>
-                                <li><a href="{Text::url('reseller/payment-all')}"><i class="fa fa-list"></i> All Transactions</a></li>
-                                <li><a href="{Text::url('reseller/wallet-bkash')}">bKash Dashboard</a></li>
+                                <li><a href="{Text::url('reseller/wallets')}"><i class="fa fa-exchange"></i> Wallet Transactions</a></li>
+                                <li><a href="{Text::url('reseller/wallets')}#commission-settings"><i class="fa fa-percent"></i> Commission Settings</a></li>
+                                <li><a href="{Text::url('reseller/wallets')}#commission-reports"><i class="fa fa-line-chart"></i> Financial Reports</a></li>
+                            </ul>
+                        </li>
+                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['payment-review','payment-overview','payment-all','wallet-bkash','wallet-nagad','wallet-rocket'])}active{/if}">
+                            <a href="#"><i class="fa fa-credit-card"></i><span>Payment Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                            <ul class="treeview-menu">
+                                <li><a href="{Text::url('reseller/wallet-bkash')}">bKash</a></li>
                                 <li><a href="{Text::url('reseller/wallet-nagad')}">Nagad</a></li>
                                 <li><a href="{Text::url('reseller/wallet-rocket')}">Rocket</a></li>
+                                <li><a href="{Text::url('reseller/payment-review')}&amp;payment_type=send_money">Send Money</a></li>
+                                <li><a href="{Text::url('reseller/payment-review')}">Payment History</a></li>
                             </ul>
                         </li>
-                        <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i><span>Global Notification Templates</span></a></li>
+                        <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'ownership'}active{/if}"><a href="{Text::url('reseller/ownership')}"><i class="fa fa-users"></i><span>Customer Management</span></a></li>
+                        <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'packages'}active{/if}"><a href="{Text::url('reseller/packages')}"><i class="fa fa-cubes"></i><span>Package Management</span></a></li>
+                        <li class="{if $_routes[0] eq 'reseller' && in_array($_routes[1],['templates','sms-queue','sms-history','queue-monitor'])}active{/if}"><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i><span>SMS Management</span></a></li>
+                        <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'security-management'}active{/if}"><a href="{Text::url('reseller/security-management')}"><i class="fa fa-shield"></i><span>Security Management</span></a></li>
+                        <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'audit'}active{/if}"><a href="{Text::url('reseller/audit')}"><i class="fa fa-history"></i><span>Audit Log &amp; Reports</span></a></li>
                     {/if}
                     {if $_admin['user_type'] neq 'Agent'}
                     <li {if $_system_menu eq 'customers' }class="active" {/if}>
@@ -414,6 +423,16 @@
                                         href="{Text::url('settings/localisation')}">{Lang::T('Localisation')}</a></li>
                                 <li {if $_routes[1] eq 'sms-gateway' || $_routes[1] eq 'sms-gateway-post'}class="active" {/if}><a href="{Text::url('settings/sms-gateway')}"><i class="fa fa-mobile"></i> SMS Gateway Devices</a></li>
                                 <li {if $_routes[1] eq 'reseller-permissions'}class="active" {/if}><a href="{Text::url('settings/reseller-permissions')}"><i class="fa fa-shield"></i> Global Reseller Settings</a></li>
+                                <li class="treeview"><a href="#"><i class="fa fa-handshake-o"></i> Reseller Settings <i class="fa fa-angle-left pull-right"></i></a><ul class="treeview-menu">
+                                    <li><a href="{Text::url('settings/reseller-permissions')}">Reseller General Settings</a></li>
+                                    <li><a href="{Text::url('reseller/resellers')}">Reseller Permissions</a></li>
+                                    <li><a href="{Text::url('settings/reseller-permissions')}">Reseller Defaults</a></li>
+                                    <li><a href="{Text::url('settings/sms-gateway')}">Android Device Settings</a></li>
+                                    <li><a href="{Text::url('reseller/security-management')}">Reseller Security Settings</a></li>
+                                    <li><a href="{Text::url('reseller/wallets')}#commission-settings">Commission Defaults</a></li>
+                                    <li><a href="{Text::url('reseller/wallets')}#payment-defaults">Payment Defaults</a></li>
+                                    <li><a href="{Text::url('reseller/templates')}">Notification Defaults</a></li>
+                                </ul></li>
                                 <li {if $_routes[0] eq 'customfield' }class="active" {/if}><a
                                         href="{Text::url('customfield')}">{Lang::T('Custom Fields')}</a></li>
                                 <li {if $_routes[1] eq 'miscellaneous' }class="active" {/if}><a

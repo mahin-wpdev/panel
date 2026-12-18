@@ -91,7 +91,8 @@
 </div>
 {/if}
 {else}
-<div class="text-right" style="margin-bottom:15px"><a class="btn btn-primary" href="{Text::url('reseller/resellers/add')}"><i class="fa fa-plus"></i> Add Reseller</a></div>
+<div class="row" style="margin-bottom:15px"><div class="col-sm-6"><div class="btn-group"><a class="btn btn-default" href="{Text::url('reseller/resellers')}">All Resellers</a><a class="btn btn-default" href="{Text::url('reseller/resellers')}&amp;status=suspended">Suspended Resellers</a></div></div><div class="col-sm-6 text-right"><a class="btn btn-primary" href="{Text::url('reseller/resellers/add')}"><i class="fa fa-plus"></i> Add Reseller</a></div></div>
+{if $reseller_status_filter=='suspended'}<div class="alert alert-warning">Showing suspended reseller accounts only.</div>{/if}
 <div class="panel panel-default panel-hovered panel-stacked mb30">
     <div class="panel-heading"><i class="fa fa-users"></i> Existing Resellers</div>
     <div class="panel-body table-responsive">
