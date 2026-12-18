@@ -4,6 +4,8 @@ declare(strict_types=1);
 $controller = file_get_contents(__DIR__ . '/../../system/controllers/reseller.php');
 $template = file_get_contents(__DIR__ . '/../../ui/ui/admin/reseller/users.tpl');
 $settings = file_get_contents(__DIR__ . '/../../system/autoload/ResellerSettings.php');
+$header = file_get_contents(__DIR__ . '/../../ui/ui/admin/header.tpl');
+$migration = file_get_contents(__DIR__ . '/../../database/migrations/20261218_reseller_global_setting_policies.sql');
 
 function expect(bool $condition, string $message): void
 {
@@ -21,5 +23,10 @@ expect(strpos($controller, 'COALESCE(MAX(w.balance),0) wallet_balance') !== fals
 expect(strpos($template, "name=\"status\"") !== false && strpos($template, 'Suspend') !== false && strpos($template, 'Activate') !== false, 'Admin reseller list must expose status filters and account controls.');
 expect(strpos($template, "Text::url('reseller/settings-audit/')") !== false, 'Admin reseller list must link to the audit trail.');
 expect(strpos($settings, 'tbl_reseller_settings_audit') !== false, 'Reseller audit persistence must remain available.');
+expect(strpos($settings, 'function globalPolicies') !== false && strpos($settings, 'function overrides') !== false, 'Global defaults and per-reseller inheritance must be available.');
+expect(strpos($settings, "'inherit','enabled','read_only','disabled'") !== false, 'Per-reseller overrides must support inheritance.');
+expect(strpos($controller, "if(\$action==='global-settings')") !== false && strpos($controller, "if(\$action==='settings-policy')") !== false, 'Admin global and per-reseller settings routes are missing.');
+expect(strpos($header, "Text::url('reseller/global-settings')") !== false, 'Global reseller defaults must be linked from the Admin Settings dropdown.');
+expect(strpos($migration, 'CREATE TABLE IF NOT EXISTS tbl_reseller_global_setting_policies') !== false, 'Global policy migration is missing.');
 
 echo "PASS: reseller admin management static regression checks\n";

@@ -475,6 +475,22 @@ if($action==='templates'){
 }
 if(!$isAdmin)_alert('You do not have permission to access reseller management.','danger','dashboard');
 
+if($action==='global-settings'){
+    $ui->assign('settings_sections',ResellerSettings::sections());
+    $ui->assign('global_settings_policies',ResellerSettings::globalPolicies());
+    $ui->assign('csrf_token',Csrf::generateAndStoreToken());
+    $ui->display('admin/reseller/global-settings.tpl');return;
+}
+if($action==='settings-policy'){
+    $rid=(int)($routes[2]??0);$target=ORM::for_table('tbl_resellers')->find_one($rid);
+    if(!$target)r2(getUrl('reseller/resellers'),'e','Reseller was not found.');
+    $ui->assign('target_reseller',$target);$ui->assign('settings_sections',ResellerSettings::sections());
+    $ui->assign('global_settings_policies',ResellerSettings::globalPolicies());
+    $ui->assign('settings_overrides',ResellerSettings::overrides($rid));
+    $ui->assign('settings_policies',ResellerSettings::policies($rid));
+    $ui->assign('csrf_token',Csrf::generateAndStoreToken());
+    $ui->display('admin/reseller/settings-policy.tpl');return;
+}
 if($action==='templates'){
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/templates'),'e','Invalid or expired request token');
@@ -615,6 +631,18 @@ if($action==='settings-audit'){
 
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller'),'e','Invalid or expired request token');
+    if($action==='global-settings'){
+        if(!$isAdmin)_alert('Only administrators can manage global reseller defaults.','danger','dashboard');
+        try{ResellerSettings::saveGlobalPolicies((int)$admin['id'],(array)($_POST['global_policies']??[]));_log('Admin updated global reseller settings defaults');r2(getUrl('reseller/global-settings'),'s','Global reseller defaults saved.');}
+        catch(Throwable $e){r2(getUrl('reseller/global-settings'),'e',$e->getMessage());}
+    }
+    if($action==='settings-policy'){
+        if(!$isAdmin)_alert('Only administrators can manage reseller settings permissions.','danger','dashboard');
+        $rid=(int)($routes[2]??0);$target=ORM::for_table('tbl_resellers')->find_one($rid);
+        if(!$target)r2(getUrl('reseller/resellers'),'e','Reseller was not found.');
+        try{ResellerSettings::savePolicies($rid,(int)$admin['id'],(array)($_POST['settings_policy']??[]));_log('Admin updated settings permissions for reseller #'.$rid);r2(getUrl('reseller/settings-policy/').$rid,'s','Reseller settings permissions saved.');}
+        catch(Throwable $e){r2(getUrl('reseller/settings-policy/').$rid,'e',$e->getMessage());}
+    }
     if($action==='status'){
         if(!$isAdmin)_alert('Only administrators can change reseller account status.','danger','dashboard');
         $rid=(int)_post('reseller_id');

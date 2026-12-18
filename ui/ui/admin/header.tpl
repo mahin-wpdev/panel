@@ -394,7 +394,7 @@
                     {/if}
                     {$_MENU_AFTER_PAGES}
                     <li
-                        class="agent-hide {if $_system_menu eq 'settings' || $_system_menu eq 'paymentgateway' }active{/if} treeview">
+                        class="agent-hide {if $_system_menu eq 'settings' || $_system_menu eq 'paymentgateway' || ($_routes[0] eq 'reseller' && $_routes[1] eq 'global-settings') }active{/if} treeview">
                         <a href="#">
                             <i class="ion ion-gear-a"></i> <span>{Lang::T('Settings')}</span>
                             <span class="pull-right-container">
@@ -405,6 +405,7 @@
                             {if in_array($_admin['user_type'],['SuperAdmin','Admin'])}
                                 <li {if $_routes[1] eq 'app' }class="active" {/if}><a
                                         href="{Text::url('settings/app')}">{Lang::T('General Settings')}</a></li>
+                                <li {if $_routes[0] eq 'reseller' && $_routes[1] eq 'global-settings'}class="active" {/if}><a href="{Text::url('reseller/global-settings')}"><i class="fa fa-sliders"></i> Reseller Defaults &amp; Permissions</a></li>
                                 <li {if $_routes[1] eq 'localisation' }class="active" {/if}><a
                                         href="{Text::url('settings/localisation')}">{Lang::T('Localisation')}</a></li>
                                 <li {if $_routes[1] eq 'sms-gateway' || $_routes[1] eq 'sms-gateway-post'}class="active" {/if}><a href="{Text::url('settings/sms-gateway')}"><i class="fa fa-mobile"></i> Android Device</a></li>
