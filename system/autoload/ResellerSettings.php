@@ -31,20 +31,16 @@ class ResellerSettings
     public static function defaults(int $rid): array
     {
         $q=ORM::get_db()->prepare('SELECT * FROM tbl_reseller_customer_defaults WHERE reseller_id=? LIMIT 1');$q->execute([$rid]);$r=$q->fetch(PDO::FETCH_ASSOC);
-        return $r?:['default_service_type'=>'PPPoE','default_gateway'=>'','welcome_sms'=>1,'welcome_whatsapp'=>0,'welcome_email'=>0,'expiry_reminder'=>1];
+        return $r?:['default_service_type'=>'PPPoE','default_gateway'=>'','welcome_sms'=>1,'welcome_whatsapp'=>0,'expiry_reminder'=>1];
     }
     public static function saveDefaults(int $rid,int $actor,array $in): void
     {
         $service=(string)($in['default_service_type']??'PPPoE');if(!in_array($service,['PPPoE','Hotspot','Others'],true))throw new InvalidArgumentException('Invalid default service type.');
         $gateway=(string)($in['default_gateway']??'');if($gateway!==''&&!in_array($gateway,array_keys(ResellerWallet::gateways()),true))throw new InvalidArgumentException('Invalid default payment gateway.');
         if($gateway!==''){$q=ORM::get_db()->prepare("SELECT COUNT(*) FROM tbl_reseller_gateway_configs WHERE reseller_id=? AND gateway=? AND is_enabled=1 AND receiver_number<>''");$q->execute([$rid,$gateway]);if(!(int)$q->fetchColumn())throw new InvalidArgumentException('The default payment gateway must have an enabled receiver account in Payment Settings.');}
-        $before=self::defaults($rid);$after=['default_service_type'=>$service,'default_gateway'=>$gateway,'welcome_sms'=>!empty($in['welcome_sms'])?1:0,'welcome_whatsapp'=>!empty($in['welcome_whatsapp'])?1:0,'welcome_email'=>!empty($in['welcome_email'])?1:0,'expiry_reminder'=>!empty($in['expiry_reminder'])?1:0];
-        $db=ORM::get_db();$db->beginTransaction();
-        try {
-            $q=$db->prepare('INSERT INTO tbl_reseller_customer_defaults(reseller_id,default_service_type,default_gateway,welcome_sms,welcome_whatsapp,welcome_email,expiry_reminder,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE default_service_type=VALUES(default_service_type),default_gateway=VALUES(default_gateway),welcome_sms=VALUES(welcome_sms),welcome_whatsapp=VALUES(welcome_whatsapp),welcome_email=VALUES(welcome_email),expiry_reminder=VALUES(expiry_reminder),updated_by=VALUES(updated_by),updated_at=NOW()');
-            $q->execute([$rid,$after['default_service_type'],$after['default_gateway'],$after['welcome_sms'],$after['welcome_whatsapp'],$after['welcome_email'],$after['expiry_reminder'],$actor]);
-            self::audit($rid,$actor,'reseller','customer_defaults','updated',$before,$after);$db->commit();
-        } catch(Throwable $e) { if($db->inTransaction())$db->rollBack(); throw $e; }
+        $before=self::defaults($rid);$after=['default_service_type'=>$service,'default_gateway'=>$gateway,'welcome_sms'=>!empty($in['welcome_sms'])?1:0,'welcome_whatsapp'=>!empty($in['welcome_whatsapp'])?1:0,'expiry_reminder'=>!empty($in['expiry_reminder'])?1:0];
+        $q=ORM::get_db()->prepare('INSERT INTO tbl_reseller_customer_defaults(reseller_id,default_service_type,default_gateway,welcome_sms,welcome_whatsapp,expiry_reminder,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE default_service_type=VALUES(default_service_type),default_gateway=VALUES(default_gateway),welcome_sms=VALUES(welcome_sms),welcome_whatsapp=VALUES(welcome_whatsapp),expiry_reminder=VALUES(expiry_reminder),updated_by=VALUES(updated_by),updated_at=NOW()');
+        $q->execute([$rid,$after['default_service_type'],$after['default_gateway'],$after['welcome_sms'],$after['welcome_whatsapp'],$after['expiry_reminder'],$actor]);self::audit($rid,$actor,'reseller','customer_defaults','updated',$before,$after);
     }
     public static function audit(int $rid,int $actor,string $role,string $section,string $action,$before=null,$after=null): void
     {

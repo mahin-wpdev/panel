@@ -44,7 +44,7 @@ class ResellerCustomerWallet
             $q->execute([$resellerId]);
             $wallet = $q->fetch(PDO::FETCH_ASSOC);
             if (!$wallet || $wallet['status'] !== 'active') throw new RuntimeException('Reseller wallet is unavailable.');
-            $q = $db->prepare('SELECT id,username,balance,reseller_id FROM tbl_customers WHERE id=? AND reseller_id=? AND archived_at IS NULL FOR UPDATE');
+            $q = $db->prepare('SELECT id,username,balance,reseller_id FROM tbl_customers WHERE id=? AND reseller_id=? FOR UPDATE');
             $q->execute([$customerId,$resellerId]);
             $customer = $q->fetch(PDO::FETCH_ASSOC);
             if (!$customer) throw new RuntimeException('Customer does not belong to this reseller.');

@@ -147,14 +147,11 @@
                     {if $_admin['user_type'] eq 'Agent'}
                     <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'customers'}active{/if}"><a href="{Text::url('reseller/customers')}"><i class="fa fa-users"></i><span>My Customers</span></a></li>
                     <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'customer-add'}active{/if}"><a href="{Text::url('reseller/customer-add')}"><i class="fa fa-user-plus"></i><span>Add Customer</span></a></li>
-                    <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'whatsapp-log'}active{/if}"><a href="{Text::url('reseller/whatsapp-log')}"><i class="fa fa-whatsapp"></i><span>WhatsApp Log</span></a></li>
-                    <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'sms-history'}active{/if}"><a href="{Text::url('reseller/sms-history')}"><i class="fa fa-envelope"></i><span>SMS History</span></a></li>
                     <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'report'}active{/if}"><a href="{Text::url('reseller/report')}"><i class="fa fa-line-chart"></i><span>Earnings &amp; Reports</span></a></li>
-                    <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallet','wallet-bkash','wallet-nagad','wallet-rocket','payment-overview','payment-all']))}active{/if}">
+                    <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallet','wallet-bkash','wallet-nagad','wallet-rocket']))}active{/if}">
                         <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
-                            <li><a href="{Text::url('reseller/payment-overview')}"><i class="fa fa-dashboard"></i> Main Dashboard</a></li>
-                            <li><a href="{Text::url('reseller/payment-all')}"><i class="fa fa-list"></i> All Transactions</a></li>
+                            <li><a href="{Text::url('reseller/wallet')}"><i class="fa fa-dashboard"></i> Main Dashboard / All Transactions</a></li>
                             <li><a href="{Text::url('reseller/wallet-bkash')}">bKash Dashboard</a></li>
                             <li><a href="{Text::url('reseller/wallet-nagad')}">Nagad</a></li>
                             <li><a href="{Text::url('reseller/wallet-rocket')}">Rocket</a></li>
@@ -169,7 +166,7 @@
                     </li>
                     {/if}
                     {if in_array($_admin['user_type'],['SuperAdmin','Admin'])}
-                        <li class="reseller-only {if $_routes[0] eq 'reseller' && !in_array($_routes[1],['wallets','wallet-bkash','wallet-nagad','wallet-rocket','payment-overview','payment-all'])}active{/if} treeview">
+                        <li class="reseller-only {if $_routes[0] eq 'reseller' && !in_array($_routes[1],['wallets','wallet-bkash','wallet-nagad','wallet-rocket'])}active{/if} treeview">
                             <a href="#"><i class="fa fa-sitemap"></i><span>Reseller Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
                                 <li><a href="{Text::url('reseller/dashboard')}"><i class="fa fa-dashboard"></i> Dashboard</a></li>
@@ -179,14 +176,12 @@
                                 <li><a href="{Text::url('reseller/earnings')}"><i class="fa fa-line-chart"></i> Earnings</a></li>
                                 <li><a href="{Text::url('reseller/settlements')}"><i class="fa fa-money"></i> Settlements</a></li>
                                 <li><a href="{Text::url('reseller/activity')}"><i class="fa fa-history"></i> Activity Logs</a></li>
-                                <li><a href="{Text::url('reseller/sms-history')}"><i class="fa fa-envelope"></i> SMS History</a></li>
                             </ul>
                         </li>
-                        <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallets','wallet-bkash','wallet-nagad','wallet-rocket','payment-overview','payment-all']))}active{/if}">
+                        <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallets','wallet-bkash','wallet-nagad','wallet-rocket']))}active{/if}">
                             <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
-                                <li><a href="{Text::url('reseller/payment-overview')}"><i class="fa fa-dashboard"></i> Main Dashboard</a></li>
-                                <li><a href="{Text::url('reseller/payment-all')}"><i class="fa fa-list"></i> All Transactions</a></li>
+                                <li><a href="{Text::url('reseller/wallets')}"><i class="fa fa-dashboard"></i> Main Dashboard / All Transactions</a></li>
                                 <li><a href="{Text::url('reseller/wallet-bkash')}">bKash Dashboard</a></li>
                                 <li><a href="{Text::url('reseller/wallet-nagad')}">Nagad</a></li>
                                 <li><a href="{Text::url('reseller/wallet-rocket')}">Rocket</a></li>

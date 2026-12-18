@@ -49,7 +49,7 @@
      {if $settings_policies['sms_gateway'] eq 'enabled'}
       <form method="post" action="{Text::url('reseller/settings&section=sms_gateway')}" class="well well-sm" style="margin-top:14px"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="settings_action" value="test_sms"><label>Send a test SMS</label><div class="input-group"><input class="form-control" name="test_phone" placeholder="+8801XXXXXXXXX" required><span class="input-group-btn"><button class="btn btn-primary">Test SMS</button></span></div><small class="text-muted">This sends one real SMS through your assigned reseller gateway device.</small></form>
      {/if}
-     <p><a href="{Text::url('reseller/sms-queue')}">View SMS Queue &amp; Delivery Status</a> &nbsp;·&nbsp; <a href="{Text::url('reseller/sms-history')}">View SMS History</a></p>
+     <p><a href="{Text::url('reseller/sms-queue')}">View SMS Queue &amp; Delivery Status</a></p>
     {elseif $settings_section eq 'notifications'}
      <p class="reseller-settings-muted">Manage your customer SMS, WhatsApp and Email messages. Templates override Admin defaults only for your own customers.</p>
      <a class="btn btn-primary" href="{Text::url('reseller/templates')}"><i class="fa fa-edit"></i> Manage Notification Templates</a>
@@ -65,31 +65,6 @@
       {if $settings_policies['customer_defaults'] eq 'enabled'}<button class="btn btn-primary"><i class="fa fa-save"></i> Save Defaults</button>{else}<span class="label label-default">Read only by Admin</span>{/if}
      </form>
     {elseif $settings_section eq 'security'}
-     <div class="well well-sm">
-      <h4><i class="fa fa-shield"></i> Two-Factor Authentication</h4>
-      <p>Status: {if $two_factor_enabled}<span class="label label-success">Enabled</span>{else}<span class="label label-default">Disabled</span>{/if}
-      {if $two_factor_policy eq 'required'} <span class="label label-warning">Required by Admin</span>{elseif $two_factor_policy eq 'disabled'} <span class="label label-default">Managed by Admin</span>{else}<span class="text-muted">Optional</span>{/if}</p>
-      {if $two_factor_enabled}
-       {if $two_factor_policy neq 'required'}
-        <form method="post" action="{Text::url('reseller/settings&section=security')}"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="settings_action" value="two_factor_disable">
-         <div class="form-group"><label>Current Password</label><input class="form-control" type="password" name="current_password" autocomplete="current-password" required></div>
-         <div class="form-group"><label>Current Authenticator Code</label><input class="form-control" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></div>
-         <button class="btn btn-danger btn-sm">Disable 2FA</button>
-        </form>
-       {else}<p class="text-muted">Admin has required 2FA. Only Admin can remove this requirement.</p>{/if}
-      {elseif $two_factor_policy eq 'disabled'}
-       <p class="text-muted">Admin has disabled reseller-managed 2FA.</p>
-      {elseif $two_factor_setup_secret}
-       <p>In your authenticator app, add an account using this secret:</p><p><code>{$two_factor_setup_secret|escape}</code></p>
-       <form method="post" action="{Text::url('reseller/settings&section=security')}"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="settings_action" value="two_factor_confirm">
-        <div class="form-group"><label>6-digit authenticator code</label><input class="form-control" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></div><button class="btn btn-success btn-sm">Verify &amp; Enable 2FA</button>
-       </form>
-      {else}
-       <form method="post" action="{Text::url('reseller/settings&section=security')}"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="settings_action" value="two_factor_begin">
-        <div class="form-group"><label>Current Password</label><input class="form-control" type="password" name="current_password" autocomplete="current-password" required></div><button class="btn btn-primary btn-sm">Set Up 2FA</button>
-       </form>
-      {/if}
-     </div>
      <p class="reseller-settings-muted">Change your Agent account password. Your current password is required. Password values are never stored in the Settings Audit Log.</p>
      <form method="post" action="{Text::url('reseller/settings&section=security')}"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="settings_action" value="security">
       <div class="form-group"><label>Current Password</label><input class="form-control" type="password" name="current_password" autocomplete="current-password" required></div>

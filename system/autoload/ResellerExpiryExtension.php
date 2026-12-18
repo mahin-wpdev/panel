@@ -51,7 +51,7 @@ class ResellerExpiryExtension
                 throw new RuntimeException('This expiry operation is pending Admin reconciliation and cannot be repeated.');
             }
 
-            $q = $db->prepare('SELECT id,username,balance,status,approval_status,reseller_id,archived_at FROM tbl_customers WHERE id=? AND reseller_id=? AND archived_at IS NULL FOR UPDATE');
+            $q = $db->prepare('SELECT id,username,balance,status,approval_status,reseller_id FROM tbl_customers WHERE id=? AND reseller_id=? FOR UPDATE');
             $q->execute([$customerId,$resellerId]);
             $customer = $q->fetch(PDO::FETCH_ASSOC);
             if (!$customer) throw new RuntimeException('Customer does not belong to this reseller.');

@@ -39,7 +39,6 @@ export class WhatsAppService {
     this.qrWaiters = new Set()
     // anti-ban: one msg at a time, random human-like gap between sends (default 5-9s)
     this.queue = new PQueue({ concurrency: 1 })
-    this.pendingIds = new Set()
     this.nextSendAt = 0
     this.sentInBurst = 0
   }
@@ -126,7 +125,6 @@ export class WhatsAppService {
       this.reconnectAttempts = 0
       this.resolveQrWaiters()
       this.logs.write('info', 'whatsapp', 'WhatsApp connected', { user: this.maskUser(this.socket?.user?.id) })
-      this.resumeQueued().catch(error => this.logs.write('error', 'message', 'resume queued failed', { error: error.message }))
       return
     }
 
@@ -261,14 +259,14 @@ export class WhatsAppService {
     return result.jid || jid
   }
 
-  async send({ to, type, content, payload, apiKeyId, sourceType = 'admin', resellerId = null }) {
+  async send({ to, type, content, payload, apiKeyId }) {
     await this.ensureConnected()
     const limit = this.cfg.dailySendLimit ?? 0
     if (limit > 0 && this.sentToday() >= limit) {
       throw new AppError(429, 'DAILY_LIMIT_REACHED', `Daily send limit (${limit}) reached — protects the number from bans; resets at midnight UTC. Raise DAILY_SEND_LIMIT in .env if needed.`)
     }
     const recipient = await this.resolveRecipient(to)
-    const record = this.messages.create({ recipient, type, payload, apiKeyId, sourceType, resellerId })
+    const record = this.messages.create({ recipient, type, payload, apiKeyId })
     const queuedBehind = this.queue.size + this.queue.pending
 
     const markFailed = error => {
@@ -294,15 +292,10 @@ export class WhatsAppService {
         messageId: record.id,
         waMessageId: sent.waMessageId,
         recipient: this.maskUser(recipient),
-        type,
-        sourceType: record.sourceType || sourceType,
-        resellerId: sourceType === 'reseller' ? Number(resellerId) : null
+        type
       }, { apiKeyId })
       return { ...sent, recipient, type }
     })
-
-    this.pendingIds.add(record.id)
-    task.then(() => this.pendingIds.delete(record.id), () => this.pendingIds.delete(record.id))
 
     // bulk requests would outwait the HTTP timeout behind the anti-ban gap;
     // wait briefly, then hand back "queued" and let it send in the background
@@ -322,39 +315,6 @@ export class WhatsAppService {
       throw winner.error
     }
     return winner.result
-  }
-
-  // Messages left as 'queued' by a restart or disconnect are resumed on reconnect.
-  // Only text can be rebuilt from the stored payload. Media is marked failed so it is never sent blind.
-  async resumeQueued() {
-    const rows = this.messages.listQueued()
-    for (const row of rows) {
-      if (this.pendingIds.has(row.id)) continue
-      if (row.type !== 'text') {
-        this.messages.markFailed(row.id, 'Interrupted before sending; media must be submitted again.')
-        continue
-      }
-      let text = ''
-      try { text = JSON.parse(row.payload_json).text || '' } catch { text = '' }
-      if (!text) {
-        this.messages.markFailed(row.id, 'Interrupted before sending; stored payload is unreadable.')
-        continue
-      }
-      this.pendingIds.add(row.id)
-      this.queue.add(async () => {
-        try {
-          await this.ensureConnected()
-          const result = await this.socket.sendMessage(row.recipient, { text })
-          if (!result?.key?.id) throw new Error('WhatsApp did not return a message ID')
-          this.messages.markSent(row.id, result)
-          this.logs.write('info', 'message', 'queued message resumed', { messageId: row.id })
-        } catch (error) {
-          this.messages.markFailed(row.id, error.message)
-        } finally {
-          this.pendingIds.delete(row.id)
-        }
-      }).catch(() => {})
-    }
   }
 
   async logout() {

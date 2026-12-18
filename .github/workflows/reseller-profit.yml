@@ -32,6 +32,9 @@ jobs:
           php -l tests/billing/radius_expiry_provisioning_test.php
           php -l tests/billing/recharge_outbox_static_test.php
           php -l autorecharge/autorecharge.php
+          php -l autorecharge/bkash.php
+          php -l autorecharge/bkash_merchant.php
+          php -l autorecharge/nogod.php
           php -l tests/profit/reseller_profit_config_test.php
           php -l tests/profit/reseller_balance_history_test.php
           php -l tests/auth/password_hash_test.php

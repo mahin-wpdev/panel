@@ -3,10 +3,9 @@ require_once __DIR__ . '/../autoload/ResellerWallet.php';
 require_once __DIR__ . '/../autoload/ResellerCustomerWallet.php';
 require_once __DIR__ . '/../autoload/ResellerExpiryExtension.php';
 require_once __DIR__ . '/../autoload/ResellerNotificationTemplates.php';
+require_once __DIR__ . '/../autoload/ResellerSettings.php';
 require_once __DIR__.'/../autoload/ProfitSummary.php';
 require_once __DIR__.'/../autoload/ResellerAccounting.php';
-require_once __DIR__ . '/../autoload/ResellerSettings.php';
-require_once __DIR__ . '/../autoload/ResellerTwoFactor.php';
 _admin();
 $isAdmin=in_array($admin['user_type'],['SuperAdmin','Admin'],true);
 $isReseller=$admin['user_type']==='Agent';
@@ -14,86 +13,24 @@ $ui->assign('_title',$isReseller?'Reseller Dashboard':'Reseller Management');
 $ui->assign('_system_menu','reseller');
 $ui->assign('_admin',$admin);
 $action=$routes[1] ?? 'list';
-if(in_array($action,['payment-overview','payment-all'],true)){
-    if(!$isAdmin && !$isReseller)_alert('You do not have permission to view payments.','danger','dashboard');
-    require_once __DIR__.'/../autoload/PaymentDashboard.php';
-    $paymentProfile=$isReseller?ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one():null;
-    if($isReseller && !$paymentProfile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
-    $paymentScope=$isAdmin?null:(int)$paymentProfile['id'];
-    $paymentFilter=(string)($_GET['gateway']??'');
-    $ui->assign('is_reseller_view',$isReseller);
-    $ui->assign('reseller_screen',$action);
-    $ui->assign('profile',$paymentProfile);
-    $ui->assign('payment_overview',PaymentDashboard::overview(ORM::get_db(),$paymentScope));
-    $ui->assign('payment_rows',PaymentDashboard::history(ORM::get_db(),$paymentScope,$paymentFilter!==''?$paymentFilter:null,$action==='payment-all'?100:20));
-    $ui->assign('payment_gateways',ResellerWallet::gateways());
-    $ui->assign('payment_filter',$paymentFilter);
-    $ui->display('admin/reseller/payment-overview.tpl');return;
-}
 
-if($action==='settings-policy'){
-    if(!$isAdmin)_alert('Only Admin can manage reseller settings permissions.','danger','dashboard');
-    $rid=(int)($routes[2]??0);$target=ORM::for_table('tbl_resellers')->find_one($rid);
-    if(!$target)r2(getUrl('reseller/resellers'),'e','Reseller was not found.');
-    if($_SERVER['REQUEST_METHOD']==='POST'){
-        if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/settings-policy/'.$rid),'e','Invalid or expired request token');
-        try{ResellerSettings::savePolicies($rid,(int)$admin['id'],(array)($_POST['settings_policy']??[]));_log('Admin updated settings permissions for reseller #'.$rid);r2(getUrl('reseller/settings-policy/'.$rid),'s','Reseller settings permissions saved.');}
-        catch(Throwable $e){r2(getUrl('reseller/settings-policy/'.$rid),'e',$e->getMessage());}
+if (!function_exists('jm_payment_dashboard_page')) {
+    function jm_payment_dashboard_page(PDO $db, string $kind, string $where, array $params, string $pageKey): array {
+        $page=max(1,(int)($_GET[$pageKey]??1)); $perPage=20;
+        $table=$kind==='payments'?'tbl_reseller_customer_payments':'tbl_reseller_topup_requests';
+        $alias=$kind==='payments'?'p':'t';
+        $count=$db->prepare("SELECT COUNT(*) FROM {$table} {$alias} WHERE {$where}"); $count->execute($params);
+        $total=(int)$count->fetchColumn(); $pages=max(1,(int)ceil($total/$perPage)); $page=min($page,$pages); $offset=($page-1)*$perPage;
+        if($kind==='payments'){
+            $sql="SELECT p.*,c.username AS customer_username,c.fullname AS customer_name,c.phonenumber AS customer_phone,pl.name_plan AS package_name,r.name AS reseller_name,u.username AS reseller_username FROM tbl_reseller_customer_payments p LEFT JOIN tbl_customers c ON c.id=p.customer_id LEFT JOIN tbl_plans pl ON pl.id=p.plan_id LEFT JOIN tbl_resellers r ON r.id=p.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id WHERE {$where} ORDER BY p.id DESC LIMIT {$perPage} OFFSET {$offset}";
+        } else {
+            $sql="SELECT t.*,r.name AS reseller_name,u.username AS reseller_username FROM tbl_reseller_topup_requests t LEFT JOIN tbl_resellers r ON r.id=t.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id WHERE {$where} ORDER BY t.id DESC LIMIT {$perPage} OFFSET {$offset}";
+        }
+        $q=$db->prepare($sql); $q->execute($params);
+        return ['items'=>$q->fetchAll(PDO::FETCH_ASSOC),'page'=>$page,'pages'=>$pages,'total'=>$total,'per_page'=>$perPage,'has_prev'=>$page>1,'has_next'=>$page<$pages,'prev'=>$page-1,'next'=>$page+1];
     }
-    $ui->assign('target_reseller',$target);$ui->assign('settings_sections',ResellerSettings::sections());
-    $ui->assign('settings_policies',ResellerSettings::policies($rid));$ui->assign('csrf_token',Csrf::generateAndStoreToken());
-    $ui->display('admin/reseller/settings-policy.tpl');return;
 }
 
-if($action==='two-factor'){
-    if(!$isAdmin)_alert('Only Admin can manage reseller two-factor policy.','danger','dashboard');
-    $rid=(int)($routes[2]??0);$target=ORM::for_table('tbl_resellers')->find_one($rid);
-    if(!$target)r2(getUrl('reseller/resellers'),'e','Reseller was not found.');
-    $targetUser=(int)$target['user_id'];
-    if($_SERVER['REQUEST_METHOD']==='POST'){
-        if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/two-factor/'.$rid),'e','Invalid or expired request token');
-        try{
-            $mode=(string)_post('policy_mode');
-            ResellerTwoFactor::setPolicy($targetUser,(int)$admin['id'],$mode);
-            _log('Admin changed reseller #'.$rid.' two-factor policy to '.$mode);
-            r2(getUrl('reseller/two-factor/'.$rid),'s','Two-factor policy updated.');
-        }catch(Throwable $e){r2(getUrl('reseller/two-factor/'.$rid),'e',$e->getMessage());}
-    }
-    $ui->assign('target_reseller',$target);$ui->assign('two_factor_enabled',ResellerTwoFactor::isEnabled($targetUser));
-    $ui->assign('two_factor_policy',ResellerTwoFactor::policy($targetUser));$ui->assign('csrf_token',Csrf::generateAndStoreToken());
-    $ui->display('admin/reseller/two-factor-admin.tpl');return;
-}
-
-if($action==='whatsapp-log'){
-    if(!$isReseller)_alert('This log is available to resellers. Admins use Logs > Message Log.','danger','dashboard');
-    $waProfile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
-    if(!$waProfile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
-    $waRows=ORM::for_table('tbl_message_logs')
-        ->where('source_type','reseller')
-        ->where('reseller_id',(int)$waProfile['id'])
-        ->where_like('message_type','%WhatsApp%')
-        ->order_by_desc('id')->limit(100)->find_array();
-    $ui->assign('is_reseller_view',true);
-    $ui->assign('reseller_screen','whatsapp-log');
-    $ui->assign('profile',$waProfile);
-    $ui->assign('wa_logs',$waRows);
-    $ui->display('admin/reseller/whatsapp-log.tpl');return;
-}
-
-if($action==='sms-history'){
-    if(!$isAdmin&&!$isReseller)_alert('You do not have permission to view message history.','danger','dashboard');
-    $scopeProfile=$isReseller?ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one():null;
-    if($isReseller&&!$scopeProfile)_alert('Your reseller profile is not active.','danger','dashboard');
-    $db=ORM::get_db();$where='';$params=[];
-    if($isReseller){$where=" WHERE source_type='reseller' AND reseller_id=? AND LOWER(message_type) NOT LIKE '%whatsapp%'";$params[]=(int)$scopeProfile['id'];}
-    else{$where=" WHERE LOWER(message_type) NOT LIKE '%whatsapp%'";}
-    $q=trim((string)($_GET['q']??''));$status=trim((string)($_GET['status']??''));
-    if($q!==''){$where.=" AND (recipient LIKE ? OR message_content LIKE ? OR message_type LIKE ? OR error_message LIKE ?)";array_push($params,"%$q%","%$q%","%$q%","%$q%");}
-    if($status!==''&&in_array($status,['sent','success','queued','failed','error','pending'],true)){$where.=" AND LOWER(status)=?";$params[]=$status;}
-    $stmt=$db->prepare("SELECT id,message_type,recipient,message_content,status,error_message,sent_at,source_type,reseller_id FROM tbl_message_logs".$where." ORDER BY id DESC LIMIT 250");$stmt->execute($params);$rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
-    $ui->assign('is_reseller_view',$isReseller);$ui->assign('reseller_screen','sms-history');$ui->assign('profile',$scopeProfile);$ui->assign('sms_logs',$rows);$ui->assign('sms_search',$q);$ui->assign('sms_status',$status);$ui->assign('sms_status_options',['sent','success','queued','failed','error','pending']);
-    $ui->display('admin/reseller/sms-history.tpl');return;
-}
 if($isReseller){
     $profile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
     if(!$profile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
@@ -114,6 +51,7 @@ if($isReseller){
         header('Content-Type: application/json');echo json_encode(CustomerTraffic::json($customer));exit;
     }
     if($action==='sms-queue'){
+    if(!ResellerSettings::canView((int)$profile['id'],'sms_gateway'))r2(getUrl('reseller/settings'),'e','SMS Gateway settings are disabled by your administrator.');
     $db=ORM::get_db();
     $countQuery=$db->prepare("SELECT o.status,COUNT(*) total FROM tbl_sms_gateway_outbox o INNER JOIN tbl_sms_gateway_devices d ON d.device_id=o.device_id WHERE d.owner_type='reseller' AND d.reseller_id=? AND o.status IN ('queued','leased','failed','manual_review') GROUP BY o.status");
     $countQuery->execute([(int)$profile['id']]);$counts=$countQuery->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -128,6 +66,7 @@ if($isReseller){
     $ui->display('admin/reseller/sms-queue.tpl');return;
 }
 if($action==='sms-queue-retry'){
+    if(!ResellerSettings::canEdit((int)$profile['id'],'sms_gateway'))r2(getUrl('reseller/settings'),'e','SMS Gateway settings are read-only or disabled.');
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/sms-queue'),'e','Invalid or expired request token');
     $id=trim((string)_post('id'));
     $q=ORM::get_db()->prepare("UPDATE tbl_sms_gateway_outbox o INNER JOIN tbl_sms_gateway_devices d ON d.device_id=o.device_id SET o.status='queued',o.lease_until=NULL,o.error_message=NULL,o.updated_at=NOW() WHERE o.id=? AND o.status='manual_review' AND d.owner_type='reseller' AND d.reseller_id=?");
@@ -205,32 +144,6 @@ if($action==='templates'){
                     if(!ResellerSettings::canEdit($rid,'customer_defaults'))throw new RuntimeException('Customer Defaults are read-only or disabled.');
                     ResellerSettings::saveDefaults($rid,(int)$admin['id'],$_POST);
                     r2(getUrl('reseller/settings&section=customer_defaults'),'s','Customer defaults saved.');
-                }elseif($settingsAction==='two_factor_begin'){
-                    if(!ResellerSettings::canEdit($rid,'security'))throw new RuntimeException('Security settings are read-only or disabled.');
-                    if(ResellerTwoFactor::policy((int)$admin['id'])==='disabled')throw new RuntimeException('Admin has disabled reseller-managed two-factor authentication.');
-                    $agent=ORM::for_table('tbl_users')->find_one((int)$admin['id']);
-                    if(!$agent||!Password::_verify((string)_post('current_password'),$agent['password']))throw new RuntimeException('Current password is incorrect.');
-                    $_SESSION['reseller_2fa_setup']=['secret'=>ResellerTwoFactor::generateSecret(),'expires'=>time()+600];
-                    r2(getUrl('reseller/settings&section=security'),'s','Scan or enter the secret in your authenticator app, then verify the current code.');
-                }elseif($settingsAction==='two_factor_confirm'){
-                    if(!ResellerSettings::canEdit($rid,'security'))throw new RuntimeException('Security settings are read-only or disabled.');
-                    if(ResellerTwoFactor::policy((int)$admin['id'])==='disabled')throw new RuntimeException('Admin has disabled reseller-managed two-factor authentication.');
-                    $setup=$_SESSION['reseller_2fa_setup']??null;
-                    if(!$setup||empty($setup['secret'])||(int)$setup['expires']<time())throw new RuntimeException('Authenticator setup expired. Start again.');
-                    if(!ResellerTwoFactor::verify($setup['secret'],(string)_post('code')))throw new RuntimeException('Authenticator code is invalid.');
-                    ResellerTwoFactor::enable((int)$admin['id'],$setup['secret']);$_SESSION['aid_2fa_verified_uid']=(int)$admin['id'];unset($_SESSION['reseller_2fa_setup']);
-                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','security','two_factor_enabled',null,['enabled'=>true]);
-                    r2(getUrl('reseller/settings&section=security'),'s','Two-factor authentication enabled.');
-                }elseif($settingsAction==='two_factor_disable'){
-                    if(!ResellerSettings::canEdit($rid,'security'))throw new RuntimeException('Security settings are read-only or disabled.');
-                    if(ResellerTwoFactor::policy((int)$admin['id'])==='required')throw new RuntimeException('Admin requires two-factor authentication; contact Admin to disable the policy.');
-                    $agent=ORM::for_table('tbl_users')->find_one((int)$admin['id']);
-                    if(!$agent||!Password::_verify((string)_post('current_password'),$agent['password']))throw new RuntimeException('Current password is incorrect.');
-                    $secret=ResellerTwoFactor::secret((int)$admin['id']);
-                    if(!$secret||!ResellerTwoFactor::verify($secret,(string)_post('code')))throw new RuntimeException('Authenticator code is invalid.');
-                    ResellerTwoFactor::disable((int)$admin['id']);unset($_SESSION['aid_2fa_verified_uid']);
-                    ResellerSettings::audit($rid,(int)$admin['id'],'reseller','security','two_factor_disabled',['enabled'=>true],['enabled'=>false]);
-                    r2(getUrl('reseller/settings&section=security'),'s','Two-factor authentication disabled.');
                 }elseif($settingsAction==='security'){
                     if(!ResellerSettings::canEdit($rid,'security'))throw new RuntimeException('Security settings are read-only or disabled.');
                     $current=(string)_post('current_password');$new=(string)_post('new_password');$confirm=(string)_post('confirm_password');
@@ -263,9 +176,6 @@ if($action==='templates'){
         $ui->assign('wallet_gateway_configs',ResellerWallet::getGatewayConfig($rid));
         $smsDevices=ORM::for_table('tbl_sms_gateway_devices')->where('owner_type','reseller')->where('reseller_id',$rid)->find_array();foreach($smsDevices as &$smsDevice){$seen=!empty($smsDevice['last_seen_at'])?strtotime($smsDevice['last_seen_at']):false;$smsDevice['connection_status']=$seen!==false&&$seen>=time()-300?'Connected':($seen!==false?'Offline':'Never connected');}unset($smsDevice);$ui->assign('reseller_sms_devices',$smsDevices);
         $ui->assign('customer_defaults',ResellerSettings::defaults($rid));$ui->assign('settings_audit',ResellerSettings::recentAudit($rid,100));
-        $ui->assign('two_factor_enabled',ResellerTwoFactor::isEnabled((int)$admin['id']));$ui->assign('two_factor_policy',ResellerTwoFactor::policy((int)$admin['id']));
-        $setupState=$_SESSION['reseller_2fa_setup']??null;if($setupState&&(int)($setupState['expires']??0)<time()){unset($_SESSION['reseller_2fa_setup']);$setupState=null;}
-        $ui->assign('two_factor_setup_secret',$setupState['secret']??'');
         $ui->assign('wallet_gateways',ResellerWallet::gateways());$ui->assign('reseller_sms_issued_credential',$_SESSION['reseller_sms_issued_credential']??null);unset($_SESSION['reseller_sms_issued_credential']);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
         $ui->display('admin/reseller/settings.tpl');return;
     }
@@ -274,10 +184,11 @@ if($action==='templates'){
         $page=$pageMap[$action];$keys=$page['keys'];$marks=implode(',',array_fill(0,count($keys),'?'));$params=array_merge([(int)$profile['id']],$keys);
         $q=ORM::get_db()->prepare("SELECT gateway,COUNT(*) total_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN COALESCE(paid_amount,expected_amount,0) ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM tbl_reseller_customer_payments WHERE reseller_id=? AND gateway IN ($marks) GROUP BY gateway");$q->execute($params);$stats=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$stats[$r['gateway']]=$r;
         $q=ORM::get_db()->prepare("SELECT gateway,COUNT(*) total_count,SUM(CASE WHEN status IN ('paid','credited','success') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','credited','success') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM tbl_reseller_topup_requests WHERE reseller_id=? AND gateway IN ($marks) GROUP BY gateway");$q->execute($params);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$k=$r['gateway'];foreach(['total_count','success_count','success_amount','pending_count'] as $f)$stats[$k][$f]=($stats[$k][$f]??0)+$r[$f];}
-        $q=ORM::get_db()->prepare("SELECT * FROM tbl_reseller_customer_payments WHERE reseller_id=? AND gateway IN ($marks) ORDER BY id DESC LIMIT 100");$q->execute($params);$payments=$q->fetchAll(PDO::FETCH_ASSOC);
-        $q=ORM::get_db()->prepare("SELECT * FROM tbl_reseller_topup_requests WHERE reseller_id=? AND gateway IN ($marks) ORDER BY id DESC LIMIT 100");$q->execute($params);$topups=$q->fetchAll(PDO::FETCH_ASSOC);
+        $db=ORM::get_db();
+        $paymentPage=jm_payment_dashboard_page($db,'payments',"p.reseller_id=? AND p.gateway IN ($marks)",$params,'payment_page');$payments=$paymentPage['items'];
+        $topupPage=jm_payment_dashboard_page($db,'topups',"t.reseller_id=? AND t.gateway IN ($marks)",$params,'topup_page');$topups=$topupPage['items'];
         $receivers=ResellerWallet::getGatewayConfig((int)$profile['id']);$receivers=array_values(array_filter($receivers,fn($r)=>in_array($r['gateway'],$keys,true)));
-        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen',$action);$ui->assign('profile',$profile);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->display('admin/reseller/wallet-gateway.tpl');return;
+        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen',$action);$ui->assign('profile',$profile);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->assign('gateway_payment_page',$paymentPage);$ui->assign('gateway_topup_page',$topupPage);$ui->assign('gateway_page_url',Text::url('reseller/'.$action));$ui->display('admin/reseller/wallet-gateway.tpl');return;
     }
     if($action==='wallet'){
         ResellerWallet::ensureWallet((int)$profile['id']);
@@ -305,13 +216,34 @@ if($action==='templates'){
         $adminGateways=ORM::for_table('tbl_autopayment_gateway_settings')->order_by_asc('id')->find_array();
         $ledger=ORM::for_table('tbl_reseller_wallet_transactions')->where('reseller_id',(int)$profile['id'])->order_by_desc('id')->limit(50)->find_array();
 
-        $gatewayFilter=strtolower(trim((string)_req('gateway','all')));$paymentsQuery=ORM::for_table('tbl_reseller_customer_payments')->where('reseller_id',(int)$profile['id']);if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter]))$paymentsQuery->where('gateway',$gatewayFilter);$payments=$paymentsQuery->order_by_desc('id')->limit(100)->find_array();$topupsQuery=ORM::for_table('tbl_reseller_topup_requests')->where('reseller_id',(int)$profile['id']);if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter]))$topupsQuery->where('gateway',$gatewayFilter);$topups=$topupsQuery->order_by_desc('id')->limit(100)->find_array();
+        $gatewayFilter=strtolower(trim((string)_req('gateway','all')));if($gatewayFilter!=='all'&&!isset(ResellerWallet::gateways()[$gatewayFilter]))$gatewayFilter='all';
+        $dateFrom=trim((string)_req('date_from',''));$dateTo=trim((string)_req('date_to',''));
+        if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$dateFrom))$dateFrom='';
+        if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$dateTo))$dateTo='';
+        if($dateFrom!==''&&$dateTo!==''&&$dateFrom>$dateTo){$tmp=$dateFrom;$dateFrom=$dateTo;$dateTo=$tmp;}
+        $filterSql='';$filterParams=[];
+        if($gatewayFilter!=='all'){$filterSql.=' AND gateway=?';$filterParams[]=$gatewayFilter;}
+        if($dateFrom!==''){$filterSql.=' AND DATE(created_at)>=?';$filterParams[]=$dateFrom;}
+        if($dateTo!==''){$filterSql.=' AND DATE(created_at)<=?';$filterParams[]=$dateTo;}
+        $db=ORM::get_db();$ownerParams=array_merge([(int)$profile['id']],$filterParams);
+        $paymentWhere='p.reseller_id=?'.str_replace(['gateway','created_at'],['p.gateway','p.created_at'],$filterSql);
+        $topupWhere='t.reseller_id=?'.str_replace(['gateway','created_at'],['t.gateway','t.created_at'],$filterSql);
+        $exportType=(string)_req('export','');
+        if(in_array($exportType,['payments','topups'],true)){
+            $table=$exportType==='payments'?'tbl_reseller_customer_payments':'tbl_reseller_topup_requests';$alias=$exportType==='payments'?'p':'t';$where=$exportType==='payments'?$paymentWhere:$topupWhere;
+            $sql=$exportType==='payments'?"SELECT p.id,p.created_at,p.gateway,p.customer_id,p.plan_id,p.expected_amount,p.paid_amount,p.sender_phone,p.gateway_trxid,p.ref_code,p.status,p.invoice,c.username customer_username,c.fullname customer_name,pl.name_plan package_name FROM {$table} p LEFT JOIN tbl_customers c ON c.id=p.customer_id LEFT JOIN tbl_plans pl ON pl.id=p.plan_id WHERE {$where} ORDER BY p.id DESC":"SELECT t.id,t.created_at,t.gateway,t.amount,t.bonus_amount,t.total_credit,t.sender_phone,t.gateway_trxid,t.payment_reference,t.ref_code,t.status FROM {$table} t WHERE {$where} ORDER BY t.id DESC";
+            $q=$db->prepare($sql);$q->execute($ownerParams);header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename="reseller-'.$exportType.'-'.date('Ymd-His').'.csv"');$fp=fopen('php://output','wb');fwrite($fp,"\xEF\xBB\xBF");$rows=$q->fetchAll(PDO::FETCH_ASSOC);if($rows){fputcsv($fp,array_keys($rows[0]));foreach($rows as $row){foreach($row as &$value){if(is_string($value)&&!is_numeric($value)&&preg_match('/^[\s]*[=+@\-]/',$value))$value="'".$value;}unset($value);fputcsv($fp,$row);}}else fputcsv($fp,['No matching records']);fclose($fp);exit;
+        }
+        $paymentPage=jm_payment_dashboard_page($db,'payments',$paymentWhere,$ownerParams,'payment_page');$payments=$paymentPage['items'];
+        $topupPage=jm_payment_dashboard_page($db,'topups',$topupWhere,$ownerParams,'topup_page');$topups=$topupPage['items'];
+        $filterQuery=http_build_query(array_filter(['gateway'=>$gatewayFilter!=='all'?$gatewayFilter:null,'date_from'=>$dateFrom?:null,'date_to'=>$dateTo?:null]));
+        $ui->assign('wallet_date_from',$dateFrom);$ui->assign('wallet_date_to',$dateTo);$ui->assign('wallet_filter_query',$filterQuery);
         $ownedCustomers=ORM::for_table('tbl_customers')->where('reseller_id',(int)$profile['id'])->where('approval_status','approved')->order_by_asc('username')->find_many();
         $packageOptions=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','rp.customer_price')
             ->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_many();
         $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','wallet');$ui->assign('profile',$profile);
         $ui->assign('wallet',$wallet);$ui->assign('wallet_gateway_configs',$gatewayConfigs);$ui->assign('wallet_admin_gateways',$adminGateways);
-        $ui->assign('wallet_ledger',$ledger);$ui->assign('wallet_topups',$topups);$ui->assign('wallet_payments',$payments);$ui->assign('wallet_gateway_filter',$gatewayFilter);$ui->assign('gateway_options',['bkash_personal'=>'bKash Personal','bkash_merchant'=>'bKash Merchant','nagad'=>'Nagad','rocket'=>'Rocket']);$summaryQuery=ORM::get_db()->prepare("SELECT gateway,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM (SELECT gateway,status,COALESCE(paid_amount,expected_amount,0) amount FROM tbl_reseller_customer_payments WHERE reseller_id=? UNION ALL SELECT gateway,status,amount FROM tbl_reseller_topup_requests WHERE reseller_id=?) tx GROUP BY gateway");$summaryQuery->execute([(int)$profile['id'],(int)$profile['id']]);$gatewaySummary=[];foreach($summaryQuery->fetchAll(PDO::FETCH_ASSOC) as $row)$gatewaySummary[$row['gateway']]=$row;$ui->assign('gateway_summary',$gatewaySummary);
+        $ui->assign('wallet_ledger',$ledger);$ui->assign('wallet_topups',$topups);$ui->assign('wallet_payments',$payments);$ui->assign('wallet_payment_page',$paymentPage);$ui->assign('wallet_topup_page',$topupPage);$ui->assign('wallet_page_url',Text::url('reseller/wallet'));$ui->assign('wallet_export_topups',Text::url('reseller/wallet&export=topups&'.$filterQuery));$ui->assign('wallet_export_payments',Text::url('reseller/wallet&export=payments&'.$filterQuery));$ui->assign('wallet_gateway_filter',$gatewayFilter);$ui->assign('gateway_options',['bkash_personal'=>'bKash Personal','bkash_merchant'=>'bKash Merchant','nagad'=>'Nagad','rocket'=>'Rocket']);$summaryQuery=ORM::get_db()->prepare("SELECT gateway,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM (SELECT gateway,status,COALESCE(paid_amount,expected_amount,0) amount FROM tbl_reseller_customer_payments WHERE reseller_id=? UNION ALL SELECT gateway,status,amount FROM tbl_reseller_topup_requests WHERE reseller_id=?) tx GROUP BY gateway");$summaryQuery->execute([(int)$profile['id'],(int)$profile['id']]);$gatewaySummary=[];foreach($summaryQuery->fetchAll(PDO::FETCH_ASSOC) as $row)$gatewaySummary[$row['gateway']]=$row;$ui->assign('gateway_summary',$gatewaySummary);
         $ui->assign('wallet_customers',$ownedCustomers);$ui->assign('wallet_packages',$packageOptions);
         $ui->assign('wallet_gateways',ResellerWallet::gateways());
         $ui->assign('wallet_last_ref',$_SESSION['reseller_wallet_last_ref']??'');unset($_SESSION['reseller_wallet_last_ref']);
@@ -322,54 +254,13 @@ if($action==='templates'){
        Router, package, recharge, ownership and ONU administration remain admin-only. */
     if($action==='customer-add'){
         $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customer-add');$ui->assign('profile',$profile);
+        $ui->assign('customer_defaults',ResellerSettings::defaults((int)$profile['id']));
         $ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/dashboard.tpl');return;
     }
-if(in_array($action,['customer-suspend','customer-activate','customer-archive'],true)){
-    if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/customers'),'e','Invalid or expired request token');
-    $statusCustomerId=(int)_post('customer_id');
-    $statusCustomer=ORM::for_table('tbl_customers')->where('id',$statusCustomerId)->where('reseller_id',$profile['id'])->find_one();
-    if(!$statusCustomer)r2(getUrl('reseller/customers'),'e','Customer was not found or is not assigned to your reseller.');
-    $statusViewUrl=getUrl('reseller/customer-view/').$statusCustomerId;
-    $statusActiveRecharge=ORM::for_table('tbl_user_recharges')->where('customer_id',$statusCustomerId)->where('status','on')->find_one();
-    if($action==='customer-suspend'){
-        if($statusActiveRecharge){
-            $statusPlan=ORM::for_table('tbl_plans')->find_one($statusActiveRecharge['plan_id']);
-            if($statusPlan){
-                try{
-                    $statusDevice=Package::getDevice($statusPlan);
-                    if(!$statusDevice||!file_exists($statusDevice))throw new RuntimeException('Router driver not found.');
-                    require_once $statusDevice;
-                    (new $statusPlan['device'])->remove_customer($statusCustomer,$statusPlan);
-                }catch(Throwable $e){
-                    r2($statusViewUrl,'e','Suspend aborted: the router could not disconnect the customer, so the account is unchanged. '.$e->getMessage());
-                }
-            }
-            $statusActiveRecharge->status='off';$statusActiveRecharge->expiration=date('Y-m-d');$statusActiveRecharge->time=date('H:i:s');$statusActiveRecharge->save();
-        }
-        $statusCustomer->status='Inactive';$statusCustomer->save();
-        _log('Reseller #'.$profile['id'].' suspended customer #'.$statusCustomerId);
-        r2($statusViewUrl,'s','Customer suspended and disconnected from the router.');
-    }
-    if($action==='customer-activate'){
-        if($statusCustomer['archived_at'])r2($statusViewUrl,'e','Archived customers cannot be activated by a reseller.');
-        $statusCustomer->status='Active';$statusCustomer->save();
-        _log('Reseller #'.$profile['id'].' activated customer #'.$statusCustomerId);
-        r2($statusViewUrl,'s','Customer activated. Service resumes only after an Admin-assigned package is applied.');
-    }
-    if($action==='customer-archive'){
-        if($statusActiveRecharge)r2($statusViewUrl,'e','Suspend the customer before archiving.');
-        if(round((float)$statusCustomer['balance'],2)!==0.0)r2($statusViewUrl,'e','Customer wallet balance must be zero before archiving.');
-        $openInvoices=ORM::for_table('tbl_transactions')->where('username',$statusCustomer['username'])->where_in('status',['Unpaid','Pending','unpaid','pending'])->count();
-        if($openInvoices>0)r2($statusViewUrl,'e','Customer has unpaid or pending invoices. Resolve them before archiving.');
-        $statusCustomer->status='Inactive';$statusCustomer->archived_at=date('Y-m-d H:i:s');$statusCustomer->save();
-        _log('Reseller #'.$profile['id'].' archived customer #'.$statusCustomerId);
-        r2(getUrl('reseller/customers'),'s','Customer archived. An Admin can restore it.');
-    }
-}
     if($action==='customers'){
         $search=trim(_req('search'));$filter=_req('filter','all');$order=_req('order','username');$direction=_req('orderby','asc')==='desc'?'desc':'asc';
         $allowedOrder=['username','fullname','created_at','status'];if(!in_array($order,$allowedOrder,true))$order='username';
-        $query=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id'])->where_null('archived_at');
+        $query=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id']);
         if($search!==''){$like='%'.$search.'%';$query->where_raw('(username LIKE ? OR fullname LIKE ? OR phonenumber LIKE ? OR email LIKE ?)',[$like,$like,$like,$like]);}
         if($filter!=='all')$query->where('status',$filter);
         $direction==='desc'?$query->order_by_desc($order):$query->order_by_asc($order);
@@ -413,7 +304,9 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         if($msg!=='')r2(getUrl('reseller/customer-add'),'e',$msg);
         $customer=ORM::for_table('tbl_customers')->create();$customer->username=$username;$customer->pppoe_username=$username;$customer->password=$password;$customer->portal_password_hash=Password::customerHash($password);$customer->pppoe_password=$password;
         $customer->fullname=$fullname;$customer->email=trim(_post('email'));$customer->phonenumber=Lang::phoneFormat(_post('phonenumber'));$customer->address=trim(_post('address'));
-        $customer->service_type=in_array(_post('service_type'),['PPPOE','Hotspot','Others'],true)?_post('service_type'):'PPPOE';$customer->account_type='Personal';$customer->status='Inactive';$customer->approval_status=!empty($profile['auto_approve_customers'])?'approved':'pending';$customer->created_by=$admin['id'];$customer->reseller_id=$profile['id'];$customer->save();
+        $customerDefaults=ResellerSettings::defaults((int)$profile['id']);
+        $postedService=trim((string)_post('service_type'));
+        $customer->service_type=in_array($postedService,['PPPoE','Hotspot','Others'],true)?$postedService:$customerDefaults['default_service_type'];$customer->account_type='Personal';$customer->status='Inactive';$customer->approval_status=!empty($profile['auto_approve_customers'])?'approved':'pending';$customer->created_by=$admin['id'];$customer->reseller_id=$profile['id'];$customer->save();
         /* Follow the core customer-create welcome SMS flow.  It is enabled by
            default in the reseller form, but the reseller may deliberately
            untick it before submitting. */
@@ -421,12 +314,16 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
             try{
                 $welcomeSms=Lang::getNotifText('welcome_message',(int)$profile['id'],'sms');
                 $welcomeWhatsapp=Lang::getNotifText('welcome_message',(int)$profile['id'],'whatsapp');
-                $welcomeSms=str_replace(['[[company]]','[[name]]','[[username]]','[[password]]','[[url]]'],[$config['CompanyName'],$customer['fullname'],$customer['username'],$customer['password'],APP_URL.'/?_route=login'],$welcomeSms);
-                $welcomeWhatsapp=str_replace(['[[company]]','[[name]]','[[username]]','[[password]]','[[url]]'],[$config['CompanyName'],$customer['fullname'],$customer['username'],$customer['password'],APP_URL.'/?_route=login'],$welcomeWhatsapp);
+                $welcomeEmail=Lang::getNotifText('welcome_message',(int)$profile['id'],'email');
+                $replaceWelcome=['[[company]]','[[name]]','[[username]]','[[password]]','[[url]]'];
+                $replaceValues=[$config['CompanyName'],$customer['fullname'],$customer['username'],$customer['password'],APP_URL.'/?_route=login'];
+                $welcomeSms=str_replace($replaceWelcome,$replaceValues,$welcomeSms);
+                $welcomeWhatsapp=str_replace($replaceWelcome,$replaceValues,$welcomeWhatsapp);
+                $welcomeEmail=str_replace($replaceWelcome,$replaceValues,$welcomeEmail);
                 $sent=[];
                 if(!empty($profile['allow_whatsapp'])&&isset($_POST['send_whatsapp'])&&!empty($customer['phonenumber'])){Message::sendWhatsapp($customer['phonenumber'],$welcomeWhatsapp,['source_type'=>'reseller','reseller_id'=>(int)$profile['id']]);$sent[]='WhatsApp';}
                 if(!empty($profile['allow_sms'])&&isset($_POST['send_sms'])&&!empty($customer['phonenumber'])){Message::sendSMS($customer['phonenumber'],$welcomeSms,['source_type'=>'reseller','reseller_id'=>(int)$profile['id']]);$sent[]='SMS';}
-                if(!empty($profile['allow_email'])&&isset($_POST['send_mail'])&&!empty($customer['email'])){Message::sendEmail($customer['email'],'Welcome to '.$config['CompanyName'],$welcomeSms,$customer['email']);$sent[]='Email';}
+                if(!empty($profile['allow_email'])&&isset($_POST['send_mail'])&&!empty($customer['email'])){Message::sendEmail($customer['email'],'Welcome to '.$config['CompanyName'],$welcomeEmail);$sent[]='Email';}
                 if($sent)_log('Welcome message sent via '.implode(', ',$sent).' for reseller customer #'.$customer->id);
             }catch(Throwable $e){_log('Welcome SMS failed for reseller customer #'.$customer->id.': '.$e->getMessage());}
         }
@@ -455,7 +352,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     if($action==='customer-recharge'){
         $customerId=(int)_post('customer_id');$planId=(int)_post('plan_id');$operationKey=(string)_post('operation_key');
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/customer-view/').$customerId,'e','Invalid or expired request token');
-        $customer=ORM::for_table('tbl_customers')->where('id',$customerId)->where('reseller_id',$profile['id'])->where('approval_status','approved')->where_null('archived_at')->find_one();
+        $customer=ORM::for_table('tbl_customers')->where('id',$customerId)->where('reseller_id',$profile['id'])->where('approval_status','approved')->find_one();
         if(!$customer)r2(getUrl('reseller/customers'),'e','Customer was not found or is not approved for this reseller.');
         $assignment=ORM::for_table('tbl_reseller_packages')->where('reseller_id',$profile['id'])->where('plan_id',$planId)->where('status',1)->find_one();
         $plan=ORM::for_table('tbl_plans')->where('id',$planId)->where('enabled',1)->find_one();
@@ -525,7 +422,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','report');$ui->assign('profile',$profile);$ui->assign('report_rows',$reportRows);$ui->assign('report_from',$from);$ui->assign('report_to',$to);$ui->display('admin/reseller/dashboard.tpl');return;
     }
     if($_SERVER['REQUEST_METHOD']==='POST')r2(getUrl('reseller'),'e','Reseller accounts cannot change customer ownership.');
-    $customers=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id'])->where_null('archived_at')->order_by_desc('id')->find_many();
+    $customers=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id'])->order_by_desc('id')->find_many();
     $total=count($customers);$online=0;$expiring=0;$ownedIds=[];foreach($customers as $customer){$ownedIds[]=(int)$customer['id'];if($customer['status']==='Active')$online++;$active=ORM::for_table('tbl_user_recharges')->where('customer_id',$customer['id'])->where('status','on')->order_by_desc('id')->find_one();$customer->package_name=$active?$active['namebp']:'No active package';$customer->package_expiry=$active?$active['expiration'].' '.$active['time']:'—';if($active&&!empty($active['expiration'])){$expiry=strtotime((string)$active['expiration']);if($expiry!==false&&$expiry>=strtotime('today')&&$expiry<=strtotime('+7 days'))$expiring++;}}
     $onuTotal=0;$onuOnline=0;$ownedOnus=[];try{if($ownedIds){$onuTotal=ORM::for_table('tbl_onus')->where_in('customer_id',$ownedIds)->count();$onuOnline=ORM::for_table('tbl_onus')->where_in('customer_id',$ownedIds)->where('status','ONLINE')->count();$ownedOnus=ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','c.fullname','c.username','olt.name')->left_outer_join('tbl_customers',['o.customer_id','=','c.id'],'c')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where_in('o.customer_id',$ownedIds)->order_by_desc('o.updated_at')->find_many();}}catch(Throwable $e){$onuTotal=0;$onuOnline=0;$ownedOnus=[];}
     $resetDay=max(1,min(31,(int)($config['reset_day']??1)));$sales=ResellerAccounting::sales(ORM::get_db(),(int)$profile['id'],ProfitSummary::periodStart(date('Y-m-d'),$resetDay),date('Y-m-d'));
@@ -563,22 +460,10 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
 }
 if(!$isAdmin)_alert('You do not have permission to access reseller management.','danger','dashboard');
 
-if($action==='queue-monitor'){
-    $qmDb=ORM::get_db();
-    $qmCounts=function(string $sql) use ($qmDb){$rows=[];foreach($qmDb->query($sql)->fetchAll(PDO::FETCH_ASSOC) as $r){$rows[$r['status']]=(int)$r['n'];}return $rows;};
-    $qmRecharge=$qmCounts("SELECT status, COUNT(*) n FROM tbl_recharge_provisioning_outbox GROUP BY status");
-    $qmSms=$qmCounts("SELECT status, COUNT(*) n FROM tbl_sms_gateway_outbox GROUP BY status");
-    $qmInbox=$qmCounts("SELECT payment_status status, COUNT(*) n FROM tbl_sms_gateway_inbox GROUP BY payment_status");
-    $qmExpiry=$qmCounts("SELECT status, COUNT(*) n FROM tbl_reseller_expiry_extension_operations GROUP BY status");
-    $qmReview=$qmDb->query("SELECT operation_key, customer_id, status, last_error, updated_at FROM tbl_recharge_provisioning_outbox WHERE status IN ('manual_review','provisioning','provisioned') ORDER BY updated_at DESC LIMIT 25")->fetchAll(PDO::FETCH_ASSOC);
-    $ui->assign('is_reseller_view',false);
-    $ui->assign('qm_recharge',$qmRecharge);$ui->assign('qm_sms',$qmSms);$ui->assign('qm_inbox',$qmInbox);$ui->assign('qm_expiry',$qmExpiry);$ui->assign('qm_review',$qmReview);
-    $ui->display('admin/reseller/queue-monitor.tpl');return;
-}
 if($action==='templates'){
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/templates'),'e','Invalid or expired request token');
-        try{$saved=ResellerNotificationTemplates::save(0,(int)$admin['id'],(array)($_POST['templates']??[]));ResellerSettings::audit(0,(int)$admin['id'],'admin','notifications','global_templates_saved',null,['template_channels_saved'=>$saved]);_log('Admin saved '.$saved.' global notification template(s)');r2(getUrl('reseller/templates'),'s','Global notification templates saved.');}
+        try{$saved=ResellerNotificationTemplates::save(0,(int)$admin['id'],(array)($_POST['templates']??[]));_log('Admin saved '.$saved.' global notification template(s)');r2(getUrl('reseller/templates'),'s','Global notification templates saved.');}
         catch(Throwable $e){r2(getUrl('reseller/templates'),'e',$e->getMessage());}
     }
     $ui->assign('is_reseller_view',false);$ui->assign('template_keys',ResellerNotificationTemplates::keys());
@@ -634,22 +519,20 @@ if(in_array($action,['wallet-bkash','wallet-nagad','wallet-rocket'],true)){
     $page=$pageMap[$action];$keys=$page['keys'];$marks=implode(',',array_fill(0,count($keys),'?'));
     $q=ORM::get_db()->prepare("SELECT gateway,COUNT(*) total_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN COALESCE(paid_amount,expected_amount,0) ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM tbl_reseller_customer_payments WHERE gateway IN ($marks) GROUP BY gateway");$q->execute($keys);$stats=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$stats[$r['gateway']]=$r;
     $q=ORM::get_db()->prepare("SELECT gateway,COUNT(*) total_count,SUM(CASE WHEN status IN ('paid','credited','success') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','credited','success') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM tbl_reseller_topup_requests WHERE gateway IN ($marks) GROUP BY gateway");$q->execute($keys);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$k=$r['gateway'];foreach(['total_count','success_count','success_amount','pending_count'] as $f)$stats[$k][$f]=($stats[$k][$f]??0)+$r[$f];}
-    $q=ORM::get_db()->prepare("SELECT p.*,r.name AS reseller_name,c.username AS customer_username FROM tbl_reseller_customer_payments p JOIN tbl_resellers r ON r.id=p.reseller_id JOIN tbl_customers c ON c.id=p.customer_id WHERE p.gateway IN ($marks) ORDER BY p.id DESC LIMIT 100");$q->execute($keys);$payments=$q->fetchAll(PDO::FETCH_ASSOC);
-    $q=ORM::get_db()->prepare("SELECT t.*,r.name AS reseller_name,u.username FROM tbl_reseller_topup_requests t JOIN tbl_resellers r ON r.id=t.reseller_id JOIN tbl_users u ON u.id=r.user_id WHERE t.gateway IN ($marks) ORDER BY t.id DESC LIMIT 100");$q->execute($keys);$topups=$q->fetchAll(PDO::FETCH_ASSOC);
+    $db=ORM::get_db();
+    $paymentPage=jm_payment_dashboard_page($db,'payments',"p.gateway IN ($marks)",$keys,'payment_page');$payments=$paymentPage['items'];
+    $topupPage=jm_payment_dashboard_page($db,'topups',"t.gateway IN ($marks)",$keys,'topup_page');$topups=$topupPage['items'];
     $receivers=ORM::for_table('tbl_autopayment_gateway_settings')->where_in('gateway',$keys)->find_array();
-    $ui->assign('is_reseller_view',false);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->display('admin/reseller/wallet-gateway.tpl');return;
+    $ui->assign('is_reseller_view',false);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->assign('gateway_payment_page',$paymentPage);$ui->assign('gateway_topup_page',$topupPage);$ui->assign('gateway_page_url',Text::url('reseller/'.$action));$ui->display('admin/reseller/wallet-gateway.tpl');return;
 }
 if($action==='wallets'){
-    $walletRows=ORM::for_table('tbl_reseller_wallets')->raw_query("SELECT w.*,r.name,r.topup_bonus_percent,r.status reseller_status,u.username,
-        COALESCE(x.lifetime_topups,0) lifetime_topups,COALESCE(x.lifetime_bonus,0) lifetime_bonus
-        FROM tbl_reseller_wallets w JOIN tbl_resellers r ON r.id=w.reseller_id JOIN tbl_users u ON u.id=r.user_id
-        LEFT JOIN (SELECT reseller_id,SUM(CASE WHEN type='topup_deposit' AND direction='credit' THEN amount ELSE 0 END) lifetime_topups,
-        SUM(CASE WHEN type='topup_bonus' AND direction='credit' THEN amount ELSE 0 END) lifetime_bonus
-        FROM tbl_reseller_wallet_transactions GROUP BY reseller_id) x ON x.reseller_id=w.reseller_id ORDER BY r.name")->find_array();
-    $gatewayFilter=strtolower(trim((string)_req('gateway','all')));$topupSql="SELECT t.*,r.name AS reseller_name,u.username FROM tbl_reseller_topup_requests t JOIN tbl_resellers r ON r.id=t.reseller_id JOIN tbl_users u ON u.id=r.user_id";$topupParams=[];if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter])){$topupSql.=' WHERE t.gateway=?';$topupParams[]=$gatewayFilter;}$topupSql.=' ORDER BY t.id DESC LIMIT 100';$q=ORM::get_db()->prepare($topupSql);$q->execute($topupParams);$walletTopups=$q->fetchAll(PDO::FETCH_ASSOC);
-    $paymentSql="SELECT p.*,r.name AS reseller_name,c.username AS customer_username FROM tbl_reseller_customer_payments p JOIN tbl_resellers r ON r.id=p.reseller_id JOIN tbl_customers c ON c.id=p.customer_id";$paymentParams=[];if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter])){$paymentSql.=' WHERE p.gateway=?';$paymentParams[]=$gatewayFilter;}$paymentSql.=' ORDER BY p.id DESC LIMIT 100';$q=ORM::get_db()->prepare($paymentSql);$q->execute($paymentParams);$walletReview=$q->fetchAll(PDO::FETCH_ASSOC);
-    $ui->assign('admin_wallet_rows',$walletRows);
-    $ui->assign('admin_wallet_topups',$walletTopups);$ui->assign('admin_wallet_review',$walletReview);$ui->assign('wallet_gateway_filter',$gatewayFilter);$summaryQuery=ORM::get_db()->query("SELECT gateway,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM (SELECT gateway,status,COALESCE(paid_amount,expected_amount,0) amount FROM tbl_reseller_customer_payments UNION ALL SELECT gateway,status,amount FROM tbl_reseller_topup_requests) tx GROUP BY gateway");$gatewaySummary=[];foreach($summaryQuery->fetchAll(PDO::FETCH_ASSOC) as $row)$gatewaySummary[$row['gateway']]=$row;$ui->assign('gateway_summary',$gatewaySummary);$ui->assign('admin_gateway_settings',ORM::for_table('tbl_autopayment_gateway_settings')->order_by_asc('id')->find_array());$ui->assign('gateway_options',['bkash_personal'=>'bKash Personal','bkash_merchant'=>'bKash Merchant','nagad'=>'Nagad','rocket'=>'Rocket']);
+    $walletRows=ORM::for_table('tbl_reseller_wallets')->raw_query("SELECT w.*,r.name,r.topup_bonus_percent,r.status reseller_status,u.username FROM tbl_reseller_wallets w JOIN tbl_resellers r ON r.id=w.reseller_id JOIN tbl_users u ON u.id=r.user_id ORDER BY r.name")->find_array();
+    $walletLedger=ORM::for_table('tbl_reseller_wallet_transactions')->raw_query("SELECT l.*,r.name reseller_name,u.username FROM tbl_reseller_wallet_transactions l LEFT JOIN tbl_resellers r ON r.id=l.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id ORDER BY l.id DESC LIMIT 100")->find_array();
+    $gatewayFilter=strtolower(trim((string)_req('gateway','all')));$filterSql='';$filterParams=[];if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter])){$filterSql=' AND gateway=?';$filterParams[]=$gatewayFilter;}
+    $db=ORM::get_db();$walletTopupPage=jm_payment_dashboard_page($db,'topups','1=1'.str_replace('gateway','t.gateway',$filterSql),$filterParams,'topup_page');$walletTopups=$walletTopupPage['items'];
+    $walletPaymentPage=jm_payment_dashboard_page($db,'payments','1=1'.str_replace('gateway','p.gateway',$filterSql),$filterParams,'payment_page');$walletReview=$walletPaymentPage['items'];
+    $ui->assign('admin_wallet_rows',$walletRows);$ui->assign('admin_wallet_ledger',$walletLedger);
+    $ui->assign('admin_wallet_topups',$walletTopups);$ui->assign('admin_wallet_review',$walletReview);$ui->assign('admin_wallet_topup_page',$walletTopupPage);$ui->assign('admin_wallet_payment_page',$walletPaymentPage);$ui->assign('wallet_page_url',Text::url('reseller/wallets&gateway='.$gatewayFilter));$ui->assign('wallet_gateway_filter',$gatewayFilter);$summaryQuery=ORM::get_db()->query("SELECT gateway,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM (SELECT gateway,status,COALESCE(paid_amount,expected_amount,0) amount FROM tbl_reseller_customer_payments UNION ALL SELECT gateway,status,amount FROM tbl_reseller_topup_requests) tx GROUP BY gateway");$gatewaySummary=[];foreach($summaryQuery->fetchAll(PDO::FETCH_ASSOC) as $row)$gatewaySummary[$row['gateway']]=$row;$ui->assign('gateway_summary',$gatewaySummary);$ui->assign('admin_gateway_settings',ORM::for_table('tbl_autopayment_gateway_settings')->order_by_asc('id')->find_array());$ui->assign('gateway_options',['bkash_personal'=>'bKash Personal','bkash_merchant'=>'bKash Merchant','nagad'=>'Nagad','rocket'=>'Rocket']);
     $senderSettings=[];foreach(['bkash_personal','bkash_merchant','nagad','rocket'] as $gw){$senderSettings[$gw]=(string)(ORM::for_table('tbl_appconfig')->where('setting','sms_gateway_'.$gw.'_senders')->find_one()['value']??'');}$ui->assign('admin_sms_senders',$senderSettings);
     $ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/wallets.tpl');return;
 }
@@ -715,7 +598,6 @@ if($action==='settings-audit'){
     $ui->display('admin/reseller/settings-audit.tpl');return;
 }
 
-
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller'),'e','Invalid or expired request token');
     if($action==='approve-customer'){
@@ -766,6 +648,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         if($record->customer_prefix==='')r2(getUrl('reseller/resellers'),'e','Customer username suffix may contain only letters, numbers, underscore or hyphen.');
         $record->mobile=trim(_post('mobile'))?:$user['phone'];$record->email=trim(_post('email'))?:$user['email'];$record->profit_percentage=0;if(isset($_POST['topup_bonus_percent'])){$bonusRate=(float)_post('topup_bonus_percent');if($bonusRate<0||$bonusRate>100)r2(getUrl('reseller/resellers'),'e','Top-up bonus must be between 0 and 100 percent.');$record->topup_bonus_percent=round($bonusRate,2);}
         $record->status=in_array(_post('status'),['active','suspended','disabled'],true)?_post('status'):'active';$record->auto_approve_customers=isset($_POST['auto_approve_customers'])?1:0;$record->allow_sms=isset($_POST['allow_sms'])?1:0;$record->allow_whatsapp=isset($_POST['allow_whatsapp'])?1:0;$record->allow_email=isset($_POST['allow_email'])?1:0;$record->notes=trim(_post('notes'));$record->updated_at=date('Y-m-d H:i:s');$record->save();
+        if(isset($_POST['settings_policies'])&&is_array($_POST['settings_policies']))ResellerSettings::savePolicies((int)$record->id,(int)$admin['id'],$_POST['settings_policies']);
         // Package permissions and prices are maintained in the Packages screen.
         // The profile form can seed initial package access, but must never reset
         // existing per-package pricing or commission rules during a profile edit.
@@ -842,7 +725,7 @@ $ui->assign('balance_history',ResellerBalanceHistory::recent(ORM::get_db()));
 $ui->assign('reversal_options',ORM::for_table('tbl_reseller_settlements')->where('entry_type','payment')->where_gt('amount',0)->where_raw('NOT EXISTS (SELECT 1 FROM tbl_reseller_settlements reversal WHERE reversal.reversal_of=tbl_reseller_settlements.id)')->order_by_desc('id')->find_array());
 $ui->assign('operation_key',bin2hex(random_bytes(16)));
 $ui->assign('reseller_form',$resellerForm);
-$ui->assign('is_reseller_view',false);$ui->assign('admin_section',$adminSection);$ui->assign('activity_logs',$activity);$ui->assign('resellers',$resellers);$ui->assign('agents',ORM::for_table('tbl_users')->where('user_type','Agent')->order_by_asc('fullname')->find_many());$ui->assign('plans',ORM::for_table('tbl_plans')->where('enabled',1)->order_by_asc('name_plan')->find_many());$ui->assign('customers',ORM::for_table('tbl_customers')->order_by_asc('fullname')->find_many());$ui->assign('selected_agent',$selectedAgent);$ui->assign('selected_profile',$selectedProfile);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
+$ui->assign('is_reseller_view',false);$ui->assign('admin_section',$adminSection);$ui->assign('activity_logs',$activity);$ui->assign('resellers',$resellers);$ui->assign('agents',ORM::for_table('tbl_users')->where('user_type','Agent')->order_by_asc('fullname')->find_many());$ui->assign('plans',ORM::for_table('tbl_plans')->where('enabled',1)->order_by_asc('name_plan')->find_many());$ui->assign('customers',ORM::for_table('tbl_customers')->order_by_asc('fullname')->find_many());$ui->assign('selected_agent',$selectedAgent);$ui->assign('selected_profile',$selectedProfile);$ui->assign('selected_settings_policies',$selectedProfile?ResellerSettings::policies((int)$selectedProfile['id']):array_fill_keys(array_keys(ResellerSettings::sections()),'enabled'));$ui->assign('settings_sections',ResellerSettings::sections());$ui->assign('csrf_token',Csrf::generateAndStoreToken());
 if($action==='resellers'){$ui->display('admin/reseller/users.tpl');return;}
 if($action==='settlements'){$ui->display('admin/reseller/settlements.tpl');return;}
 $ui->display('admin/reseller/dashboard.tpl');

@@ -33,14 +33,6 @@ class Message
     }
 
 
-    public static function resolveReceivers(string $txt, array $context = []): string
-    {
-        if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
-        $resellerId = (($context['source_type'] ?? 'admin') === 'reseller' && !empty($context['reseller_id']))
-            ? (int)$context['reseller_id'] : null;
-        return ResellerNotificationTemplates::replaceReceiverPlaceholders($txt, $resellerId);
-    }
-
     public static function customerOwnershipContext($customer): array
     {
         $resellerId = 0;
@@ -404,7 +396,7 @@ class Message
             if ($via == 'sms') {
                 Message::sendSMS($customer['phonenumber'], $msg, self::customerOwnershipContext($customer));
             } else if ($via == 'email') {
-                self::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Internet Plan Reminder"), self::resolveReceivers($msg, self::customerOwnershipContext($customer)));
+                self::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Internet Plan Reminder"), $msg);
             } else if ($via == 'wa') {
                 Message::sendWhatsapp($customer['phonenumber'], $msg, self::customerOwnershipContext($customer));
             }
@@ -426,11 +418,11 @@ class Message
             if ($via == 'sms') {
                 Message::sendSMS($phone, $msg, self::customerOwnershipContext($cust));
             } else if ($via == 'email') {
-                self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Balance Notification"), self::resolveReceivers($msg, self::customerOwnershipContext($cust)));
+                self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Balance Notification"), $msg);
             } else if ($via == 'wa') {
                 Message::sendWhatsapp($phone, $msg, self::customerOwnershipContext($cust));
             }
-            self::addToInbox($cust['id'], Lang::T('Balance Notification'), self::resolveReceivers($msg, self::customerOwnershipContext($cust)));
+            self::addToInbox($cust['id'], Lang::T('Balance Notification'), $msg);
         }
         return "$via: $msg";
     }
@@ -485,7 +477,7 @@ class Message
         if ($config['user_notification_payment'] == 'sms') {
             Message::sendSMS($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
         } else if ($config['user_notification_payment'] == 'email') {
-            self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' #' . $trx['invoice'], self::resolveReceivers($textInvoice, self::customerOwnershipContext($cust)));
+            self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' #' . $trx['invoice'], $textInvoice);
         } else if ($config['user_notification_payment'] == 'wa') {
             Message::sendWhatsapp($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
         }

@@ -12,8 +12,8 @@
 {foreach $template_channels as $channel=>$channelLabel}
 <div class="form-group">
 <label>{$channelLabel} message</label>
-{if $is_reseller_view}<select class="form-control" name="template_mode[{$key}][{$channel}]"><option value="inherit" {if $template_modes[$key][$channel] eq 'inherit'}selected{/if}>Use Admin default</option><option value="custom" {if $template_modes[$key][$channel] eq 'custom'}selected{/if}>Use my custom message</option><option value="disabled" {if $template_modes[$key][$channel] eq 'disabled'}selected{/if}>Disable this notification</option></select>{/if}
-<textarea class="form-control js-template-counter" rows="3" name="templates[{$key}][{$channel}]">{$template_values[$key][$channel]|default:''|escape}</textarea><small class="text-muted"><span class="js-template-count">0</span> characters</small>
+<select class="form-control" name="template_mode[{$key}][{$channel}]"><option value="inherit" {if $template_modes[$key][$channel] eq 'inherit'}selected{/if}>Use Admin default</option><option value="custom" {if $template_modes[$key][$channel] eq 'custom'}selected{/if}>Use my custom message</option><option value="disabled" {if $template_modes[$key][$channel] eq 'disabled'}selected{/if}>Disable this notification</option></select>
+<textarea class="form-control" rows="3" name="templates[{$key}][{$channel}]">{$template_values[$key][$channel]|default:''|escape}</textarea>
 </div>
 {/foreach}
 </div></div>
@@ -21,13 +21,4 @@
 </div>
 <div class="box-footer"><button class="btn btn-primary">Save templates</button></div>
 </form></div>
-<script>
-(function(){
- document.querySelectorAll(".js-template-counter").forEach(function(field){
-  var counter=field.parentNode.querySelector(".js-template-count");
-  var update=function(){if(counter)counter.textContent=field.value.length;};
-  field.addEventListener("input",update);update();
- });
-})();
-</script>
 {include file="sections/footer.tpl"}

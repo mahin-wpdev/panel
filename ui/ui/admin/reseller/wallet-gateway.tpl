@@ -13,7 +13,7 @@
                             <div class="small-box bg-aqua">
                                 <div class="inner">
                                     <h3>{Lang::moneyFormat($gateway_stats[$gw]['success_amount']|default:0)}</h3>
-                                    <p>{if $gw eq 'bkash_personal' || $gw eq 'bkash_merchant'}<img src="{$app_url}/ui/ui/images/gateway/bkash.svg" alt="bKash" style="height:24px;max-width:76px;vertical-align:middle">{elseif $gw eq 'nagad'}<img src="{$app_url}/ui/ui/images/gateway/nagad.svg" alt="Nagad" style="height:24px;max-width:76px;vertical-align:middle">{elseif $gw eq 'rocket'}<img src="{$app_url}/ui/ui/images/gateway/rocket.svg" alt="Rocket" style="height:24px;max-width:76px;vertical-align:middle">{/if} {$gateway_labels[$gw]|escape} Successful Collection</p>
+                                    <p>{$gateway_labels[$gw]|escape} Successful Collection</p>
                                     <small>Successful: {$gateway_stats[$gw]['success_count']|default:0} &nbsp; Pending: {$gateway_stats[$gw]['pending_count']|default:0}</small>
                                 </div>
                                 <div class="icon"><i class="fa fa-credit-card"></i></div>

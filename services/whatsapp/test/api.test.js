@@ -12,7 +12,6 @@ import { createApp } from '../src/app.js'
 import { createDatabase } from '../src/db/database.js'
 import { ApiKeyService } from '../src/services/api-key-service.js'
 import { LogService } from '../src/services/log-service.js'
-import { MessageRepository } from '../src/services/message-repository.js'
 
 const bootstrap = 'bootstrap-key-that-is-longer-than-thirty-two-characters'
 const cfg = {
@@ -121,52 +120,6 @@ describe('Baileys API', () => {
 
     assert.equal(response.body.data.status, 'sent')
     assert.equal(whatsapp.sent.at(-1).content.text, 'Hello')
-    assert.equal(whatsapp.sent.at(-1).sourceType, 'admin')
-  })
-
-  it('does not allow a regular API key to spoof reseller ownership', async () => {
-    await request(app)
-      .post('/api/send-message')
-      .set('x-api-key', apiKey)
-      .send({ to: '8801712345678', message: 'API client', source_type: 'reseller', reseller_id: 14 })
-      .expect(201)
-    assert.equal(whatsapp.sent.at(-1).sourceType, 'admin')
-    assert.equal(whatsapp.sent.at(-1).resellerId, null)
-  })
-
-  it('records reseller ownership for sends made with the privileged panel key', async () => {
-    const response = await request(app)
-      .post('/api/send-message')
-      .set('x-api-key', bootstrap)
-      .send({ to: '8801712345678', message: 'Reseller notice', source_type: 'reseller', reseller_id: 14 })
-      .expect(201)
-
-    assert.equal(whatsapp.sent.at(-1).sourceType, 'reseller')
-    assert.equal(whatsapp.sent.at(-1).resellerId, 14)
-  })
-
-  it('rejects reseller attribution without a reseller id', async () => {
-    const response = await request(app)
-      .post('/api/send-message')
-      .set('x-api-key', bootstrap)
-      .send({ to: '8801712345678', message: 'Missing owner', source_type: 'reseller' })
-      .expect(400)
-    assert.equal(response.body.success, false)
-  })
-
-  it('persists owner metadata in the WhatsApp message repository', () => {
-    const repository = new MessageRepository(db)
-    const record = repository.create({
-      recipient: '8801712345678@s.whatsapp.net',
-      type: 'text',
-      payload: { text: 'Owner test' },
-      apiKeyId: 'bootstrap',
-      sourceType: 'reseller',
-      resellerId: 14
-    })
-    const row = db.prepare('SELECT source_type, reseller_id FROM messages WHERE id = ?').get(record.id)
-    assert.equal(row.source_type, 'reseller')
-    assert.equal(row.reseller_id, 14)
   })
 
   it('rejects unsupported image uploads', async () => {

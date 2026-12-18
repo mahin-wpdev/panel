@@ -32,8 +32,6 @@ const schema = `
     status TEXT NOT NULL,
     error TEXT,
     api_key_id TEXT,
-    source_type TEXT NOT NULL DEFAULT 'admin' CHECK(source_type IN ('admin', 'reseller')),
-    reseller_id INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE SET NULL
@@ -91,8 +89,5 @@ export const createDatabase = file => {
   db.pragma('busy_timeout = 5000')
   db.exec(schema)
   addColumnIfMissing(db, 'messages', 'message_json', 'TEXT')
-  addColumnIfMissing(db, 'messages', 'source_type', "TEXT NOT NULL DEFAULT 'admin'")
-  addColumnIfMissing(db, 'messages', 'reseller_id', 'INTEGER')
-  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_owner_created ON messages(source_type, reseller_id, created_at)')
   return db
 }

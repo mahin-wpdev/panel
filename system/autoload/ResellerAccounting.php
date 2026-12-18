@@ -22,14 +22,25 @@ class ResellerAccounting
 
     public static function earned(PDO $db, ?int $resellerId = null, ?string $from = null, ?string $through = null): float
     {
-        $where = "type='topup_bonus' AND direction='credit'";
         $params = [];
-        if ($resellerId !== null) { $where .= ' AND reseller_id=?'; $params[] = $resellerId; }
-        if ($from !== null) { $where .= ' AND created_at>=?'; $params[] = $from.' 00:00:00'; }
-        if ($through !== null) { $where .= ' AND created_at<=?'; $params[] = $through.' 23:59:59'; }
-        $q = $db->prepare("SELECT COALESCE(SUM(amount),0) FROM tbl_reseller_wallet_transactions WHERE $where");
-        $q->execute($params);
-        return round((float)$q->fetchColumn(), 2);
+        $where = "e.status='earned' AND NOT EXISTS
+            (SELECT 1 FROM tbl_profit_events pe WHERE pe.recharge_id=e.recharge_id)";
+        if ($resellerId !== null) { $where .= ' AND e.reseller_id=?'; $params[] = $resellerId; }
+        if ($from !== null) { $where .= ' AND e.created_at>=?'; $params[] = $from.' 00:00:00'; }
+        if ($through !== null) { $where .= ' AND e.created_at<=?'; $params[] = $through.' 23:59:59'; }
+        $legacy = $db->prepare("SELECT COALESCE(SUM(e.profit_amount),0)
+            FROM tbl_reseller_earnings e
+            WHERE $where");
+        $legacy->execute($params);
+
+        $eventWhere = "status='earned' AND reseller_income<>0";
+        $eventParams = [];
+        if ($resellerId !== null) { $eventWhere .= ' AND owner_reseller_id=?'; $eventParams[] = $resellerId; }
+        if ($from !== null) { $eventWhere .= ' AND effective_on>=?'; $eventParams[] = $from; }
+        if ($through !== null) { $eventWhere .= ' AND effective_on<=?'; $eventParams[] = $through; }
+        $events = $db->prepare("SELECT COALESCE(SUM(reseller_income),0) FROM tbl_profit_events WHERE $eventWhere");
+        $events->execute($eventParams);
+        return round((float)$legacy->fetchColumn() + (float)$events->fetchColumn(), 2);
     }
 
     public static function settled(PDO $db, ?int $resellerId = null): float
