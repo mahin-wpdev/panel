@@ -707,6 +707,54 @@ if($action==='customers'){
 
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller'),'e','Invalid or expired request token');
+    if($action==='status'){
+        if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin can change reseller account status.');
+        $targetId=(int)_post('reseller_id');
+        $operation=(string)_post('status_action');
+        if($targetId<1||!in_array($operation,['activate','deactivate','suspend','unsuspend'],true))r2(getUrl('reseller/resellers'),'e','Invalid reseller status request.');
+        $db=ORM::get_db();
+        try{
+            $db->beginTransaction();
+            $lock=$db->prepare('SELECT r.id,r.user_id,r.status,u.username,u.user_type,u.status AS user_status FROM tbl_resellers r INNER JOIN tbl_users u ON u.id=r.user_id WHERE r.id=? FOR UPDATE');
+            $lock->execute([$targetId]);$target=$lock->fetch(PDO::FETCH_ASSOC);
+            if(!$target||$target['user_type']!=='Agent')throw new RuntimeException('Only a linked Agent reseller account can be changed.');
+            if((int)$target['user_id']===(int)$admin['id'])throw new RuntimeException('You cannot change the status of your own administrator account.');
+            $previousStatus=(string)$target['status'];
+            if(!in_array($previousStatus,['active','disabled','suspended'],true))throw new RuntimeException('The current reseller status is invalid.');
+            if($previousStatus==='suspended'&&$operation!=='unsuspend')throw new RuntimeException('Use Unsuspend before activating or deactivating a suspended reseller.');
+            if($operation==='activate')$newStatus='active';
+            elseif($operation==='deactivate')$newStatus='disabled';
+            elseif($operation==='suspend')$newStatus='suspended';
+            else{
+                if($previousStatus!=='suspended')throw new RuntimeException('Only a suspended reseller can be unsuspended.');
+                $history=$db->prepare("SELECT details FROM tbl_reseller_activity_logs WHERE reseller_id=? AND action='reseller.status.suspended' ORDER BY id DESC LIMIT 1");
+                $history->execute([$targetId]);$suspension=$history->fetchColumn();$suspensionDetails=is_string($suspension)?json_decode($suspension,true):[];
+                $restored=(string)($suspensionDetails['previous_status']??'active');
+                $newStatus=in_array($restored,['active','disabled'],true)?$restored:'active';
+            }
+            if($newStatus===$previousStatus){$db->rollBack();r2(getUrl('reseller/resellers'),'i','Reseller already has that status.');}
+            $userStatusAfter=$newStatus==='active'?'Active':'Inactive';
+            $updateProfile=$db->prepare('UPDATE tbl_resellers SET status=?,updated_at=NOW() WHERE id=?');$updateProfile->execute([$newStatus,$targetId]);
+            $updateUser=$db->prepare("UPDATE tbl_users SET status=? WHERE id=? AND user_type='Agent'");$updateUser->execute([$userStatusAfter,(int)$target['user_id']]);
+            if($updateUser->rowCount()===0 && $target['user_status']!==$userStatusAfter)throw new RuntimeException('The Agent account status could not be updated.');
+            $remote=(string)($_SERVER['REMOTE_ADDR']??'');
+            $trustedProxyIps=array_filter(array_map('trim',explode(',',(string)getenv('TRUSTED_PROXY_IPS'))));
+            if(in_array($remote,$trustedProxyIps,true)&&!empty($_SERVER['HTTP_CF_CONNECTING_IP']))$remote=trim((string)$_SERVER['HTTP_CF_CONNECTING_IP']);
+            elseif(in_array($remote,$trustedProxyIps,true)&&!empty($_SERVER['HTTP_X_FORWARDED_FOR']))$remote=trim(explode(',',(string)$_SERVER['HTTP_X_FORWARDED_FOR'])[0]);
+            if($remote===''||filter_var($remote,FILTER_VALIDATE_IP)===false)$remote='Unknown';
+            $auditDetails=json_encode(['previous_status'=>$previousStatus,'new_status'=>$newStatus,'admin_username'=>(string)$admin['username'],'admin_id'=>(int)$admin['id'],'ip'=>$remote,'timestamp'=>date('Y-m-d H:i:s'),'user_status_before'=>(string)$target['user_status'],'user_status_after'=>$userStatusAfter],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+            $audit=$db->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (?,?,?,?,NOW())');
+            $audit->execute([$targetId,(int)$admin['id'],'reseller.status.'.$operation,$auditDetails]);
+            $db->commit();
+            _log('['.$admin['username'].'] '.$operation.' reseller '.$target['username'].' ('.$previousStatus.' -> '.$newStatus.')',$admin['user_type'],$admin['id']);
+            $statusLabels=['active'=>'Active','disabled'=>'Inactive','suspended'=>'Suspended'];
+            r2(getUrl('reseller/resellers'),'s','Reseller status changed from '.$statusLabels[$previousStatus].' to '.$statusLabels[$newStatus].'.');
+        }catch(Throwable $e){
+            if($db->inTransaction())$db->rollBack();
+            _log('Reseller status change rejected for profile #'.$targetId.': '.$e->getMessage(),$admin['user_type'],$admin['id']);
+            r2(getUrl('reseller/resellers'),'e',$e->getMessage());
+        }
+    }
     if($action==='approve-customer'){
         $customer=ORM::for_table('tbl_customers')->find_one((int)_post('customer_id'));
         if(!$customer||empty($customer['reseller_id']))r2(getUrl('reseller/resellers'),'e','Reseller customer was not found.');
@@ -729,7 +777,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         $profileMobile=trim((string)_post('mobile'));
         $profileEmail=strtolower(trim((string)_post('email')));
         $notes=trim((string)_post('notes'));
-        $status=(string)_post('status');
         $message='';
 
         if($mode==='new'){
@@ -785,7 +832,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $profilePhoneRecord=ORM::for_table('tbl_resellers')->where('mobile',$profileMobile)->find_one();
             if($profilePhoneRecord&&(!$editProfileId||(int)$profilePhoneRecord['id']!==$editProfileId))$message.='This profile mobile is already used by another reseller.<br>';
         }
-        if(!in_array($status,['active','suspended','disabled'],true))$message.='Select a valid reseller status.<br>';
         if(isset($_POST['topup_bonus_percent'])){$bonusRate=filter_var($_POST['topup_bonus_percent'],FILTER_VALIDATE_FLOAT);if($bonusRate===false||$bonusRate<0||$bonusRate>100)$message.='Top-up bonus must be between 0 and 100 percent.<br>';}
 
         if($mode==='existing'&&isset($user)&&$user){
@@ -823,7 +869,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             // Reseller package-recharge profit remains disabled; top-up bonus is separate.
             $record->profit_percentage=0;
             if(isset($_POST['topup_bonus_percent']))$record->topup_bonus_percent=round((float)$bonusRate,2);
-            $record->status=$status;$record->auto_approve_customers=isset($_POST['auto_approve_customers'])?1:0;
+            if($isNewProfile)$record->status='active';
+            $record->auto_approve_customers=isset($_POST['auto_approve_customers'])?1:0;
             $record->allow_sms=isset($_POST['allow_sms'])?1:0;$record->allow_whatsapp=isset($_POST['allow_whatsapp'])?1:0;$record->allow_email=isset($_POST['allow_email'])?1:0;
             $record->notes=$notes;$record->updated_at=date('Y-m-d H:i:s');$record->save();
             if($isNewProfile){

@@ -29,7 +29,7 @@ class Admin
                 // extend timeout duration
                 $_SESSION['aid_expiration'] = time() + $session_timeout_duration;
 
-                return $_SESSION['aid'];
+                return self::validatedID($_SESSION['aid']);
             } else {
                 // Session expired, log out the user
                 self::removeCookie();
@@ -43,7 +43,7 @@ class Admin
                 _alert(Lang::T('Token has expired. Please log in again.') . '.'.$_SESSION['aid'], 'danger', "admin");
                 return 0;
             }
-            return $_SESSION['aid'];
+            return self::validatedID($_SESSION['aid']);
         }
         // Check if the cookie is set and valid
         elseif (isset($_COOKIE['aid'])) {
@@ -65,13 +65,43 @@ class Admin
                         if ($enable_session_timeout) {
                             $_SESSION['aid_expiration'] = time() + $session_timeout_duration;
                         }
-                        return $tmp[0];
+                        return self::validatedID($tmp[0]);
                     }
                 }
             }
         }
 
         return 0;
+    }
+
+    /** Return the access state for an Agent/reseller account without changing its financial records. */
+    public static function accountAccessStatus($user): string
+    {
+        if (is_numeric($user)) $user = ORM::for_table('tbl_users')->find_one((int)$user);
+        if (!$user) return 'missing';
+        if (($user['user_type'] ?? '') !== 'Agent') return 'active';
+
+        $profile = ORM::for_table('tbl_resellers')->where('user_id', (int)$user['id'])->find_one();
+        if (!$profile) return 'unconfigured';
+        // tbl_resellers.status='disabled' is the legacy schema value displayed as Inactive.
+        // Suspended remains a separate state so unsuspend can restore the prior Active/Inactive state.
+        if (($profile['status'] ?? '') === 'suspended') return 'suspended';
+        if (($profile['status'] ?? '') === 'disabled') return 'inactive';
+        if (($profile['status'] ?? '') !== 'active' || ($user['status'] ?? '') !== 'Active') return 'inactive';
+        return 'active';
+    }
+
+    /** Revalidate reseller access on every authenticated request, not only at login. */
+    private static function validatedID($id): int
+    {
+        $id = (int)$id;
+        $user = ORM::for_table('tbl_users')->find_one($id);
+        if (!$user || self::accountAccessStatus($user) !== 'active') {
+            if (isset($_COOKIE['aid'])) self::removeCookie();
+            unset($_SESSION['aid'], $_SESSION['aid_expiration']);
+            return 0;
+        }
+        return $id;
     }
 
     public static function setCookie($aid)

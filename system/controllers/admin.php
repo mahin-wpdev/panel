@@ -34,6 +34,12 @@ switch ($do) {
             if ($d) {
                 $d_pass = $d['password'];
                 if (Password::_verify($password, $d_pass) == true) {
+                    $accountAccess = Admin::accountAccessStatus($d);
+                    if ($accountAccess !== 'active') {
+                        $reason = $accountAccess === 'suspended' ? 'This reseller account is suspended. Contact an administrator.' : 'This reseller account is inactive or not configured. Contact an administrator.';
+                        _log($username . ' blocked login: reseller account ' . $accountAccess, $d['user_type'], $d['id']);
+                        _alert($reason, 'danger', 'admin');
+                    }
                     if (Password::_needsRehash($d_pass)) {
                         $d->password = Password::_crypt($password);
                     }
