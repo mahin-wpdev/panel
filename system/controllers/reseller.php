@@ -43,7 +43,8 @@ function reseller_dashboard_live_status($customer, $activeRecharge, int $ttl = 1
     }
 
     if (!$activeRecharge) {
-        $status = 'Offline';
+        // No active service means there is no authoritative router/session to query.
+        $status = 'Unknown';
     } elseif ($routerChecks >= $maxRouterChecks) {
         return 'Not checked';
     } else {
@@ -86,7 +87,7 @@ function reseller_dashboard_live_statuses($customers, array $activeByCustomer, i
         $customerId = (int)$customer['id'];
         $resellerId = (int)$customer['reseller_id'];
         $active = $activeByCustomer[$customerId] ?? null;
-        if (!$active) { $results[$customerId] = 'Offline'; continue; }
+        if (!$active) { $results[$customerId] = 'Unknown'; continue; }
         $plan = ORM::for_table('tbl_plans')->find_one((int)$active['plan_id']);
         if (!$plan) { $results[$customerId] = 'Unknown'; continue; }
         $router = ORM::for_table('tbl_routers')->where('name', (string)$plan['routers'])->find_one();
@@ -142,6 +143,77 @@ function reseller_dashboard_live_statuses($customers, array $activeByCustomer, i
     }
     foreach ($cache as $key => $entry) if (!isset($entry['checked_at']) || ($now - (int)$entry['checked_at']) >= 60) unset($cache[$key]);
     $_SESSION['reseller_live_status_cache'] = $cache;
+    return $results;
+}
+
+/** Fetch real live session status and connection identifiers from the assigned router/RADIUS backend. */
+function reseller_customer_session_snapshots($customers, array $activeByCustomer, int $ttl = 15): array
+{
+    $now = time();
+    $cache = $_SESSION['reseller_live_session_cache'] ?? [];
+    if (!is_array($cache)) $cache = [];
+    $results = [];
+    $groups = [];
+    foreach ($customers as $customer) {
+        $id = (int)$customer['id'];
+        $key = (int)($customer['reseller_id'] ?? 0) . ':' . $id;
+        if (isset($cache[$key]['checked_at'], $cache[$key]['snapshot']) && ($now - (int)$cache[$key]['checked_at']) < $ttl) {
+            $results[$id] = $cache[$key]['snapshot'];
+            continue;
+        }
+        $active = $activeByCustomer[$id] ?? null;
+        if (!$active) { $results[$id] = ['status'=>'Unknown','ip_address'=>'','mac_address'=>'']; continue; }
+        $plan = ORM::for_table('tbl_plans')->find_one((int)$active['plan_id']);
+        if (!$plan) { $results[$id] = ['status'=>'Unknown','ip_address'=>'','mac_address'=>'']; continue; }
+        $router = ORM::for_table('tbl_routers')->where('name',(string)$plan['routers'])->find_one();
+        if (!$router) { $results[$id] = ['status'=>'Unknown','ip_address'=>'','mac_address'=>'']; continue; }
+        $deviceClass = reseller_readonly_device_class($plan);
+        $groupKey = (int)$router['id'].':'.$deviceClass;
+        $groups[$groupKey]['router_name']=(string)$plan['routers'];
+        $groups[$groupKey]['device_class']=$deviceClass;
+        $groups[$groupKey]['customers'][]=$customer;
+        $groups[$groupKey]['keys'][$id]=$key;
+    }
+    $calls = 0;
+    foreach ($groups as $group) {
+        $snapshots = null;
+        $deviceFile = __DIR__.'/../devices/'.$group['device_class'].'.php';
+        if ($calls < 50 && $group['device_class'] !== '' && is_file($deviceFile)) {
+            require_once $deviceFile;
+            try {
+                ini_set('default_socket_timeout','5');
+                $device = new $group['device_class']();
+                if (method_exists($device,'customer_session_details')) {
+                    $calls++;
+                    $snapshots = $device->customer_session_details($group['customers'],$group['router_name']);
+                } elseif (method_exists($device,'online_customers')) {
+                    $calls++;
+                    $online = $device->online_customers($group['customers'],$group['router_name']);
+                    if (is_array($online)) {
+                        $snapshots=[];
+                        foreach ($group['customers'] as $customer) {
+                            $value=$online[(int)$customer['id']]??null;
+                            $snapshots[(int)$customer['id']]=['online'=>is_bool($value)?$value:null,'ip_address'=>'','mac_address'=>''];
+                        }
+                    }
+                }
+            } catch (Throwable $e) { $snapshots=null; }
+        }
+        foreach ($group['customers'] as $customer) {
+            $id=(int)$customer['id'];
+            $row=is_array($snapshots)?($snapshots[$id]??null):null;
+            $online=is_array($row)&&array_key_exists('online',$row)?$row['online']:null;
+            $snapshot=[
+                'status'=>$online===true?'Online':($online===false?'Offline':'Unknown'),
+                'ip_address'=>is_array($row)?(string)($row['ip_address']??''):'',
+                'mac_address'=>is_array($row)?(string)($row['mac_address']??''):'',
+            ];
+            $results[$id]=$snapshot;
+            $cache[$group['keys'][$id]]=['snapshot'=>$snapshot,'checked_at'=>$now];
+        }
+    }
+    foreach ($cache as $key=>$entry) if (!isset($entry['checked_at']) || ($now-(int)$entry['checked_at'])>=60) unset($cache[$key]);
+    $_SESSION['reseller_live_session_cache']=$cache;
     return $results;
 }
 
@@ -404,41 +476,6 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         r2(getUrl('reseller/customers'),'s','Customer archived. An Admin can restore it.');
     }
 }
-    if($action==='customers'){
-        $search=trim(_req('search'));$filter=_req('filter','all');$order=_req('order','username');$direction=_req('orderby','asc')==='desc'?'desc':'asc';
-        $allowedOrder=['username','fullname','created_at','status'];if(!in_array($order,$allowedOrder,true))$order='username';
-        $query=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id'])->where_null('archived_at');
-        if($search!==''){$like='%'.$search.'%';$query->where_raw('(username LIKE ? OR fullname LIKE ? OR phonenumber LIKE ? OR email LIKE ?)',[$like,$like,$like,$like]);}
-        if($filter!=='all')$query->where('status',$filter);
-        $direction==='desc'?$query->order_by_desc($order):$query->order_by_asc($order);
-        $customers=Paginator::findMany($query,['search'=>$search],30,'&filter='.urlencode($filter).'&order='.urlencode($order).'&orderby='.$direction);
-        // Load packages only for customers in this reseller's current page.
-        $customerPackages = [];
-        $customerExpiries = [];
-        $customerIds = [];
-        foreach ($customers as $customer) {
-            $customerIds[] = (int)$customer['id'];
-        }
-        if ($customerIds) {
-            $recharges = ORM::for_table('tbl_user_recharges')
-                ->where_in('customer_id', $customerIds)
-                ->order_by_desc('id')->find_array();
-            foreach ($recharges as $recharge) {
-                $customerId = (int)$recharge['customer_id'];
-                if (!array_key_exists($customerId, $customerExpiries)) {
-                    $expiration = (string)$recharge['expiration'];
-                    $customerExpiries[$customerId] = $expiration !== '' && $expiration !== '0000-00-00'
-                        ? Lang::dateAndTimeFormat($expiration, $recharge['time']) : '—';
-                }
-                if ($recharge['status'] === 'on') {
-                    $customerPackages[$customerId][] = $recharge;
-                }
-            }
-        }
-        $ui->assign('customer_packages', $customerPackages);
-        $ui->assign('customer_expiries', $customerExpiries);
-        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customers');$ui->assign('profile',$profile);$ui->assign('d',$customers);$ui->assign('search',$search);$ui->assign('filter',$filter);$ui->assign('order',$order);$ui->assign('orderby',$direction);$ui->assign('statuses',ORM::for_table('tbl_customers')->getEnum('status'));$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/customers.tpl');return;
-    }
     if($action==='customer-save'){
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/customer-add'),'e','Invalid or expired request token');
         try {
@@ -545,12 +582,27 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
             r2(getUrl('reseller/customer-view/').$customerId,'s',$result['duplicate']?'This wallet operation was already applied.':'Customer and reseller wallets updated. Customer balance: '.number_format($result['customer_balance'],2));
         }catch(Throwable $e){r2(getUrl('reseller/customer-view/').$customerId,'e',$e->getMessage());}
     }
+    if($action==='customers'){
+        $search=trim((string)_req('search'));$packageFilter=(int)_req('package',0);$liveFilter=(string)_req('live','all');
+        if(!in_array($liveFilter,['all','Online','Offline','Unknown'],true))$liveFilter='all';
+        $query=ORM::for_table('tbl_customers')->where('reseller_id',(int)$profile['id'])->where_null('archived_at');
+        if($search!==''){$like='%'.$search.'%';$query->where_raw('(username LIKE ? OR fullname LIKE ? OR phonenumber LIKE ? OR pppoe_username LIKE ? OR email LIKE ? OR address LIKE ?)',[$like,$like,$like,$like,$like,$like]);}
+        $customers=$query->order_by_desc('id')->find_many();$ids=[];foreach($customers as $c)$ids[]=(int)$c['id'];
+        $activeByCustomer=[];if($ids){$activeRows=ORM::for_table('tbl_user_recharges')->where_in('customer_id',$ids)->where('status','on')->order_by_desc('id')->find_array();foreach($activeRows as $row)if(!isset($activeByCustomer[(int)$row['customer_id']]))$activeByCustomer[(int)$row['customer_id']]=$row;}
+        $snapshots=reseller_customer_session_snapshots($customers,$activeByCustomer);$rows=[];
+        foreach($customers as $customer){$id=(int)$customer['id'];$active=$activeByCustomer[$id]??null;$planId=$active?(int)$active['plan_id']:0;if($packageFilter===-1&&$planId!==0)continue;if($packageFilter>0&&$planId!==$packageFilter)continue;$snapshot=$snapshots[$id]??['status'=>'Unknown','ip_address'=>'','mac_address'=>''];if($liveFilter!=='all'&&$snapshot['status']!==$liveFilter)continue;$customer->live_status=$snapshot['status'];$customer->live_ip=$snapshot['ip_address'];$customer->live_mac=$snapshot['mac_address'];$customer->package_name=$active?(string)$active['namebp']:'No active package';$expiry=$active?(string)$active['expiration']:'';$customer->package_expiry=$active&&$expiry!==''&&$expiry!=='0000-00-00'?trim($expiry.' '.(string)$active['time']):'—';$customer->reseller_name=(string)$profile['name'];$rows[]=$customer;}
+        $page=max(1,(int)_req('p',1));$perPage=30;$total=count($rows);$pageCount=max(1,(int)ceil($total/$perPage));if($page>$pageCount)$page=$pageCount;$rows=array_slice($rows,($page-1)*$perPage,$perPage);
+        $packageOptions=[-1=>'No active package'];foreach($activeByCustomer as $active){$packageOptions[(int)$active['plan_id']]=(string)$active['namebp'];}asort($packageOptions,SORT_NATURAL|SORT_FLAG_CASE);
+        $packages=[];foreach($packageOptions as $id=>$name)$packages[]=['id'=>$id,'name_plan'=>$name];
+        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customers');$ui->assign('profile',$profile);$ui->assign('directory_rows',$rows);$ui->assign('directory_search',$search);$ui->assign('directory_package',$packageFilter);$ui->assign('directory_live',$liveFilter);$ui->assign('directory_packages',$packages);$ui->assign('directory_page',$page);$ui->assign('directory_pages',$pageCount);$ui->assign('directory_total',$total);$ui->assign('directory_page_url',Text::url('reseller/customers').'&search='.urlencode($search).'&package='.$packageFilter.'&live='.urlencode($liveFilter));$ui->display('admin/reseller/customer-directory.tpl');return;
+    }
     if($action==='customer-view'){
         $customerId=(int)($routes[2]??_post('customer_id'));$selected=ORM::for_table('tbl_customers')->where('id',$customerId)->where('reseller_id',$profile['id'])->find_one();
         if(!$selected)r2(getUrl('reseller'),'e','Customer was not found or is not assigned to your reseller.');
         $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$selected->id)->where('status','on')->order_by_desc('id')->find_one();
+        $liveSnapshot=reseller_customer_session_snapshots([$selected],$active?[(int)$selected['id']=>$active]:[])[(int)$selected['id']]??['status'=>'Unknown','ip_address'=>'','mac_address'=>''];
         $onu=ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','olt.name')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where('o.customer_id',$selected->id)->find_one();$transactions=ORM::for_table('tbl_transactions')->where('user_id',$selected->id)->where('owner_reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_many();
-        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customer-view');$ui->assign('profile',$profile);$ui->assign('selected_customer',$selected);$ui->assign('customer_package',$active);$ui->assign('customer_onu',$onu);$ui->assign('customer_transactions',$transactions);$assignedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','p.routers','p.validity','p.validity_unit')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_array();$ui->assign('reseller_packages',$assignedPackages);$ui->assign('allow_customer_wallet_transfer',ResellerSettings::effective((int)$profile['id'],'send_money'));$ui->assign('recharge_operation_key',bin2hex(random_bytes(16)));$ui->assign('wallet_operation_key',bin2hex(random_bytes(16)));$ui->assign('expiry_operation_key',bin2hex(random_bytes(16)));$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/dashboard.tpl');return;
+        $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customer-view');$ui->assign('profile',$profile);$ui->assign('selected_customer',$selected);$ui->assign('customer_package',$active);$ui->assign('customer_live_snapshot',$liveSnapshot);$ui->assign('customer_onu',$onu);$ui->assign('customer_transactions',$transactions);$assignedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','p.routers','p.validity','p.validity_unit')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_array();$ui->assign('reseller_packages',$assignedPackages);$ui->assign('allow_customer_wallet_transfer',ResellerSettings::effective((int)$profile['id'],'send_money'));$ui->assign('recharge_operation_key',bin2hex(random_bytes(16)));$ui->assign('wallet_operation_key',bin2hex(random_bytes(16)));$ui->assign('expiry_operation_key',bin2hex(random_bytes(16)));$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/dashboard.tpl');return;
     }
     if($action==='invoice'){
         $transaction=ORM::for_table('tbl_transactions')->table_alias('t')->select_many('t.*')->where('t.id',(int)($routes[2]??0))->where('t.owner_reseller_id',$profile['id'])->find_one();
@@ -1079,13 +1131,20 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         _log('Bulk assigned '.$updated.' customers to reseller #'.$record->id);r2(getUrl('reseller'),'s',$updated.' customer(s) assigned to '.$record['name'].'.');
     }
     if($action==='ownership-bulk'){
-        $customerIds=array_unique(array_filter(array_map('intval',(array)($_POST['customer_ids']??[]))));
-        $operation=_post('operation');$targetId=(int)_post('reseller_id');
+        $customerIds=array_values(array_unique(array_filter(array_map('intval',(array)($_POST['customer_ids']??[])),static fn($id)=>$id>0)));
+        $operation=(string)_post('operation');$targetId=(int)_post('reseller_id');
         if(!$customerIds)r2(getUrl('reseller/ownership'),'e','Select at least one customer.');
+        if(count($customerIds)>500)r2(getUrl('reseller/ownership'),'e','Transfer at most 500 customers per request.');
         if(!in_array($operation,['assign','unassign'],true))r2(getUrl('reseller/ownership'),'e','Invalid ownership operation.');
         $target=null;if($operation==='assign'){$target=ORM::for_table('tbl_resellers')->where('id',$targetId)->where('status','active')->find_one();if(!$target)r2(getUrl('reseller/ownership'),'e','Choose an active reseller.');}
-        $updated=0;foreach($customerIds as $customerId){$customer=ORM::for_table('tbl_customers')->find_one($customerId);if(!$customer)continue;$customer->reseller_id=$operation==='unassign'?null:$targetId;$customer->save();$updated++;}
-        _log('Ownership bulk '.$operation.' updated '.$updated.' customer(s)');r2(getUrl('reseller/ownership'),'s',$updated.' customer(s) updated successfully.');
+        $db=ORM::get_db();$updated=0;$changes=[];
+        try{
+            $db->beginTransaction();$lock=$db->prepare('SELECT id,reseller_id FROM tbl_customers WHERE id=? FOR UPDATE');$update=$db->prepare('UPDATE tbl_customers SET reseller_id=? WHERE id=?');
+            foreach($customerIds as $customerId){$lock->execute([$customerId]);$current=$lock->fetch(PDO::FETCH_ASSOC);if(!$current)continue;$newOwner=$operation==='unassign'?null:$targetId;if((int)($current['reseller_id']??0)===(int)($newOwner??0))continue;$update->execute([$newOwner,$customerId]);$changes[]=['customer_id'=>$customerId,'from_reseller_id'=>$current['reseller_id']===null?null:(int)$current['reseller_id'],'to_reseller_id'=>$newOwner];$updated++;}
+            if($changes){$audit=$db->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (?,?,?,?,NOW())');$audit->execute([$operation==='assign'?$targetId:null,(int)$admin['id'],'customer.ownership.bulk_transfer',json_encode(['operation'=>$operation,'changed_count'=>$updated,'changes'=>$changes],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);}
+            $db->commit();
+        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();_log('Customer ownership transfer failed: '.$e->getMessage());r2(getUrl('reseller/ownership'),'e','Customer ownership transfer failed; no changes were saved.');}
+        _log('Admin #'.(int)$admin['id'].' ownership '.$operation.' updated '.$updated.' customer(s)');r2(getUrl('reseller/ownership'),'s',$updated.' customer(s) transferred successfully.');
     }
     if($action==='ownership-approve'){
         $customer=ORM::for_table('tbl_customers')->find_one((int)_post('customer_id'));
@@ -1115,15 +1174,19 @@ $resellers=ORM::for_table('tbl_resellers')->raw_query($sql)->find_array();foreac
 $dashTotal=count($resellers);$dashActive=0;$dashCustomers=0;$dashActiveCustomers=0;$dashPending=0;$dashMonthSales=0;$dashProfitDue=0;foreach($resellers as $rr){if($rr['status']==='active')$dashActive++;$dashCustomers+=(int)$rr['customer_count'];$dashActiveCustomers+=(int)$rr['active_count'];$dashPending+=(int)$rr['pending_count'];$dashMonthSales+=(float)$rr['month_sales'];$dashProfitDue+=(float)$rr['profit_share'];}
 $ui->assign('dash_total_resellers',$dashTotal);$ui->assign('dash_active_resellers',$dashActive);$ui->assign('dash_total_customers',$dashCustomers);$ui->assign('dash_active_customers',$dashActiveCustomers);$ui->assign('dash_pending_customers',$dashPending);$ui->assign('dash_month_sales',$dashMonthSales);$ui->assign('dash_profit_due',$dashProfitDue);$ui->assign('dash_active_percent',$dashCustomers>0?round($dashActiveCustomers/$dashCustomers*100):0);
 if($action==='ownership'){
-    $search=trim(_req('search'));$owner=_req('owner','all');$status=_req('status','all');$approval=_req('approval','all');
-    $query=ORM::for_table('tbl_customers')->table_alias('c')->select('c.*')->select('r.name','reseller_name')->select('r.status','reseller_status')->left_outer_join('tbl_resellers',['c.reseller_id','=','r.id'],'r');
+    $search=trim(_req('search'));$owner=_req('owner','all');$accountStatus=_req('status','all');$approval=_req('approval','all');$liveFilter=(string)_req('live','all');$packageFilter=(int)_req('package',0);
+    if(!in_array($liveFilter,['all','Online','Offline','Unknown'],true))$liveFilter='all';
+    $query=ORM::for_table('tbl_customers')->table_alias('c')->select('c.*')->select('r.name','reseller_name')->left_outer_join('tbl_resellers',['c.reseller_id','=','r.id'],'r');
     if($owner==='main')$query->where_null('c.reseller_id');elseif($owner==='reseller')$query->where_not_null('c.reseller_id');elseif(ctype_digit((string)$owner))$query->where('c.reseller_id',(int)$owner);
-    if($status!=='all')$query->where('c.status',$status);if($approval!=='all')$query->where('c.approval_status',$approval);
-    if($search!==''){$like='%'.$search.'%';$query->where_raw('(c.username LIKE ? OR c.fullname LIKE ? OR c.phonenumber LIKE ? OR c.pppoe_username LIKE ?)',[$like,$like,$like,$like]);}
-    $rows=$query->order_by_desc('c.id')->find_many();
-    foreach($rows as $row){$active=ORM::for_table('tbl_user_recharges')->where('customer_id',$row['id'])->where('status','on')->order_by_desc('id')->find_one();$row->active_package=$active?$active['namebp']:'No active package';$row->package_expiry=$active?$active['expiration'].' '.$active['time']:'';}
+    if($accountStatus!=='all')$query->where('c.status',$accountStatus);if($approval!=='all')$query->where('c.approval_status',$approval);
+    if($search!==''){$like='%'.$search.'%';$query->where_raw('(c.username LIKE ? OR c.fullname LIKE ? OR c.phonenumber LIKE ? OR c.pppoe_username LIKE ? OR c.email LIKE ? OR c.address LIKE ?)',[$like,$like,$like,$like,$like,$like]);}
+    $rows=$query->order_by_desc('c.id')->find_many();$customerIds=[];foreach($rows as $row)$customerIds[]=(int)$row['id'];
+    $activeByCustomer=[];if($customerIds){$activeRows=ORM::for_table('tbl_user_recharges')->where_in('customer_id',$customerIds)->where('status','on')->order_by_desc('id')->find_array();foreach($activeRows as $active)if(!isset($activeByCustomer[(int)$active['customer_id']]))$activeByCustomer[(int)$active['customer_id']]=$active;}
+    $snapshots=reseller_customer_session_snapshots($rows,$activeByCustomer);$filtered=[];$packageOptions=[-1=>'No active package'];
+    foreach($rows as $row){$id=(int)$row['id'];$active=$activeByCustomer[$id]??null;$planId=$active?(int)$active['plan_id']:0;if($active)$packageOptions[$planId]=(string)$active['namebp'];if($packageFilter===-1&&$planId!==0)continue;if($packageFilter>0&&$planId!==$packageFilter)continue;$snapshot=$snapshots[$id]??['status'=>'Unknown','ip_address'=>'','mac_address'=>''];if($liveFilter!=='all'&&$snapshot['status']!==$liveFilter)continue;$row->live_status=$snapshot['status'];$row->live_ip=$snapshot['ip_address'];$row->live_mac=$snapshot['mac_address'];$row->active_package=$active?(string)$active['namebp']:'No active package';$expiry=$active?(string)$active['expiration']:'';$row->package_expiry=$active&&$expiry!==''&&$expiry!=='0000-00-00'?trim($expiry.' '.(string)$active['time']):'';$filtered[]=$row;}
+    asort($packageOptions,SORT_NATURAL|SORT_FLAG_CASE);$page=max(1,(int)_req('p',1));$perPage=30;$totalFiltered=count($filtered);$pageCount=max(1,(int)ceil($totalFiltered/$perPage));if($page>$pageCount)$page=$pageCount;$filtered=array_slice($filtered,($page-1)*$perPage,$perPage);
     $mainCount=ORM::for_table('tbl_customers')->where_null('reseller_id')->count();$resellerCount=ORM::for_table('tbl_customers')->where_not_null('reseller_id')->count();$pendingCount=ORM::for_table('tbl_customers')->where_not_null('reseller_id')->where('approval_status','pending')->count();$activeCount=ORM::for_table('tbl_customers')->where_not_null('reseller_id')->where('status','Active')->count();
-    $ui->assign('ownership_rows',$rows);$ui->assign('ownership_search',$search);$ui->assign('ownership_owner',$owner);$ui->assign('ownership_status',$status);$ui->assign('ownership_approval',$approval);$ui->assign('ownership_main_count',$mainCount);$ui->assign('ownership_reseller_count',$resellerCount);$ui->assign('ownership_pending_count',$pendingCount);$ui->assign('ownership_active_count',$activeCount);$ui->assign('statuses',ORM::for_table('tbl_customers')->getEnum('status'));$ui->assign('resellers',$resellers);$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/ownership.tpl');return;
+    $ui->assign('ownership_rows',$filtered);$ui->assign('ownership_search',$search);$ui->assign('ownership_owner',$owner);$ui->assign('ownership_status',$accountStatus);$ui->assign('ownership_live',$liveFilter);$ui->assign('ownership_package',$packageFilter);$ui->assign('ownership_package_options',$packageOptions);$ui->assign('ownership_page',$page);$ui->assign('ownership_pages',$pageCount);$ui->assign('ownership_total',$totalFiltered);$ui->assign('ownership_page_url',Text::url('reseller/ownership').'&search='.urlencode($search).'&owner='.urlencode($owner).'&status='.urlencode($accountStatus).'&approval='.urlencode($approval).'&live='.urlencode($liveFilter).'&package='.$packageFilter);$ui->assign('ownership_approval',$approval);$ui->assign('ownership_main_count',$mainCount);$ui->assign('ownership_reseller_count',$resellerCount);$ui->assign('ownership_pending_count',$pendingCount);$ui->assign('ownership_active_count',$activeCount);$ui->assign('statuses',ORM::for_table('tbl_customers')->getEnum('status'));$ui->assign('resellers',$resellers);$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/ownership.tpl');return;
 }
 $adminSections=['dashboard','resellers','ownership','packages','earnings','settlements','activity'];$adminSection=in_array($action,$adminSections,true)?$action:'dashboard';
 $activity=[];try{$activity=ORM::for_table('tbl_reseller_activity_logs')->order_by_desc('id')->limit(100)->find_many();}catch(Throwable $e){}

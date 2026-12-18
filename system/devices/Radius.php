@@ -197,6 +197,20 @@ class Radius
         }
     }
 
+    /** Return current RADIUS accounting session details for a batch of customers. */
+    function customer_session_details($customers, $router_name)
+    {
+        $usernames=[];foreach($customers as $customer)if(!empty($customer['username']))$usernames[]=(string)$customer['username'];
+        $usernames=array_values(array_unique($usernames));
+        if(!$usernames)return null;
+        try{
+            $rows=$this->getTableAcct()->where_in('username',$usernames)->where_null('acctstoptime')->order_by_desc('acctstarttime')->find_array();
+            $sessions=[];foreach($rows as $row){$name=(string)$row['username'];$sessions[$name]=['online'=>true,'ip_address'=>(string)($row['framedipaddress']??''),'mac_address'=>(string)($row['callingstationid']??'')];}
+            $result=[];foreach($customers as $customer){$id=(int)$customer['id'];$result[$id]=$sessions[(string)$customer['username']]??['online'=>false,'ip_address'=>'','mac_address'=>''];}
+            return $result;
+        }catch(Throwable $e){error_log('RADIUS session details failed: '.$e->getMessage());return null;}
+    }
+
     function online_customer($customer, $router_name)
     {
         if (empty($customer['username'])) {

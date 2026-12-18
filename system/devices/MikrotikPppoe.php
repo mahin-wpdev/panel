@@ -300,6 +300,19 @@ class MikrotikPppoe
     }
 
 
+    /** Return live PPPoE session address and caller-id (MAC) in one router query. */
+    function customer_session_details($customers, $router_name)
+    {
+        try{
+            $mikrotik=$this->info($router_name);if(!$mikrotik)return null;
+            $client=$this->getClient($mikrotik['ip_address'],$mikrotik['username'],$mikrotik['password']);
+            $active=$client->sendSync(new RouterOS\Request('/ppp/active/print'));$sessions=[];
+            foreach($active as $row){$name=(string)$row->getProperty('name');$sessions[$name]=['online'=>true,'ip_address'=>(string)$row->getProperty('address'),'mac_address'=>(string)$row->getProperty('caller-id')];}
+            $result=[];foreach($customers as $customer){$id=(int)$customer['id'];$names=array_unique(array_filter([(string)($customer['username']??''),(string)($customer['pppoe_username']??'')]));$match=null;foreach($names as $name)if(isset($sessions[$name])){$match=$sessions[$name];break;}$result[$id]=$match??['online'=>false,'ip_address'=>'','mac_address'=>''];}
+            return $result;
+        }catch(Throwable $e){error_log('MikroTik PPPoE session details failed: '.$e->getMessage());return null;}
+    }
+
     function online_customer($customer, $router_name)
     {
         try {
