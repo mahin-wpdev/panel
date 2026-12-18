@@ -209,7 +209,28 @@ class Radius
                 ->count() > 0;
         } catch (Throwable $e) {
             error_log('RADIUS online check failed: ' . $e->getMessage());
-            return false;
+            // null means the accounting backend could not be queried; do not report Offline.
+            return null;
+        }
+    }
+
+    /** Resolve many RADIUS sessions with one accounting query. */
+    function online_customers($customers, $router_name)
+    {
+        $usernames = [];
+        foreach ($customers as $customer) if (!empty($customer['username'])) $usernames[] = (string)$customer['username'];
+        $usernames = array_values(array_unique($usernames));
+        if (!$usernames) return array_fill_keys(array_map(static fn($c) => (int)$c['id'], $customers), false);
+        try {
+            $rows = $this->getTableAcct()->where_in('username', $usernames)->where_null('acctstoptime')->find_array();
+            $online = [];
+            foreach ($rows as $row) $online[(string)$row['username']] = true;
+            $result = [];
+            foreach ($customers as $customer) $result[(int)$customer['id']] = isset($online[(string)$customer['username']]);
+            return $result;
+        } catch (Throwable $e) {
+            error_log('RADIUS batch online check failed: ' . $e->getMessage());
+            return null;
         }
     }
 

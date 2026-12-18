@@ -134,14 +134,38 @@ class MikrotikHotspot
 
     function online_customer($customer, $router_name)
     {
-        $mikrotik = $this->info($router_name);
-        $client = $this->getClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
-        $printRequest = new RouterOS\Request(
-            '/ip hotspot active print',
-            RouterOS\Query::where('user', $customer['username'])
-        );
-        $id =  $client->sendSync($printRequest)->getProperty('.id');
-        return $id;
+        try {
+            $mikrotik = $this->info($router_name);
+            $client = $this->getClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
+            $printRequest = new RouterOS\Request(
+                '/ip hotspot active print',
+                RouterOS\Query::where('user', $customer['username'])
+            );
+            $id =  $client->sendSync($printRequest)->getProperty('.id');
+            return !empty($id);
+        } catch (Throwable $e) {
+            error_log('MikroTik Hotspot online check failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /** Fetch active Hotspot usernames once for a reseller dashboard router group. */
+    function online_customers($customers, $router_name)
+    {
+        try {
+            $mikrotik = $this->info($router_name);
+            if (!$mikrotik) return null;
+            $client = $this->getClient($mikrotik['ip_address'], $mikrotik['username'], $mikrotik['password']);
+            $active = $client->sendSync(new RouterOS\Request('/ip/hotspot/active/print'));
+            $names = [];
+            foreach ($active as $row) $names[(string)$row->getProperty('user')] = true;
+            $result = [];
+            foreach ($customers as $customer) $result[(int)$customer['id']] = isset($names[(string)$customer['username']]);
+            return $result;
+        } catch (Throwable $e) {
+            error_log('MikroTik Hotspot batch online check failed: ' . $e->getMessage());
+            return null;
+        }
     }
 
     function connect_customer($customer, $ip, $mac_address, $router_name)

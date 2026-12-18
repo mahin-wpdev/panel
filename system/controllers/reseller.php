@@ -6,6 +6,144 @@ require_once __DIR__ . '/../autoload/ResellerNotificationTemplates.php';
 require_once __DIR__.'/../autoload/ProfitSummary.php';
 require_once __DIR__.'/../autoload/ResellerAccounting.php';
 _admin();
+
+/** Resolve the configured/fallback driver path without invoking a helper that persists inferred device values. */
+function reseller_readonly_device_class($plan): string
+{
+    $deviceClass = trim((string)($plan['device'] ?? ''));
+    if ($deviceClass !== '') return $deviceClass;
+    if ((int)($plan['is_radius'] ?? 0) === 1) return 'Radius';
+    return strtoupper((string)($plan['type'] ?? '')) === 'PPPOE' ? 'MikrotikPppoe' : 'MikrotikHotspot';
+}
+
+/** Resolve a customer's live session without conflating account status with router status. */
+function reseller_dashboard_live_status($customer, $activeRecharge, int $ttl = 15): string
+{
+    static $routerChecks = 0;
+    $maxRouterChecks = 50;
+    $resellerId = (int)($customer['reseller_id'] ?? 0);
+    $customerId = (int)($customer['id'] ?? 0);
+    $routerId = 0;
+    $plan = null;
+    if ($activeRecharge) {
+        $plan = ORM::for_table('tbl_plans')->find_one((int)$activeRecharge['plan_id']);
+        if ($plan) {
+            $router = ORM::for_table('tbl_routers')->where('name', (string)$plan['routers'])->find_one();
+            $routerId = $router ? (int)$router['id'] : 0;
+        }
+    }
+    $cacheKey = $resellerId . ':' . $routerId . ':' . $customerId;
+    $now = time();
+    $cache = $_SESSION['reseller_live_status_cache'] ?? [];
+    if (!is_array($cache)) $cache = [];
+    if (isset($cache[$cacheKey]['checked_at'], $cache[$cacheKey]['status'])
+        && ($now - (int)$cache[$cacheKey]['checked_at']) < $ttl) {
+        return (string)$cache[$cacheKey]['status'];
+    }
+
+    if (!$activeRecharge) {
+        $status = 'Offline';
+    } elseif ($routerChecks >= $maxRouterChecks) {
+        return 'Not checked';
+    } else {
+        $status = 'Unknown';
+        try {
+            if ($plan && $routerId > 0) {
+                $deviceClass = reseller_readonly_device_class($plan);
+                $deviceFile = __DIR__ . '/../devices/' . $deviceClass . '.php';
+                if ($deviceFile && is_file($deviceFile) && $deviceClass !== '') {
+                    require_once $deviceFile;
+                    ini_set('default_socket_timeout', '5');
+                    $routerChecks++;
+                    $online = (new $deviceClass())->online_customer($customer, $plan['routers']);
+                    if ($online === true) $status = 'Online';
+                    elseif ($online === false) $status = 'Offline';
+                }
+            }
+        } catch (Throwable $e) {
+            $status = 'Unknown';
+        }
+    }
+
+    foreach ($cache as $key => $entry) {
+        if (!isset($entry['checked_at']) || ($now - (int)$entry['checked_at']) >= 60) unset($cache[$key]);
+    }
+    $cache[$cacheKey] = ['status' => $status, 'checked_at' => $now];
+    $_SESSION['reseller_live_status_cache'] = $cache;
+    return $status;
+}
+
+/** Resolve dashboard live status with one batch query per router where supported. */
+function reseller_dashboard_live_statuses($customers, array $activeByCustomer, int $ttl = 15): array
+{
+    $now = time();
+    $cache = $_SESSION['reseller_live_status_cache'] ?? [];
+    if (!is_array($cache)) $cache = [];
+    $results = [];
+    $groups = [];
+    foreach ($customers as $customer) {
+        $customerId = (int)$customer['id'];
+        $resellerId = (int)$customer['reseller_id'];
+        $active = $activeByCustomer[$customerId] ?? null;
+        if (!$active) { $results[$customerId] = 'Offline'; continue; }
+        $plan = ORM::for_table('tbl_plans')->find_one((int)$active['plan_id']);
+        if (!$plan) { $results[$customerId] = 'Unknown'; continue; }
+        $router = ORM::for_table('tbl_routers')->where('name', (string)$plan['routers'])->find_one();
+        if (!$router) { $results[$customerId] = 'Unknown'; continue; }
+        $routerId = (int)$router['id'];
+        $key = $resellerId . ':' . $routerId . ':' . $customerId;
+        if (isset($cache[$key]['checked_at'], $cache[$key]['status']) && ($now - (int)$cache[$key]['checked_at']) < $ttl) {
+            $results[$customerId] = (string)$cache[$key]['status'];
+            continue;
+        }
+        $deviceClass = reseller_readonly_device_class($plan);
+        $groupKey = $routerId . ':' . $deviceClass;
+        $groups[$groupKey]['router_id'] = $routerId;
+        $groups[$groupKey]['router_name'] = (string)$plan['routers'];
+        $groups[$groupKey]['device_class'] = $deviceClass;
+        $groups[$groupKey]['customers'][] = $customer;
+        $groups[$groupKey]['keys'][$customerId] = $key;
+    }
+
+    $routerCalls = 0;
+    $fallbackChecks = 0;
+    foreach ($groups as $group) {
+        $statuses = null;
+        $deviceFile = __DIR__ . '/../devices/' . $group['device_class'] . '.php';
+        if ($routerCalls >= 50) {
+            $statuses = array_fill_keys(array_map(static fn($c) => (int)$c['id'], $group['customers']), 'Not checked');
+        } elseif ($deviceFile && is_file($deviceFile) && $group['device_class'] !== '') {
+            require_once $deviceFile;
+            ini_set('default_socket_timeout', '5');
+            try {
+                $device = new $group['device_class']();
+                if (method_exists($device, 'online_customers')) {
+                    $routerCalls++;
+                    $statuses = $device->online_customers($group['customers'], $group['router_name']);
+                } else {
+                    $statuses = [];
+                    foreach ($group['customers'] as $customer) {
+                        if ($routerCalls >= 50 || $fallbackChecks >= 50) { $statuses[(int)$customer['id']] = 'Not checked'; continue; }
+                        $routerCalls++; $fallbackChecks++;
+                        $value = $device->online_customer($customer, $group['router_name']);
+                        $statuses[(int)$customer['id']] = $value === true ? true : ($value === false ? false : null);
+                    }
+                }
+            } catch (Throwable $e) { $statuses = null; }
+        }
+        foreach ($group['customers'] as $customer) {
+            $customerId = (int)$customer['id'];
+            $value = is_array($statuses) ? ($statuses[$customerId] ?? null) : null;
+            $status = $value === 'Not checked' ? 'Not checked' : ($value === true ? 'Online' : ($value === false ? 'Offline' : 'Unknown'));
+            $results[$customerId] = $status;
+            if ($status !== 'Not checked') $cache[$group['keys'][$customerId]] = ['status' => $status, 'checked_at' => $now];
+        }
+    }
+    foreach ($cache as $key => $entry) if (!isset($entry['checked_at']) || ($now - (int)$entry['checked_at']) >= 60) unset($cache[$key]);
+    $_SESSION['reseller_live_status_cache'] = $cache;
+    return $results;
+}
+
 $isAdmin=in_array($admin['user_type'],['SuperAdmin','Admin'],true);
 $isReseller=$admin['user_type']==='Agent';
 $ui->assign('_title',$isReseller?'Reseller Dashboard':'Reseller Management');
@@ -48,15 +186,15 @@ if($action==='whatsapp-log'){
 if($isReseller){
     $profile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
     if(!$profile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
-    if(trim((string)$profile['customer_prefix'])==='' && trim((string)$profile['reseller_code'])!==''){$profile->customer_prefix=preg_replace('/[^a-z0-9_-]/i','',strtolower($profile['reseller_code']));$profile->updated_at=date('Y-m-d H:i:s');$profile->save();}
+    // Preserve the legacy suffix in this request only; GET must never write profile data.
+    if(trim((string)$profile['customer_prefix'])==='' && trim((string)$profile['reseller_code'])!==''){
+        $profile->customer_prefix=preg_replace('/[^a-z0-9_-]/i','',strtolower($profile['reseller_code']));
+    }
     if($action==='live-status'){
         $customer=ORM::for_table('tbl_customers')->where('id',(int)($routes[2]??0))->where('reseller_id',$profile['id'])->find_one();
-        if(!$customer){http_response_code(404);header('Content-Type: application/json');echo json_encode(['status'=>'Unavailable']);exit;}
+        if(!$customer){http_response_code(404);header('Content-Type: application/json');echo json_encode(['status'=>'Unknown']);exit;}
         $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$customer['id'])->where('status','on')->order_by_desc('id')->find_one();
-        $result='Offline';
-        try{
-            if($active){$plan=ORM::for_table('tbl_plans')->find_one($active['plan_id']);if($plan){$device=Package::getDevice($plan);if($device&&file_exists($device)){require_once $device;ini_set('default_socket_timeout',5);$result=(new $plan['device'])->online_customer($customer,$plan['routers'])?'Online':'Offline';}}}
-        }catch(Throwable $e){$result='Unavailable';}
+        $result=reseller_dashboard_live_status($customer,$active);
         header('Content-Type: application/json');echo json_encode(['status'=>$result]);exit;
     }
     if($action==='traffic'){
@@ -132,7 +270,6 @@ if($action==='templates'){
         $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen',$action);$ui->assign('profile',$profile);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->display('admin/reseller/wallet-gateway.tpl');return;
     }
     if($action==='wallet'){
-        ResellerWallet::ensureWallet((int)$profile['id']);
         if($_SERVER['REQUEST_METHOD']==='POST'){
             if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallet'),'e','Invalid or expired request token');
             try{
@@ -153,6 +290,8 @@ if($action==='templates'){
             }catch(Throwable $e){r2(getUrl('reseller/wallet'),'e',$e->getMessage());}
         }
         $wallet=ORM::for_table('tbl_reseller_wallets')->where('reseller_id',(int)$profile['id'])->find_one();
+        // A missing wallet is displayed as zero-balance; creation belongs to a write operation.
+        if(!$wallet)$wallet=['balance'=>0.0,'reserved_balance'=>0.0,'status'=>'active'];
         $gatewayConfigs=ResellerWallet::getGatewayConfig((int)$profile['id']);
         $adminGateways=ORM::for_table('tbl_autopayment_gateway_settings')->order_by_asc('id')->find_array();
         $ledger=ORM::for_table('tbl_reseller_wallet_transactions')->where('reseller_id',(int)$profile['id'])->order_by_desc('id')->limit(50)->find_array();
@@ -368,7 +507,20 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     }
     if($_SERVER['REQUEST_METHOD']==='POST')r2(getUrl('reseller'),'e','Reseller accounts cannot change customer ownership.');
     $customers=ORM::for_table('tbl_customers')->where('reseller_id',$profile['id'])->where_null('archived_at')->order_by_desc('id')->find_many();
-    $total=count($customers);$online=0;$expiring=0;$ownedIds=[];foreach($customers as $customer){$ownedIds[]=(int)$customer['id'];if($customer['status']==='Active')$online++;$active=ORM::for_table('tbl_user_recharges')->where('customer_id',$customer['id'])->where('status','on')->order_by_desc('id')->find_one();$customer->package_name=$active?$active['namebp']:'No active package';$customer->package_expiry=$active?$active['expiration'].' '.$active['time']:'—';if($active&&!empty($active['expiration'])){$expiry=strtotime((string)$active['expiration']);if($expiry!==false&&$expiry>=strtotime('today')&&$expiry<=strtotime('+7 days'))$expiring++;}}
+    $total=count($customers);$online=0;$offline=0;$unknown=0;$notChecked=0;$expiring=0;$ownedIds=[];$activeByCustomer=[];
+    foreach($customers as $customer)$ownedIds[]=(int)$customer['id'];
+    if($ownedIds){
+        $activeRows=ORM::for_table('tbl_user_recharges')->where_in('customer_id',$ownedIds)->where('status','on')->order_by_desc('id')->find_array();
+        foreach($activeRows as $row)if(!isset($activeByCustomer[(int)$row['customer_id']]))$activeByCustomer[(int)$row['customer_id']]=$row;
+    }
+    $liveStatuses=reseller_dashboard_live_statuses($customers,$activeByCustomer);
+    foreach($customers as $customer){
+        $active=$activeByCustomer[(int)$customer['id']]??null;
+        $customer->live_status=$liveStatuses[(int)$customer['id']]??'Unknown';
+        if($customer->live_status==='Online')$online++;elseif($customer->live_status==='Offline')$offline++;elseif($customer->live_status==='Not checked')$notChecked++;else $unknown++;
+        $customer->package_name=$active?$active['namebp']:'No active package';$customer->package_expiry=$active?$active['expiration'].' '.$active['time']:'—';
+        if($active&&!empty($active['expiration'])){$expiry=strtotime((string)$active['expiration']);if($expiry!==false&&$expiry>=strtotime('today')&&$expiry<=strtotime('+7 days'))$expiring++;}
+    }
     $onuTotal=0;$onuOnline=0;$ownedOnus=[];try{if($ownedIds){$onuTotal=ORM::for_table('tbl_onus')->where_in('customer_id',$ownedIds)->count();$onuOnline=ORM::for_table('tbl_onus')->where_in('customer_id',$ownedIds)->where('status','ONLINE')->count();$ownedOnus=ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','c.fullname','c.username','olt.name')->left_outer_join('tbl_customers',['o.customer_id','=','c.id'],'c')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where_in('o.customer_id',$ownedIds)->order_by_desc('o.updated_at')->find_many();}}catch(Throwable $e){$onuTotal=0;$onuOnline=0;$ownedOnus=[];}
     $resetDay=max(1,min(31,(int)($config['reset_day']??1)));$sales=ResellerAccounting::sales(ORM::get_db(),(int)$profile['id'],ProfitSummary::periodStart(date('Y-m-d'),$resetDay),date('Y-m-d'));
     $q=ORM::get_db()->prepare("SELECT w.*,t.gateway,t.ref_code,t.amount AS deposit,t.bonus_percent FROM tbl_reseller_wallet_transactions w LEFT JOIN tbl_reseller_topup_requests t ON w.reference_id=t.id WHERE w.reseller_id=? AND w.type='topup_bonus' AND w.direction='credit' ORDER BY w.id DESC LIMIT 20");$q->execute([(int)$profile['id']]);$earnings=$q->fetchAll(PDO::FETCH_ASSOC);
@@ -383,7 +535,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     $settlements=ORM::for_table('tbl_reseller_settlements')->where('reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_array();
     $allowedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.*')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',$profile['id'])->where('p.enabled',1)->order_by_asc('p.name_plan')->find_many();
     $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','dashboard');$ui->assign('profile',$profile);$ui->assign('owned_customers',$customers);$ui->assign('allowed_packages',$allowedPackages);
-    $ui->assign('owned_total',$total);$ui->assign('owned_online',$online);$ui->assign('owned_offline',$total-$online);$ui->assign('owned_expiring',$expiring);$ui->assign('owned_onu_total',$onuTotal);$ui->assign('owned_onu_online',$onuOnline);$ui->assign('owned_onus',$ownedOnus);
+    $ui->assign('owned_total',$total);$ui->assign('owned_online',$online);$ui->assign('owned_offline',$offline);$ui->assign('owned_unknown',$unknown);$ui->assign('owned_not_checked',$notChecked);$ui->assign('owned_expiring',$expiring);$ui->assign('owned_onu_total',$onuTotal);$ui->assign('owned_onu_online',$onuOnline);$ui->assign('owned_onus',$ownedOnus);
     require_once 'system/autoload/ResellerDebt.php';$ui->assign('debt_summary',ResellerDebt::summary(ORM::get_db(),(int)$profile['id']));$ui->assign('debt_history',ORM::for_table('tbl_reseller_debts')->where('reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_array());
     $ui->assign('month_sales',$sales);$ui->assign('profit_share',round($legacyEarned-$settled,2));$ui->assign('today_profit',$today);$ui->assign('month_profit',$month);$ui->assign('lifetime_profit',$earned);$ui->assign('total_settled',$settled);$ui->assign('recent_earnings',$earnings);$ui->assign('settlements',$settlements);
     $ui->display('admin/reseller/dashboard.tpl');return;

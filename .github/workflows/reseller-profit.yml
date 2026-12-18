@@ -1,9 +1,9 @@
 name: Reseller profit checks
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
-    branches: [main]
+    branches: [main, master]
 jobs:
   profit:
     runs-on: ubuntu-24.04
@@ -33,11 +33,14 @@ jobs:
           php -l tests/billing/recharge_outbox_static_test.php
           php -l autorecharge/autorecharge.php
           php -l tests/profit/reseller_profit_config_test.php
+          php -l tests/profit/reseller_legacy_earnings_write_static_test.php
           php -l tests/profit/reseller_balance_history_test.php
           php -l tests/auth/password_hash_test.php
           php -l tests/autorecharge/response_code_test.php
-      - name: Reseller profit configuration
+      - name: Reseller zero-commission invariant
         run: php tests/profit/reseller_profit_config_test.php
+      - name: No writes to legacy reseller earnings
+        run: php tests/profit/reseller_legacy_earnings_write_static_test.php
       - name: Profit split for every recharge actor
         run: php tests/profit/profit_summary_test.php
       - name: Reseller earnings and sales
