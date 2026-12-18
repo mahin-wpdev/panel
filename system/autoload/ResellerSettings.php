@@ -163,6 +163,29 @@ final class ResellerSettings
         return $values;
     }
 
+    /** Return the Admin boundary, stored override and final permission for every control. */
+    public static function permissionStates(int $resellerId): array
+    {
+        $globals = self::globalValues();
+        $overrides = self::overrideValues($resellerId);
+        $states = [];
+        foreach (self::DEFINITIONS as $key => $definition) {
+            $globalEnabled = (bool)$globals[$key];
+            $override = array_key_exists($key, $overrides) ? (bool)$overrides[$key] : null;
+            $effective = self::evaluate($globalEnabled, $override, (bool)$definition['default']);
+            $states[$key] = [
+                'global_enabled' => $globalEnabled,
+                'global_state' => $globalEnabled ? 'Allowed' : 'Disabled',
+                'override_value' => $override,
+                'override_state' => $override === null ? 'Inherited' : ($override ? 'Allowed' : 'Disabled'),
+                'effective_enabled' => $effective,
+                'effective_state' => $effective ? 'Allowed' : 'Disabled',
+                'blocked_by_global' => !$globalEnabled && $override === true,
+            ];
+        }
+        return $states;
+    }
+
     public static function saveGlobal(string $key, bool $enabled, int $updatedBy): void
     {
         self::definition($key);

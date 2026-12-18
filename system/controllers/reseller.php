@@ -568,8 +568,9 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
 if(!$isAdmin)_alert('You do not have permission to access reseller management.','danger','dashboard');
 
 if ($action === 'settings-overrides') {
-    $resellerId = (int)_post('reseller_id');
+    if (!$isAdmin) _alert('Only Admin or SuperAdmin can manage reseller permissions.', 'danger', 'dashboard');
     if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) r2(getUrl('reseller/resellers'), 'e', 'Invalid or expired request token.');
+    $resellerId = (int)_post('reseller_id');
     $overrideProfile = ORM::for_table('tbl_resellers')->find_one($resellerId);
     if (!$overrideProfile) r2(getUrl('reseller/resellers'), 'e', 'Reseller was not found.');
     $overrideUserId = (int)$overrideProfile['user_id'];
@@ -584,7 +585,10 @@ if ($action === 'settings-overrides') {
                 throw new InvalidArgumentException('Invalid reseller override setting.');
             }
         }
+        $missingOverrideKeys = array_diff($knownOverrideKeys, array_map('strval', array_keys($submittedOverrides)));
+        if ($missingOverrideKeys) throw new InvalidArgumentException('Submit all 15 reseller permission controls; no partial override update is accepted.');
         $beforeOverrides = ResellerSettings::overrideValues($resellerId);
+        $beforePermissionStates = ResellerSettings::permissionStates($resellerId);
         $changes = [];
         foreach (ResellerSettings::keys() as $setting) {
             $key = $setting['key'];
@@ -598,6 +602,14 @@ if ($action === 'settings-overrides') {
             }
         }
         if ($changes) {
+            $afterPermissionStates = ResellerSettings::permissionStates($resellerId);
+            foreach ($changes as $key => &$change) {
+                $change['global_enabled'] = $afterPermissionStates[$key]['global_enabled'];
+                $change['effective_old'] = $beforePermissionStates[$key]['effective_state'];
+                $change['effective_new'] = $afterPermissionStates[$key]['effective_state'];
+                $change['blocked_by_global'] = $afterPermissionStates[$key]['blocked_by_global'];
+            }
+            unset($change);
             $audit = $settingsDb->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (?,?,?,?,NOW())');
             $audit->execute([$resellerId, (int)$admin['id'], 'reseller.settings.overrides.updated', json_encode(['admin_username'=>(string)$admin['username'],'admin_id'=>(int)$admin['id'],'timestamp'=>date('Y-m-d H:i:s'),'ip'=>(string)($_SERVER['REMOTE_ADDR']??'Unknown'),'changes'=>$changes], JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);
         }
@@ -1030,7 +1042,7 @@ $ui->assign('reversal_options',ORM::for_table('tbl_reseller_settlements')->where
 $ui->assign('operation_key',bin2hex(random_bytes(16)));
 $ui->assign('reseller_form',$resellerForm);
 $ui->assign('is_reseller_view',false);$ui->assign('admin_section',$adminSection);$ui->assign('activity_logs',$activity);$ui->assign('resellers',$resellers);$ui->assign('agents',ORM::for_table('tbl_users')->where('user_type','Agent')->order_by_asc('fullname')->find_many());$ui->assign('plans',ORM::for_table('tbl_plans')->where('enabled',1)->order_by_asc('name_plan')->find_many());$ui->assign('customers',ORM::for_table('tbl_customers')->order_by_asc('fullname')->find_many());$ui->assign('selected_agent',$selectedAgent);$ui->assign('selected_profile',$selectedProfile);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
-if ($selectedProfile) { $overrideValues = ResellerSettings::overrideValues((int)$selectedProfile['id']); $overrideStates = []; foreach (ResellerSettings::keys() as $setting) { $key = $setting['key']; $overrideStates[$key] = !array_key_exists($key, $overrideValues) ? 'inherit' : ($overrideValues[$key] ? 'on' : 'off'); } $ui->assign('reseller_setting_keys', ResellerSettings::keys()); $ui->assign('reseller_setting_overrides', $overrideValues); $ui->assign('reseller_setting_override_states', $overrideStates); $ui->assign('reseller_setting_effective', ResellerSettings::effectiveValues((int)$selectedProfile['id'])); }
+if ($selectedProfile) { $overrideValues = ResellerSettings::overrideValues((int)$selectedProfile['id']); $overrideStates = []; foreach (ResellerSettings::keys() as $setting) { $key = $setting['key']; $overrideStates[$key] = !array_key_exists($key, $overrideValues) ? 'inherit' : ($overrideValues[$key] ? 'on' : 'off'); } $ui->assign('reseller_setting_keys', ResellerSettings::keys()); $ui->assign('reseller_setting_overrides', $overrideValues); $ui->assign('reseller_setting_override_states', $overrideStates); $ui->assign('reseller_setting_effective', ResellerSettings::effectiveValues((int)$selectedProfile['id'])); $ui->assign('reseller_setting_permission_states', ResellerSettings::permissionStates((int)$selectedProfile['id'])); }
 if($action==='resellers'){$ui->display('admin/reseller/users.tpl');return;}
 if($action==='settlements'){$ui->display('admin/reseller/settlements.tpl');return;}
 $ui->display('admin/reseller/dashboard.tpl');

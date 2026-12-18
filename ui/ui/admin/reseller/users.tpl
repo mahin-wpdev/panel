@@ -72,15 +72,20 @@
 <div class="panel panel-info panel-hovered panel-stacked mb30">
     <div class="panel-heading"><i class="fa fa-shield"></i> Per-reseller Permission Overrides</div>
     <div class="panel-body">
-        <p class="text-muted">Inherit removes the override and follows the global Admin setting. ON cannot bypass a global OFF.</p>
+        <p class="text-muted">These permissions are Admin-controlled. The Global column is the maximum boundary; an individual Allowed override never activates a feature while Global is Disabled. Inherit follows the global setting.</p>
         <form method="post" action="{Text::url('reseller/settings-overrides')}">
             <input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="reseller_id" value="{$selected_profile['id']}">
-            <div class="table-responsive"><table class="table table-bordered table-condensed"><thead><tr><th>Permission</th><th>Override</th><th>Effective</th></tr></thead><tbody>
+            <div class="table-responsive"><table class="table table-bordered table-condensed"><thead><tr><th>Permission</th><th>Global boundary</th><th>Individual override</th><th>Effective permission</th></tr></thead><tbody>
             {foreach $reseller_setting_keys as $setting}
-                <tr><td>{$setting['label']|escape} <small class="text-muted">({$setting['key']|escape})</small></td><td><select class="form-control input-sm" name="overrides[{$setting['key']}]"><option value="inherit" {if $reseller_setting_override_states[$setting['key']]=='inherit'}selected{/if}>Inherit</option><option value="on" {if $reseller_setting_override_states[$setting['key']]=='on'}selected{/if}>ON</option><option value="off" {if $reseller_setting_override_states[$setting['key']]=='off'}selected{/if}>OFF</option></select></td><td>{if $reseller_setting_effective[$setting['key']]}<span class="label label-success">Effective ON</span>{else}<span class="label label-default">Effective OFF</span>{/if}</td></tr>
+                <tr>
+                    <td>{$setting['label']|escape} <small class="text-muted">({$setting['key']|escape})</small>{if $setting['availability']=='reserved'} <span class="label label-default">Reserved</span>{/if}</td>
+                    <td>{if $reseller_setting_permission_states[$setting['key']]['global_enabled']}<span class="label label-success">Allowed</span>{else}<span class="label label-danger">Disabled</span>{/if}</td>
+                    <td><select class="form-control input-sm" name="overrides[{$setting['key']}]"><option value="inherit" {if $reseller_setting_override_states[$setting['key']]=='inherit'}selected{/if}>Inherited</option><option value="on" {if $reseller_setting_override_states[$setting['key']]=='on'}selected{/if}>Allowed</option><option value="off" {if $reseller_setting_override_states[$setting['key']]=='off'}selected{/if}>Disabled</option></select></td>
+                    <td>{if $reseller_setting_permission_states[$setting['key']]['effective_enabled']}<span class="label label-success">Allowed</span>{else}<span class="label label-danger">Disabled</span>{/if}{if $reseller_setting_permission_states[$setting['key']]['blocked_by_global']} <small class="text-danger">Blocked by Global OFF</small>{elseif $reseller_setting_permission_states[$setting['key']]['override_state']=='Disabled'} <small class="text-muted">Disabled by individual override</small>{elseif $reseller_setting_permission_states[$setting['key']]['override_state']=='Inherited'} <small class="text-muted">Inherited</small>{/if}</td>
+                </tr>
             {/foreach}
             </tbody></table></div>
-            <button class="btn btn-info" type="submit"><i class="fa fa-save"></i> Save Reseller Overrides</button>
+            <button class="btn btn-info" type="submit"><i class="fa fa-save"></i> Save Reseller Permissions</button>
         </form>
     </div>
 </div>
