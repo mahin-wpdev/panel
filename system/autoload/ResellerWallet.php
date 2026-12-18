@@ -107,35 +107,137 @@ class ResellerWallet
             'gateway'=>$gateway,'gateway_name'=>self::gateways()[$gateway],'receiver'=>$cfg['receiver_number'],'ref'=>$ref];
     }
 
-    public static function adminCredit($rid,$amount,$adminId,$note)
+    private static function validateAdminOperationKey($key)
     {
-        $amount=round((float)$amount,2);if($amount<=0)throw new RuntimeException('Enter a valid deposit.');
-        $profile=ORM::for_table('tbl_resellers')->find_one((int)$rid);if(!$profile)throw new RuntimeException('Reseller not found.');
-        $rate=max(0,min(100,(float)$profile['topup_bonus_percent']));$bonus=round($amount*$rate/100,2);self::assertCreditLimits((int)$rid,$amount+$bonus);$db=self::db();$db->beginTransaction();
+        $key=trim((string)$key);
+        if(!preg_match('/^[a-f0-9]{32,64}$/i',$key))throw new InvalidArgumentException('Invalid wallet operation reference. Refresh and confirm again.');
+        return strtolower($key);
+    }
+
+    private static function existingAdminOperation(PDO $db,int $rid,string $key,string $type): ?array
+    {
+        $q=$db->prepare("SELECT id,reseller_id,type,direction,amount,balance_after,idempotency_key FROM tbl_reseller_wallet_transactions WHERE idempotency_key LIKE ? ORDER BY id");
+        $q->execute([$key.'%']);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(!$rows)return null;
+        foreach($rows as $row){
+            if((int)$row['reseller_id']!==$rid)throw new RuntimeException('This operation reference was already used for another reseller.');
+            if(!in_array($row['type'],($type==='manual_deposit'?['manual_deposit','topup_bonus']:[$type]),true))throw new RuntimeException('This operation reference was already used for a different wallet operation.');
+        }
+        $last=end($rows);
+        return ['duplicate'=>true,'balance'=>(float)$last['balance_after'],'ledger_ids'=>array_map('intval',array_column($rows,'id'))];
+    }
+
+    private static function auditAdminWallet(PDO $db,int $rid,int $adminId,string $action,array $details): void
+    {
+        $q=$db->prepare('INSERT INTO tbl_reseller_activity_logs(reseller_id,user_id,action,details,created_at) VALUES(?,?,?,?,NOW())');
+        $q->execute([$rid,$adminId,$action,json_encode($details,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);
+    }
+
+    public static function adminCredit($rid,$amount,$adminId,$note,$operationKey)
+    {
+        $rid=(int)$rid;$adminId=(int)$adminId;$amountText=trim((string)$amount);
+        if(!preg_match('/^[0-9]{1,8}(?:\.[0-9]{1,2})?$/D',$amountText))throw new InvalidArgumentException('Enter a valid credit amount.');
+        $amount=round((float)$amountText,2);if($rid<1||$adminId<1||$amount<=0)throw new RuntimeException('Enter a valid reseller and credit amount.');
+        $note=trim((string)$note);if($note==='')throw new InvalidArgumentException('A reason/reference note is required.');
+        $key=self::validateAdminOperationKey($operationKey);$db=self::db();$db->beginTransaction();
         try{
-            self::ensureWallet($rid);$q=$db->prepare("SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE");$q->execute([(int)$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$w||$w['status']!=='active')throw new RuntimeException('Wallet is locked.');
-            $before=(float)$w['balance'];$reserved=(float)$w['reserved_balance'];$after=round($before+$amount+$bonus,2);
-            $u=$db->prepare("UPDATE tbl_reseller_wallets SET balance=? WHERE id=?");$u->execute([$after,(int)$w['id']]);
-            $row=['reseller_id'=>(int)$rid,'balance'=>$before,'reserved_balance'=>$reserved];$key='manual-credit:'.$rid.':'.bin2hex(random_bytes(12));
-            self::ledger($db,$row,'manual_deposit','credit',$amount,$before+$amount,$reserved,$key.':principal','manual',null,$note,$rate,$adminId);
-            $row['balance']=$before+$amount;
-            self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$key.':bonus','manual',null,'Deposit bonus '.number_format($rate,2).'%', $rate,$adminId);
-            $db->commit();return ['deposit'=>$amount,'bonus'=>$bonus,'total'=>$amount+$bonus,'balance'=>$after];
+            $resellerCheck=$db->prepare('SELECT id FROM tbl_resellers WHERE id=? LIMIT 1');$resellerCheck->execute([$rid]);
+            if(!$resellerCheck->fetchColumn())throw new RuntimeException('Reseller not found.');
+            self::ensureWallet($rid);$q=$db->prepare('SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE');$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$w)throw new RuntimeException('Wallet not found.');
+            $operationRef='admin-wallet:'.$key;
+            $existing=self::existingAdminOperation($db,$rid,$operationRef,'manual_deposit');
+            if($existing){$db->commit();return $existing;}
+            if($w['status']!=='active')throw new RuntimeException('Wallet is locked. Unfreeze it before crediting.');
+            $profile=ORM::for_table('tbl_resellers')->find_one($rid);if(!$profile)throw new RuntimeException('Reseller not found.');
+            $rate=max(0,min(100,(float)$profile['topup_bonus_percent']));$bonus=round($amount*$rate/100,2);$total=round($amount+$bonus,2);
+            self::assertCreditLimits($rid,$total);
+            $before=round((float)$w['balance'],2);$reserved=round((float)$w['reserved_balance'],2);$after=round($before+$total,2);
+            $u=$db->prepare('UPDATE tbl_reseller_wallets SET balance=? WHERE id=? AND balance=?');$u->execute([$after,(int)$w['id'],$before]);
+            if($u->rowCount()!==1)throw new RuntimeException('Wallet balance changed; retry the operation.');
+            $row=['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved];
+            self::ledger($db,$row,'manual_deposit','credit',$amount,$before+$amount,$reserved,$operationRef.':credit:principal','manual',null,$note,$rate,$adminId);
+            if($bonus>0){$row['balance']=round($before+$amount,2);self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$operationRef.':credit:bonus','manual',null,'Deposit bonus '.number_format($rate,2).'%', $rate,$adminId);}
+            self::auditAdminWallet($db,$rid,$adminId,'reseller.wallet.credited',['amount'=>$amount,'bonus'=>$bonus,'total'=>$total,'balance_before'=>$before,'balance_after'=>$after,'reference'=>$operationRef,'note'=>(string)$note]);
+            $db->commit();return ['duplicate'=>false,'deposit'=>$amount,'bonus'=>$bonus,'total'=>$total,'balance'=>$after];
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 
-    public static function adminDebit($rid,$amount,$adminId,$note)
+    public static function adminDebit($rid,$amount,$adminId,$note,$operationKey)
     {
-        $amount=round((float)$amount,2);if($amount<=0)throw new RuntimeException('Enter a valid deduction.');$db=self::db();$db->beginTransaction();
+        $rid=(int)$rid;$adminId=(int)$adminId;$amountText=trim((string)$amount);
+        if(!preg_match('/^[0-9]{1,8}(?:\.[0-9]{1,2})?$/D',$amountText))throw new InvalidArgumentException('Enter a valid debit amount.');
+        $amount=round((float)$amountText,2);if($rid<1||$adminId<1||$amount<=0)throw new RuntimeException('Enter a valid reseller and debit amount.');
+        $note=trim((string)$note);if($note==='')throw new InvalidArgumentException('A reason/reference note is required.');
+        $key=self::validateAdminOperationKey($operationKey);$db=self::db();$db->beginTransaction();
         try{
-            self::ensureWallet($rid);$q=$db->prepare("SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE");$q->execute([(int)$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$w||$w['status']!=='active')throw new RuntimeException('Wallet is locked.');
-            $before=(float)$w['balance'];$reserved=(float)$w['reserved_balance'];if($before-$reserved+0.0001<$amount)throw new RuntimeException('Deduction exceeds available (unreserved) balance.');
-            $after=round($before-$amount,2);$u=$db->prepare("UPDATE tbl_reseller_wallets SET balance=? WHERE id=?");$u->execute([$after,(int)$w['id']]);
-            self::ledger($db,['reseller_id'=>(int)$rid,'balance'=>$before,'reserved_balance'=>$reserved],'manual_deduction','debit',$amount,$after,$reserved,
-                'manual-debit:'.$rid.':'.bin2hex(random_bytes(12)),'manual',null,$note,0,$adminId);
-            $db->commit();return ['balance'=>$after];
+            $resellerCheck=$db->prepare('SELECT id FROM tbl_resellers WHERE id=? LIMIT 1');$resellerCheck->execute([$rid]);
+            if(!$resellerCheck->fetchColumn())throw new RuntimeException('Reseller not found.');
+            self::ensureWallet($rid);$q=$db->prepare('SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE');$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$w)throw new RuntimeException('Wallet not found.');
+            $operationRef='admin-wallet:'.$key;
+            $existing=self::existingAdminOperation($db,$rid,$operationRef,'manual_deduction');
+            if($existing){$db->commit();return $existing;}
+            if($w['status']!=='active')throw new RuntimeException('Wallet is locked. Unfreeze it before debiting.');
+            $before=round((float)$w['balance'],2);$reserved=round((float)$w['reserved_balance'],2);
+            if($before-$reserved+0.0001<$amount)throw new RuntimeException('Deduction exceeds available (unreserved) balance. Negative balances are not allowed.');
+            $after=round($before-$amount,2);$u=$db->prepare('UPDATE tbl_reseller_wallets SET balance=? WHERE id=? AND balance>=?');$u->execute([$after,(int)$w['id'],$amount+$reserved]);
+            if($u->rowCount()!==1)throw new RuntimeException('Wallet debit failed; retry the operation.');
+            self::ledger($db,['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved],'manual_deduction','debit',$amount,$after,$reserved,
+                $operationRef.':debit','manual',null,$note,0,$adminId);
+            self::auditAdminWallet($db,$rid,$adminId,'reseller.wallet.debited',['amount'=>$amount,'balance_before'=>$before,'balance_after'=>$after,'reference'=>$operationRef,'note'=>(string)$note]);
+            $db->commit();return ['duplicate'=>false,'balance'=>$after];
+        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
+    public static function adminAdjust($rid,$signedAmount,$adminId,$note,$operationKey)
+    {
+        $rid=(int)$rid;$adminId=(int)$adminId;$amountText=trim((string)$signedAmount);
+        if(!preg_match('/^-?[0-9]{1,8}(?:\.[0-9]{1,2})?$/D',$amountText))throw new InvalidArgumentException('Enter a signed adjustment amount (positive or negative).');
+        $delta=round((float)$amountText,2);if($rid<1||$adminId<1||abs($delta)<0.01)throw new RuntimeException('Adjustment must be at least 0.01 or -0.01.');
+        $note=trim((string)$note);if($note==='')throw new InvalidArgumentException('A reason/reference note is required.');
+        $key=self::validateAdminOperationKey($operationKey);$db=self::db();$db->beginTransaction();
+        try{
+            $resellerCheck=$db->prepare('SELECT id FROM tbl_resellers WHERE id=? LIMIT 1');$resellerCheck->execute([$rid]);
+            if(!$resellerCheck->fetchColumn())throw new RuntimeException('Reseller not found.');
+            self::ensureWallet($rid);$q=$db->prepare('SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE');$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$w)throw new RuntimeException('Wallet not found.');
+            $operationRef='admin-wallet:'.$key;
+            $existing=self::existingAdminOperation($db,$rid,$operationRef,'manual_adjustment');
+            if($existing){$db->commit();return $existing;}
+            if($w['status']!=='active')throw new RuntimeException('Wallet is locked. Unfreeze it before adjusting.');
+            $before=round((float)$w['balance'],2);$reserved=round((float)$w['reserved_balance'],2);$after=round($before+$delta,2);
+            if($delta<0&&$before-$reserved+0.0001<abs($delta))throw new RuntimeException('Adjustment exceeds available balance. Negative balances are not allowed.');
+            if($delta>0)self::assertCreditLimits($rid,$delta);
+            $direction=$delta>0?'credit':'debit';$amount=abs($delta);
+            $u=$db->prepare($delta>0?'UPDATE tbl_reseller_wallets SET balance=? WHERE id=? AND balance=?':'UPDATE tbl_reseller_wallets SET balance=? WHERE id=? AND balance>=?');
+            $u->execute($delta>0?[$after,(int)$w['id'],$before]:[$after,(int)$w['id'],$amount+$reserved]);
+            if($u->rowCount()!==1)throw new RuntimeException('Wallet adjustment failed; retry the operation.');
+            self::ledger($db,['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved],'manual_adjustment',$direction,$amount,$after,$reserved,
+                $operationRef.':adjustment','manual',null,$note,0,$adminId);
+            self::auditAdminWallet($db,$rid,$adminId,'reseller.wallet.adjusted',['signed_amount'=>$delta,'balance_before'=>$before,'balance_after'=>$after,'reference'=>$operationRef,'note'=>(string)$note]);
+            $db->commit();return ['duplicate'=>false,'adjustment'=>$delta,'balance'=>$after];
+        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
+    public static function adminSetWalletStatus($rid,$status,$adminId,$note='')
+    {
+        $rid=(int)$rid;$adminId=(int)$adminId;$status=(string)$status;
+        if($rid<1||$adminId<1||!in_array($status,['active','locked'],true))throw new InvalidArgumentException('Invalid wallet status operation.');
+        $note=trim((string)$note);if($note==='')throw new InvalidArgumentException('A reason is required to freeze or unfreeze a wallet.');
+        $db=self::db();$db->beginTransaction();
+        try{
+            $resellerCheck=$db->prepare('SELECT id FROM tbl_resellers WHERE id=? LIMIT 1');$resellerCheck->execute([$rid]);
+            if(!$resellerCheck->fetchColumn())throw new RuntimeException('Reseller not found.');
+            self::ensureWallet($rid);$q=$db->prepare('SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE');$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$w)throw new RuntimeException('Wallet not found.');
+            $before=(string)$w['status'];
+            if($before===$status){$db->commit();return ['duplicate'=>true,'status'=>$status];}
+            $u=$db->prepare('UPDATE tbl_reseller_wallets SET status=? WHERE id=? AND status=?');$u->execute([$status,(int)$w['id'],$before]);
+            if($u->rowCount()!==1)throw new RuntimeException('Wallet status changed; refresh and retry.');
+            self::auditAdminWallet($db,$rid,$adminId,$status==='locked'?'reseller.wallet.frozen':'reseller.wallet.unfrozen',[
+                'status_before'=>$before,'status_after'=>$status,'balance'=>(float)$w['balance'],'reserved_balance'=>(float)$w['reserved_balance'],'note'=>(string)$note]);
+            $db->commit();return ['duplicate'=>false,'status'=>$status];
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 

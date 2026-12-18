@@ -670,15 +670,28 @@ if($action==='wallet-sms-senders'){
     r2(getUrl('reseller/wallets'),'s','SMS sender allowlists saved. Empty sender list means automatic credit is disabled for that gateway.');
 }
 if($action==='wallet-adjust'){
+    if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can manage reseller wallets.');
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
-    $rid=(int)_post('reseller_id');$amount=(float)_post('amount');$operation=(string)_post('operation');$note=trim((string)_post('note'));
+    if((string)_post('confirm_financial_action')!=='1')r2(getUrl('reseller/wallets'),'e','Confirm this financial operation before submitting.');
+    $rid=(int)_post('reseller_id');$amount=trim((string)_post('amount'));$operation=(string)_post('operation');$note=trim((string)_post('note'));$operationKey=(string)_post('operation_key');
+    if($note==='')r2(getUrl('reseller/wallets'),'e','A reason/reference note is required for every manual wallet operation.');
     try{
-        if($operation==='credit')ResellerWallet::adminCredit($rid,$amount,(int)$admin['id'],$note);
-        elseif($operation==='debit')ResellerWallet::adminDebit($rid,$amount,(int)$admin['id'],$note);
+        if($operation==='credit')$result=ResellerWallet::adminCredit($rid,$amount,(int)$admin['id'],$note,$operationKey);
+        elseif($operation==='debit')$result=ResellerWallet::adminDebit($rid,$amount,(int)$admin['id'],$note,$operationKey);
+        elseif($operation==='adjustment')$result=ResellerWallet::adminAdjust($rid,$amount,(int)$admin['id'],$note,$operationKey);
         else throw new RuntimeException('Choose a valid wallet operation.');
         _log('Reseller wallet '.$operation.' #'.$rid.' amount '.$amount.' by admin #'.$admin['id']);
-        r2(getUrl('reseller/wallets'),'s',$operation==='credit'?'Deposit credited with configured bonus.':'Wallet deduction recorded without bonus.');
+        $message=!empty($result['duplicate'])?'This wallet request was already processed. Current balance: '.number_format((float)$result['balance'],2):'Wallet '.$operation.' completed. Current balance: '.number_format((float)$result['balance'],2);
+        r2(getUrl('reseller/wallets'),'s',$message);
     }catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
+}
+if($action==='wallet-status'){
+    if(!$isAdmin)r2(getUrl('reseller'),'e','Only Admin or SuperAdmin can freeze reseller wallets.');
+    if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
+    if((string)_post('confirm_wallet_status')!=='1')r2(getUrl('reseller/wallets'),'e','Confirm the wallet freeze/unfreeze action.');
+    $rid=(int)_post('reseller_id');$status=(string)_post('status');$note=trim((string)_post('note'));if($note==='')r2(getUrl('reseller/wallets'),'e','A reason is required to freeze or unfreeze a wallet.');
+    try{$result=ResellerWallet::adminSetWalletStatus($rid,$status,(int)$admin['id'],$note);r2(getUrl('reseller/wallets'),'s',!empty($result['duplicate'])?'Wallet already has this status.':'Wallet status updated: '.$status.'.');}
+    catch(Throwable $e){r2(getUrl('reseller/wallets'),'e',$e->getMessage());}
 }
 if($action==='wallet-bonus'){
     if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/wallets'),'e','Invalid or expired request token');
@@ -701,10 +714,26 @@ if(in_array($action,['wallet-bkash','wallet-nagad','wallet-rocket'],true)){
 }
 if($action==='wallets'){
     $walletRows=ORM::for_table('tbl_reseller_wallets')->raw_query("SELECT w.*,r.name,r.topup_bonus_percent,r.status reseller_status,u.username FROM tbl_reseller_wallets w JOIN tbl_resellers r ON r.id=w.reseller_id JOIN tbl_users u ON u.id=r.user_id ORDER BY r.name")->find_array();
-    $walletLedger=ORM::for_table('tbl_reseller_wallet_transactions')->raw_query("SELECT l.*,r.name reseller_name,u.username FROM tbl_reseller_wallet_transactions l LEFT JOIN tbl_resellers r ON r.id=l.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id ORDER BY l.id DESC LIMIT 100")->find_array();
+    $walletOperationKeys=[];foreach($walletRows as $walletRow)$walletOperationKeys[(int)$walletRow['reseller_id']]=bin2hex(random_bytes(16));
+    $statementFrom=(string)_req('from',date('Y-m-01'));$statementTo=(string)_req('to',date('Y-m-d'));$statementReseller=(int)_req('reseller_id',0);
+    foreach(['from'=>$statementFrom,'to'=>$statementTo] as $field=>$dateValue){$parsed=DateTime::createFromFormat('!Y-m-d',$dateValue);if(!$parsed||$parsed->format('Y-m-d')!==$dateValue)r2(getUrl('reseller/wallets'),'e','Invalid financial statement date range.');}
+    if($statementFrom>$statementTo)r2(getUrl('reseller/wallets'),'e','Statement start date must not be after end date.');
+    $statementWhere='l.created_at>=? AND l.created_at<DATE_ADD(?,INTERVAL 1 DAY)';$statementParams=[$statementFrom,$statementTo];
+    if($statementReseller>0){$statementWhere.=' AND l.reseller_id=?';$statementParams[]=$statementReseller;}
+    $statementSql="SELECT l.*,r.name reseller_name,u.username,actor.username actor_username FROM tbl_reseller_wallet_transactions l LEFT JOIN tbl_resellers r ON r.id=l.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id LEFT JOIN tbl_users actor ON actor.id=l.admin_id WHERE $statementWhere ORDER BY l.id DESC LIMIT 500";
+    $statementQuery=ORM::get_db()->prepare($statementSql);$statementQuery->execute($statementParams);$walletLedger=$statementQuery->fetchAll(PDO::FETCH_ASSOC);
+    if((string)_get('export','')==='csv'){
+        header('Content-Type: text/csv; charset=UTF-8');header('Content-Disposition: attachment; filename="reseller-wallet-statement-'.$statementFrom.'-'.$statementTo.'.csv"');
+        $output=fopen('php://output','w');fputcsv($output,['Date','Reseller','Username','Type','Direction','Amount','Balance Before','Balance After','Reference Type','Reference ID','Idempotency Reference','Admin Actor','Note']);
+        foreach($walletLedger as $line)fputcsv($output,[$line['created_at'],$line['reseller_name'],$line['username'],$line['type'],$line['direction'],$line['amount'],$line['balance_before'],$line['balance_after'],$line['reference_type'],$line['reference_id'],$line['idempotency_key'],$line['actor_username'],$line['note']]);
+        fclose($output);exit;
+    }
+    $statementTotalsSql="SELECT COUNT(*) transaction_count,COALESCE(SUM(CASE WHEN l.direction='credit' THEN l.amount ELSE 0 END),0) total_credit,COALESCE(SUM(CASE WHEN l.direction='debit' THEN l.amount ELSE 0 END),0) total_debit FROM tbl_reseller_wallet_transactions l WHERE $statementWhere";
+    $statementTotalsQuery=ORM::get_db()->prepare($statementTotalsSql);$statementTotalsQuery->execute($statementParams);$statementTotals=$statementTotalsQuery->fetch(PDO::FETCH_ASSOC)?:['transaction_count'=>0,'total_credit'=>0,'total_debit'=>0];
     $gatewayFilter=strtolower(trim((string)_req('gateway','all')));$topupSql="SELECT t.*,r.name AS reseller_name,u.username FROM tbl_reseller_topup_requests t JOIN tbl_resellers r ON r.id=t.reseller_id JOIN tbl_users u ON u.id=r.user_id";$topupParams=[];if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter])){$topupSql.=' WHERE t.gateway=?';$topupParams[]=$gatewayFilter;}$topupSql.=' ORDER BY t.id DESC LIMIT 100';$q=ORM::get_db()->prepare($topupSql);$q->execute($topupParams);$walletTopups=$q->fetchAll(PDO::FETCH_ASSOC);
     $paymentSql="SELECT p.*,r.name AS reseller_name,c.username AS customer_username FROM tbl_reseller_customer_payments p JOIN tbl_resellers r ON r.id=p.reseller_id JOIN tbl_customers c ON c.id=p.customer_id";$paymentParams=[];if($gatewayFilter!=='all'&&isset(ResellerWallet::gateways()[$gatewayFilter])){$paymentSql.=' WHERE p.gateway=?';$paymentParams[]=$gatewayFilter;}$paymentSql.=' ORDER BY p.id DESC LIMIT 100';$q=ORM::get_db()->prepare($paymentSql);$q->execute($paymentParams);$walletReview=$q->fetchAll(PDO::FETCH_ASSOC);
-    $ui->assign('admin_wallet_rows',$walletRows);$ui->assign('admin_wallet_ledger',$walletLedger);
+    $ui->assign('admin_wallet_rows',$walletRows);$ui->assign('admin_wallet_ledger',$walletLedger);$ui->assign('wallet_operation_keys',$walletOperationKeys);
+    $ui->assign('wallet_statement_from',$statementFrom);$ui->assign('wallet_statement_to',$statementTo);$ui->assign('wallet_statement_reseller',$statementReseller);$ui->assign('wallet_statement_totals',$statementTotals);
     $ui->assign('admin_wallet_topups',$walletTopups);$ui->assign('admin_wallet_review',$walletReview);$ui->assign('wallet_gateway_filter',$gatewayFilter);$summaryQuery=ORM::get_db()->query("SELECT gateway,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN 1 ELSE 0 END) success_count,SUM(CASE WHEN status IN ('paid','recharged','credited') THEN amount ELSE 0 END) success_amount,SUM(CASE WHEN status IN ('pending','processing','review') THEN 1 ELSE 0 END) pending_count FROM (SELECT gateway,status,COALESCE(paid_amount,expected_amount,0) amount FROM tbl_reseller_customer_payments UNION ALL SELECT gateway,status,amount FROM tbl_reseller_topup_requests) tx GROUP BY gateway");$gatewaySummary=[];foreach($summaryQuery->fetchAll(PDO::FETCH_ASSOC) as $row)$gatewaySummary[$row['gateway']]=$row;$ui->assign('gateway_summary',$gatewaySummary);$ui->assign('admin_gateway_settings',ORM::for_table('tbl_autopayment_gateway_settings')->order_by_asc('id')->find_array());$ui->assign('gateway_options',['bkash_personal'=>'bKash Personal','bkash_merchant'=>'bKash Merchant','nagad'=>'Nagad','rocket'=>'Rocket']);
     $senderSettings=[];foreach(['bkash_personal','bkash_merchant','nagad','rocket'] as $gw){$senderSettings[$gw]=(string)(ORM::for_table('tbl_appconfig')->where('setting','sms_gateway_'.$gw.'_senders')->find_one()['value']??'');}$ui->assign('admin_sms_senders',$senderSettings);
     $ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/wallets.tpl');return;
