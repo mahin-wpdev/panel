@@ -231,9 +231,14 @@ assert.match(smsApi, /DEVICE_MISMATCH/);
 assert.match(smsApi, /device_owner_label/);
 assert.match(smsApi, /owner_type/);
 const messageSource = read('system/autoload/Message.php');
-assert.match(messageSource, /findSmsGatewayDevice[\s\S]*where\('owner_type', \$sourceType\)/);
+assert.ok(messageSource.includes("if ($sourceType === 'admin')") && messageSource.includes("where('owner_type', 'admin')->where_null('reseller_id')"),
+  'Admin SMS delivery must select only Admin-owned gateway devices');
+assert.ok(messageSource.includes("where('owner_type','reseller')->where('reseller_id',$resellerId)"),
+  'reseller SMS delivery must select only that reseller’s own gateway devices');
+assert.ok(messageSource.includes('globalResellerAccessEnabled()') && messageSource.includes("where('owner_type','admin')->where_null('reseller_id')"),
+  'reseller global-gateway fallback must be explicitly Admin-owned and permission-gated');
 assert.match(messageSource, /customerOwnershipContext/);
-assert.match(messageSource, /No enabled Android SMS gateway device is assigned to this owner/);
+assert.match(messageSource, /No enabled SMS gateway device is available under the Admin permissions for this owner/);
 const smsIngest = read('system/mobile/sms-payment-ingest.php');
 assert.match(smsIngest, /creditTopupByResellerReference\(\$method, \$walletPayment, \$message, \$resellerId\)/);
 assert.match(smsIngest, /processCustomerPayment\(\$reseller, \$method, \$walletPayment, \$message\)/);
@@ -252,7 +257,7 @@ assert.match(read('system/updates.json'), /payment_status ENUM/);
 const profitSource = read('system/autoload/ResellerProfit.php');
 assert.match(profitSource, /if \(\$resellerId > 0\)[\s\S]*?reseller_income,status,effective_on[\s\S]*?\$amount, 0, 'direct', 0, 0, 0, 0/,
   'reseller package recharge events must have zero reseller commission');
-assert.match(read('system/autoload/ResellerWallet.php'), /Admin controls the only valid package price/);
+assert.match(read('system/autoload/ResellerWallet.php'), /Admin-set reseller customer price is authoritative/);
 assert.match(read('system/autoload/ResellerExpiryExtension.php'), /tbl_reseller_expiry_extension_operations/);
 assert.match(read('system/autoload/ResellerExpiryExtension.php'), /Customer Wallet/);
 assert.match(read('system/autoload/ResellerCustomerWallet.php'), /GET_LOCK/);

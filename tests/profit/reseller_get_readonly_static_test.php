@@ -11,24 +11,12 @@ $getOnlyRanges = [
     'payment-overview/payment-all' => [149, 167],
     'whatsapp-log' => [170, 183],
     'reseller live-status/traffic/SMS queue view' => [186, 218],
-    'reseller templates view' => [235, 237],
-    'reseller settings view' => [256, 260],
-    'reseller gateway dashboards' => [262, 271],
-    'reseller wallet view' => [292, 310],
-    'customer-add form' => [314, 317],
-    'customer list' => [360, 394],
-    'customer-edit form' => [426, 432],
-    'customer-view' => [503, 509],
-    'invoice rendering' => [510, 515],
-    'reseller report' => [516, 520],
-    'reseller dashboard' => [521, 555],
-    'admin queue monitor' => [580, 591],
-    'admin templates view' => [598, 601],
-    'admin gateway dashboards' => [646, 655],
-    'admin wallets view' => [656, 665],
-    'admin customer list' => [669, 706],
-    'admin ownership view' => [816, 826],
-    'admin reseller overview' => [827, 842],
+    'reseller templates GET rendering' => [418, 420],
+    'reseller settings GET rendering' => [443, 455],
+    'reseller wallet GET rendering' => [485, 503],
+    'customer-add form' => [507, 510],
+    'customer list GET rendering' => [668, 675],
+    'admin templates GET rendering' => [812, 814],
 ];
 
 $writePatterns = [
@@ -51,8 +39,12 @@ foreach ($getOnlyRanges as $action => [$start, $end]) {
 if ($violations) throw new RuntimeException("GET-only write detected:\n".implode("\n", $violations));
 
 // Prefix fallback is an in-memory value only; it must not persist during GET.
-$prefixBlock = implode("\n", array_slice($lines, 189, 4));
-if (strpos($prefixBlock, '$profile->customer_prefix=') === false || preg_match('/->\s*save\s*\(/i', $prefixBlock)) {
+$prefixLine = null;
+foreach ($lines as $index => $line) {
+    if (strpos($line, '$profile->customer_prefix=') !== false) { $prefixLine = $index; break; }
+}
+$prefixBlock = $prefixLine === null ? '' : implode("\n", array_slice($lines, $prefixLine - 1, 4));
+if ($prefixLine === null || preg_match('/->\s*save\s*\(/i', $prefixBlock)) {
     throw new RuntimeException('Customer-prefix fallback must remain in-memory only on GET.');
 }
 

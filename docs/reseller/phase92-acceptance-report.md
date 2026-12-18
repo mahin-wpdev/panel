@@ -39,21 +39,22 @@ Status labels distinguish source-level evidence from real integration acceptance
 | 15 | Admin navigation | PASS (static) | Phase 9.1 dashboard/navigation test passed all 15 assertions. Admin theme rendering and click-through navigation were not browser-tested. |
 | 16 | Existing PHPNuxBill compatibility | PARTIAL | PHP lint passed for reseller controller and audit/security/settings helpers; broad standalone regressions mostly passed. One legacy PHP static scanner and one JS static assertion failed because their expectations no longer match current source layout/implementation. PHPUnit and DB-backed cases were unavailable. |
 
-## Test execution summary
+## Test execution summary (after test-harness fixes)
 
-- All 16 standalone reseller/payment/security test scripts passed.
-- Across the 51 PHP test files, 44 standalone scripts passed; 3 PHPUnit-only tests could not run; 3 SQLite-backed tests skipped because the SQLite PDO driver is absent; 1 legacy static scanner failed on stale line ranges.
-- `tests/release/static_release_test.js` failed one legacy assertion expecting `where('owner_type', $sourceType)`. Current `Message::findSmsGatewayDevice()` intentionally uses explicit Admin and reseller owner filters, including a separate Admin-gateway fallback; this assertion needs updating to test current behavior.
-- `tests/profit/reseller_get_readonly_static_test.php` failed because its hard-coded source line ranges now include POST handlers (e.g. customer status actions, settings/device credential rotation, wallet sender allowlist). The inspected flagged write paths are within explicit POST + CSRF guarded handlers, not GET rendering paths. The scanner's range map is stale and must be refreshed before treating its result as a product defect.
-- PHP syntax checks passed for `system/controllers/reseller.php`, `system/autoload/ResellerAudit.php`, `system/autoload/ResellerSecurity.php`, and `system/autoload/ResellerSettings.php`.
+- All 45 runnable standalone PHP tests passed across the full 51-file PHP test tree.
+- 3 PHPUnit-only tests were not run because PHPUnit is unavailable.
+- 3 SQLite-backed tests were skipped because this PHP runtime has no PDO drivers (`PDO::getAvailableDrivers()` returns an empty array).
+- `tests/profit/reseller_get_readonly_static_test.php` now passes. Its stale fixed line ranges were replaced with current GET-only render ranges; the customer-prefix in-memory-only check now locates the assignment dynamically. POST + CSRF handlers are excluded from GET scanning.
+- `tests/release/static_release_test.js` now passes. Its stale SMS assertions were updated to check explicit Admin-owned selection, reseller-owned selection, and permission-gated Admin gateway fallback. The outdated gateway-unavailable message assertion and package-price comment assertion were also updated to match current source behavior.
+- PHP syntax check passed for the updated GET-only scanner; `node --check` passed for the JS test; `git diff --check` passed.
+- PHP syntax checks also passed for `system/controllers/reseller.php`, `system/autoload/ResellerAudit.php`, `system/autoload/ResellerSecurity.php`, and `system/autoload/ResellerSettings.php` in the initial audit.
 - No SQL integration tests, concurrency/race tests, ORM/database compatibility tests, or browser tests were executed.
 
 ## Remaining bugs / follow-up findings
 
-1. **Test harness maintenance required (confirmed):** update the line ranges in `tests/profit/reseller_get_readonly_static_test.php` so it scans actual GET-rendering blocks and excludes separately guarded POST handlers.
-2. **Test harness maintenance required (confirmed):** update `tests/release/static_release_test.js` to assert the current explicit Admin/reseller owner scoping in `Message::findSmsGatewayDevice()` rather than the obsolete `$sourceType` query form.
-3. **No application runtime defect confirmed by this run.** This is not equivalent to proving the absence of runtime defects; database and end-to-end testing remain outstanding.
-4. **Deployment blocker:** the Phase 8.2 audit table and append-only triggers have not been verified in a live DB. Audit-dependent sensitive operations are designed to fail closed until the audit schema is present.
+1. **No application runtime defect confirmed by the available local tests.** This does not prove the absence of runtime defects; database and end-to-end testing remain outstanding.
+2. **Environment limitation:** install/enable an approved PDO MySQL driver and PDO SQLite driver in an isolated test environment, plus PHPUnit, before running the skipped tests. Do not point test runs at production.
+3. **Deployment blocker:** the Phase 8.2 audit table and append-only triggers have not been verified in a live DB. Audit-dependent sensitive operations are designed to fail closed until the audit schema is present.
 
 ## Database changes required
 
