@@ -273,5 +273,8 @@
     ],
     "2026.12.19.1": [
         "ALTER TABLE tbl_resellers ALTER COLUMN topup_bonus_percent SET DEFAULT 0.00"
+    ],
+    "2026.12.19.2": [
+        "ALTER TABLE tbl_customers ADD COLUMN IF NOT EXISTS archived_at DATETIME NULL"
     ]
 }
