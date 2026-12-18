@@ -2,6 +2,7 @@
 {if $reseller_form}
 <form class="form-horizontal" method="post" role="form" action="{Text::url('reseller/save')}">
     <input type="hidden" name="csrf_token" value="{$csrf_token}">
+    <input type="hidden" name="reseller_id" value="{if $selected_profile}{$selected_profile['id']}{else}0{/if}">
     <div class="row">
         <div class="col-sm-6 col-md-6">
             <div class="panel panel-primary panel-hovered panel-stacked mb30">
@@ -21,11 +22,18 @@
                         <div class="form-group">
                             <label class="col-md-4 control-label">Existing Agent</label>
                             <div class="col-md-8">
-                                <select class="form-control" name="user_id">
+                                <select class="form-control" name="user_id" {if $selected_agent}disabled{/if}>
                                     <option value="">Select Agent account</option>
                                     {foreach $agents as $agent}<option value="{$agent['id']}" {if $selected_agent && $selected_agent['id']==$agent['id']}selected{/if}>{$agent['fullname']|escape} — {$agent['username']|escape}</option>{/foreach}
                                 </select>
-                                {if $selected_agent}<p class="help-block"><a href="{Text::url('settings/users-edit/')}{$selected_agent['id']}">Edit this Agent account in the native Administrator User screen</a></p>{/if}
+                                {if $selected_agent}
+                                    <input type="hidden" name="user_id" value="{$selected_agent['id']}">
+                                    <p class="help-block">Edit the Agent login identity below. Account role and ownership are protected.</p>
+                                    <div class="form-group"><label class="col-md-4 control-label">Username</label><div class="col-md-8"><input class="form-control" name="account_username" value="{$selected_agent['username']|escape}" autocomplete="off"></div></div>
+                                    <div class="form-group"><label class="col-md-4 control-label">Full Name</label><div class="col-md-8"><input class="form-control" name="account_fullname" value="{$selected_agent['fullname']|escape}"></div></div>
+                                    <div class="form-group"><label class="col-md-4 control-label">Account Phone</label><div class="col-md-8"><input class="form-control" name="account_phone" value="{$selected_agent['phone']|escape}"></div></div>
+                                    <div class="form-group"><label class="col-md-4 control-label">Account Email</label><div class="col-md-8"><input type="email" class="form-control" name="account_email" value="{$selected_agent['email']|escape}"></div></div>
+                                {/if}
                             </div>
                         </div>
                     </div>
@@ -33,8 +41,8 @@
                         <div class="form-group"><label class="col-md-4 control-label">Full Name</label><div class="col-md-8"><input type="text" class="form-control" name="fullname" value="{if $selected_agent}{$selected_agent['fullname']|escape}{/if}"></div></div>
                         <div class="form-group"><label class="col-md-4 control-label">Username</label><div class="col-md-8"><input type="text" class="form-control" name="username" value="{if $selected_agent}{$selected_agent['username']|escape}{/if}" autocomplete="off"></div></div>
                         <div class="form-group"><label class="col-md-4 control-label">Password</label><div class="col-md-8"><input type="password" class="form-control" name="password" autocomplete="new-password"><p class="help-block">Minimum 6 characters. Password is stored using PHPNuxBill's secure password hashing.</p></div></div>
-                        <div class="form-group"><label class="col-md-4 control-label">Phone</label><div class="col-md-8"><input type="text" class="form-control" name="phone" value="{if $selected_agent}{$selected_agent['phone']|escape}{/if}"></div></div>
-                        <div class="form-group"><label class="col-md-4 control-label">Email</label><div class="col-md-8"><input type="email" class="form-control" name="email" value="{if $selected_agent}{$selected_agent['email']|escape}{/if}"></div></div>
+                        <div class="form-group"><label class="col-md-4 control-label">Phone</label><div class="col-md-8"><input type="text" class="form-control" name="account_phone" value="{if $selected_agent}{$selected_agent['phone']|escape}{/if}"></div></div>
+                        <div class="form-group"><label class="col-md-4 control-label">Email</label><div class="col-md-8"><input type="email" class="form-control" name="account_email" value="{if $selected_agent}{$selected_agent['email']|escape}{/if}"></div></div>
                         <div class="form-group"><div class="col-md-4"><input class="form-control" name="city" placeholder="City"></div><div class="col-md-4"><input class="form-control" name="subdistrict" placeholder="Sub District"></div><div class="col-md-4"><input class="form-control" name="ward" placeholder="Ward"></div></div>
                     </div>
                 </div>
@@ -51,7 +59,7 @@
                     <div class="form-group"><label class="col-md-4 control-label">Profile mobile</label><div class="col-md-8"><input class="form-control" name="mobile" value="{if $selected_profile}{$selected_profile['mobile']|escape}{/if}"></div></div>
                     <div class="form-group"><label class="col-md-4 control-label">Profile email</label><div class="col-md-8"><input class="form-control" name="email" value="{if $selected_profile}{$selected_profile['email']|escape}{/if}"></div></div>
                     <div class="form-group"><label class="col-md-4 control-label">Status</label><div class="col-md-8"><select class="form-control" name="status"><option value="active" {if $selected_profile && $selected_profile['status']=='active'}selected{/if}>Active</option><option value="suspended" {if $selected_profile && $selected_profile['status']=='suspended'}selected{/if}>Suspended</option><option value="disabled" {if $selected_profile && $selected_profile['status']=='disabled'}selected{/if}>Disabled</option></select></div></div>
-                    <div class="form-group"><label class="col-md-4 control-label">Customer approval</label><div class="col-md-8"><div class="checkbox"><label><input type="checkbox" name="auto_approve_customers" value="1" {if $selected_profile && $selected_profile['auto_approve_customers']}checked{/if}> Auto approve new customers</label></div><p class="help-block">Off: admin must approve every new reseller customer. On: new customers are approved automatically.</p></div></div><div class="form-group"><label class="col-md-4 control-label">Allowed notification gateways</label><div class="col-md-8"><div class="checkbox"><label><input type="checkbox" name="allow_whatsapp" value="1" {if !$selected_profile || $selected_profile['allow_whatsapp']}checked{/if}> WhatsApp</label></div><div class="checkbox"><label><input type="checkbox" name="allow_sms" value="1" {if !$selected_profile || $selected_profile['allow_sms']}checked{/if}> SMS</label></div><div class="checkbox"><label><input type="checkbox" name="allow_email" value="1" {if $selected_profile && $selected_profile['allow_email']}checked{/if}> Email</label></div><p class="help-block">Reseller can only choose the channels enabled here when creating a customer.</p></div></div>
+                    <div class="form-group"><label class="col-md-4 control-label">Customer approval</label><div class="col-md-8"><div class="checkbox"><label><input type="checkbox" name="auto_approve_customers" value="1" {if $selected_profile && $selected_profile['auto_approve_customers']}checked{/if}> Auto approve new customers</label></div><p class="help-block">Off: admin must approve every new reseller customer. On: new customers are approved automatically.</p></div></div><div class="form-group"><label class="col-md-4 control-label">Allowed notification gateways</label><div class="col-md-8"><div class="checkbox"><label><input type="checkbox" name="allow_whatsapp" value="1" {if !$selected_profile || $selected_profile['allow_whatsapp']}checked{/if}> WhatsApp</label></div><div class="checkbox"><label><input type="checkbox" name="allow_sms" value="1" {if !$selected_profile || $selected_profile['allow_sms']}checked{/if}> SMS</label></div><div class="checkbox"><label><input type="checkbox" name="allow_email" value="1" {if !$selected_profile || $selected_profile['allow_email']}checked{/if}> Email</label></div><p class="help-block">Reseller can only choose the channels enabled here when creating a customer.</p></div></div>
                     <div class="form-group"><label class="col-md-4 control-label">Admin notes</label><div class="col-md-8"><textarea class="form-control" name="notes" rows="3">{if $selected_profile}{$selected_profile['notes']|escape}{/if}</textarea></div></div>
                 </div>
             </div>

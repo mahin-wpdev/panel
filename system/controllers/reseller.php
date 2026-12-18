@@ -715,51 +715,139 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         r2(getUrl('reseller/customers/').$customer['reseller_id'].'&approval=pending','s','Customer approved successfully.');
     }
     if($action==='save'){
-        /* A reseller is always backed by PHPNuxBill's native Agent user.  An
-           administrator may select an existing Agent or create one here using
-           the same validation and password hashing used by Settings > Users. */
         $mode=($_POST['account_mode']??'existing')==='new'?'new':'existing';
-        $user=null;
+        $editProfileId=(int)_post('reseller_id');
+        $username=trim((string)_post('username'));
+        $fullname=trim((string)_post('fullname'));
+        $accountEmail=strtolower(trim((string)_post('account_email')));
+        $accountPhone=trim((string)_post('account_phone'));
+        $accountUsername=trim((string)_post('account_username'));
+        $accountFullname=trim((string)_post('account_fullname'));
+        $profileName=trim((string)_post('name'));
+        $resellerCode=strtolower(trim((string)_post('reseller_code')));
+        $customerPrefix=strtolower(trim((string)_post('customer_prefix')));
+        $profileMobile=trim((string)_post('mobile'));
+        $profileEmail=strtolower(trim((string)_post('email')));
+        $notes=trim((string)_post('notes'));
+        $status=(string)_post('status');
+        $message='';
+
         if($mode==='new'){
-            $username=trim(_post('username'));
-            $fullname=trim(_post('fullname'));
             $password=(string)_post('password');
-            $message='';
-            if(!Validator::Length($username,45,2))$message.='Username should be between 3 to 45 characters.<br>';
-            if(!Validator::Length($fullname,45,2))$message.='Full name should be between 3 to 45 characters.<br>';
-            if(!Validator::Length($password,1000,5))$message.='Password should be minimum 6 characters.<br>';
+            if(!Validator::Length($username,45,2))$message.='Username should be between 3 and 45 characters.<br>';
+            if(!preg_match('/^[A-Za-z0-9_.-]+$/',$username))$message.='Username may contain only letters, numbers, dots, underscores and hyphens.<br>';
+            if(!Validator::Length($fullname,45,2))$message.='Full name should be between 3 and 45 characters.<br>';
+            if(!Validator::Length($password,1000,5))$message.='Password should be at least 6 characters.<br>';
             if(ORM::for_table('tbl_users')->where('username',$username)->find_one())$message.='This username is already in use.<br>';
-            if($message!=='')r2(getUrl('reseller/resellers'),'e',$message);
-            $user=ORM::for_table('tbl_users')->create();
-            $user->username=$username;
-            $user->fullname=$fullname;
-            $user->password=Password::_crypt($password);
-            $user->user_type='Agent';
-            $user->phone=trim(_post('phone'));
-            $user->email=trim(_post('email'));
-            $user->city=trim(_post('city'));
-            $user->subdistrict=trim(_post('subdistrict'));
-            $user->ward=trim(_post('ward'));
-            $user->status='Active';
-            $user->creationdate=date('Y-m-d H:i:s');
-            $user->save();
-            _log('['.$admin['username'].']: Created Agent '.$username.' for reseller management',$admin['user_type'],$admin['id']);
+            if($accountEmail!==''&&!filter_var($accountEmail,FILTER_VALIDATE_EMAIL))$message.='Enter a valid account email address.<br>';
+            if($accountEmail!==''&&ORM::for_table('tbl_users')->where('email',$accountEmail)->find_one())$message.='This email address is already in use.<br>';
+            if($accountPhone!==''&&!preg_match('/^[0-9+()\-\s]{7,32}$/',$accountPhone))$message.='Enter a valid account phone number.<br>';
+            if($accountPhone!==''&&ORM::for_table('tbl_users')->where('phone',$accountPhone)->find_one())$message.='This phone number is already in use.<br>';
         }else{
             $user=ORM::for_table('tbl_users')->find_one((int)_post('user_id'));
-            if(!$user||$user['user_type']!=='Agent')r2(getUrl('reseller/resellers'),'e','Select a valid Agent account for this reseller.');
+            if(!$user||$user['user_type']!=='Agent')$message.='Select a valid Agent account for this reseller.<br>';
+            elseif((int)$user['id']===(int)$admin['id'])$message.='You cannot assign your own administrator account as a reseller.<br>';
+            elseif($user['status']!=='Active'&&$editProfileId===0)$message.='The selected Agent account is inactive. Activate it before assigning a new reseller profile.<br>';
+            if(isset($user)&&$user){
+                if($accountUsername==='')$accountUsername=(string)$user['username'];
+                if($accountFullname==='')$accountFullname=(string)$user['fullname'];
+                if($accountEmail==='')$accountEmail=(string)$user['email'];
+                if($accountPhone==='')$accountPhone=(string)$user['phone'];
+                if(!Validator::Length($accountUsername,45,2)||!preg_match('/^[A-Za-z0-9_.-]+$/',$accountUsername))$message.='Username should be 3 to 45 characters and use only letters, numbers, dots, underscores or hyphens.<br>';
+                if(!Validator::Length($accountFullname,45,2))$message.='Full name should be between 3 and 45 characters.<br>';
+                $sameUsername=ORM::for_table('tbl_users')->where('username',$accountUsername)->find_one();
+                if($sameUsername&&(int)$sameUsername['id']!==(int)$user['id'])$message.='This username is already in use.<br>';
+                if($accountEmail!==''&&!filter_var($accountEmail,FILTER_VALIDATE_EMAIL))$message.='Enter a valid account email address.<br>';
+                $sameEmail=$accountEmail!==''?ORM::for_table('tbl_users')->where('email',$accountEmail)->find_one():null;
+                if($sameEmail&&(int)$sameEmail['id']!==(int)$user['id'])$message.='This email address is already in use.<br>';
+                if($accountPhone!==''&&!preg_match('/^[0-9+()\-\s]{7,32}$/',$accountPhone))$message.='Enter a valid account phone number.<br>';
+                $samePhone=$accountPhone!==''?ORM::for_table('tbl_users')->where('phone',$accountPhone)->find_one():null;
+                if($samePhone&&(int)$samePhone['id']!==(int)$user['id'])$message.='This phone number is already in use.<br>';
+            }
         }
-        $record=ORM::for_table('tbl_resellers')->where('user_id',$user['id'])->find_one();
-        $isNewProfile=!$record;
-        if(!$record){$record=ORM::for_table('tbl_resellers')->create();$record->user_id=$user['id'];$record->created_at=date('Y-m-d H:i:s');}
-        $record->reseller_code=trim(_post('reseller_code'))?:strtolower($user['username']);$record->customer_prefix=preg_replace('/[^a-z0-9_-]/i','',trim(_post('customer_prefix'))?:$record->reseller_code);$record->name=trim(_post('name'))?:$user['fullname'];
-        if($record->customer_prefix==='')r2(getUrl('reseller/resellers'),'e','Customer username suffix may contain only letters, numbers, underscore or hyphen.');
-        $record->mobile=trim(_post('mobile'))?:$user['phone'];$record->email=trim(_post('email'))?:$user['email'];$record->profit_percentage=0;if(isset($_POST['topup_bonus_percent'])){$bonusRate=(float)_post('topup_bonus_percent');if($bonusRate<0||$bonusRate>100)r2(getUrl('reseller/resellers'),'e','Top-up bonus must be between 0 and 100 percent.');$record->topup_bonus_percent=round($bonusRate,2);}
-        $record->status=in_array(_post('status'),['active','suspended','disabled'],true)?_post('status'):'active';$record->auto_approve_customers=isset($_POST['auto_approve_customers'])?1:0;$record->allow_sms=isset($_POST['allow_sms'])?1:0;$record->allow_whatsapp=isset($_POST['allow_whatsapp'])?1:0;$record->allow_email=isset($_POST['allow_email'])?1:0;$record->notes=trim(_post('notes'));$record->updated_at=date('Y-m-d H:i:s');$record->save();
-        // Package permissions and prices are maintained in the Packages screen.
-        // The profile form can seed initial package access, but must never reset
-        // existing per-package pricing or commission rules during a profile edit.
-        if($isNewProfile){foreach(array_unique(array_map('intval',(array)($_POST['package_ids']??[]))) as $packageId){$package=ORM::for_table('tbl_plans')->where('id',$packageId)->where('enabled',1)->find_one();if($package){$allow=ORM::for_table('tbl_reseller_packages')->create();$allow->reseller_id=$record->id;$allow->plan_id=$package->id;$allow->customer_price=(float)$package['price'];$allow->base_cost=(float)$package['price'];$allow->profit_type='percentage';$allow->profit_value=0;$allow->status=1;$allow->created_at=date('Y-m-d H:i:s');$allow->updated_at=date('Y-m-d H:i:s');$allow->save();}}}
-        _log('Reseller saved #'.$record->id);r2(getUrl('reseller/resellers/').$user['id'],'s','Reseller profile saved.');
+        if(strlen($profileName)>120)$message.='Reseller name must be at most 120 characters.<br>';
+        if($resellerCode===''&&$mode==='new')$resellerCode=strtolower($username);
+        if($resellerCode===''&&$mode==='existing'&&isset($user)&&$user)$resellerCode=strtolower((string)$user['username']);
+        if($resellerCode===''||strlen($resellerCode)>64||!preg_match('/^[a-z0-9_-]+$/',$resellerCode))$message.='Reseller code must be 1 to 64 letters, numbers, underscores or hyphens.<br>';
+        if($customerPrefix==='')$customerPrefix=$resellerCode;
+        if(strlen($customerPrefix)>64||!preg_match('/^[a-z0-9_-]+$/',$customerPrefix))$message.='Customer suffix must be 1 to 64 letters, numbers, underscores or hyphens.<br>';
+        if($profileMobile!==''&&!preg_match('/^[0-9+()\-\s]{7,32}$/',$profileMobile))$message.='Enter a valid profile mobile number.<br>';
+        if($profileEmail!==''&&(!filter_var($profileEmail,FILTER_VALIDATE_EMAIL)||strlen($profileEmail)>128))$message.='Enter a valid profile email address (maximum 128 characters).<br>';
+        if($profileEmail!==''){
+            $profileEmailOwner=ORM::for_table('tbl_users')->where('email',$profileEmail)->find_one();
+            if($profileEmailOwner&&(!isset($user)||!$user||(int)$profileEmailOwner['id']!==(int)$user['id']))$message.='This profile email is already assigned to another account.<br>';
+            $profileEmailRecord=ORM::for_table('tbl_resellers')->where('email',$profileEmail)->find_one();
+            if($profileEmailRecord&&(!$editProfileId||(int)$profileEmailRecord['id']!==$editProfileId))$message.='This profile email is already used by another reseller.<br>';
+        }
+        if($profileMobile!==''){
+            $profilePhoneOwner=ORM::for_table('tbl_users')->where('phone',$profileMobile)->find_one();
+            if($profilePhoneOwner&&(!isset($user)||!$user||(int)$profilePhoneOwner['id']!==(int)$user['id']))$message.='This profile mobile is already assigned to another account.<br>';
+            $profilePhoneRecord=ORM::for_table('tbl_resellers')->where('mobile',$profileMobile)->find_one();
+            if($profilePhoneRecord&&(!$editProfileId||(int)$profilePhoneRecord['id']!==$editProfileId))$message.='This profile mobile is already used by another reseller.<br>';
+        }
+        if(!in_array($status,['active','suspended','disabled'],true))$message.='Select a valid reseller status.<br>';
+        if(isset($_POST['topup_bonus_percent'])){$bonusRate=filter_var($_POST['topup_bonus_percent'],FILTER_VALIDATE_FLOAT);if($bonusRate===false||$bonusRate<0||$bonusRate>100)$message.='Top-up bonus must be between 0 and 100 percent.<br>';}
+
+        if($mode==='existing'&&isset($user)&&$user){
+            $existingForUser=ORM::for_table('tbl_resellers')->where('user_id',$user['id'])->find_one();
+            if($editProfileId>0&&(!$existingForUser||(int)$existingForUser['id']!==$editProfileId))$message.='The reseller profile changed or no longer belongs to this Agent. Reload the form.<br>';
+            if($editProfileId===0&&$existingForUser)$message.='This Agent already has a reseller profile. Use Configure to edit it.<br>';
+        }elseif($editProfileId>0){$message.='An existing reseller profile must remain linked to its original Agent account.<br>';}
+
+        $duplicateCode=ORM::for_table('tbl_resellers')->where('reseller_code',$resellerCode)->find_one();
+        if($duplicateCode&&(!$editProfileId||(int)$duplicateCode['id']!==$editProfileId))$message.='This reseller code is already in use.<br>';
+        if($message!=='')r2(getUrl('reseller/resellers'.($editProfileId?'/'.(int)_post('user_id'):'') ),'e',$message);
+
+        $db=ORM::get_db();
+        try{
+            $db->beginTransaction();
+            $userBefore=[];
+            if($mode==='existing')foreach(['username','fullname','email','phone'] as $field)$userBefore[$field]=$user[$field];
+            if($mode==='new'){
+                $user=ORM::for_table('tbl_users')->create();
+                $user->username=$username;$user->fullname=$fullname;$user->password=Password::_crypt($password);
+                $user->user_type='Agent';$user->root=0;$user->phone=$accountPhone;$user->email=$accountEmail;
+                $user->city=trim((string)_post('city'));$user->subdistrict=trim((string)_post('subdistrict'));$user->ward=trim((string)_post('ward'));
+                $user->status='Active';$user->creationdate=date('Y-m-d H:i:s');$user->save();
+            }else{
+                // Update only ordinary Agent identity fields; role, root ownership and status are immutable here.
+                $user->username=$accountUsername;$user->fullname=$accountFullname;$user->email=$accountEmail;$user->phone=$accountPhone;$user->save();
+            }
+            $record=ORM::for_table('tbl_resellers')->where('user_id',$user['id'])->find_one();
+            $isNewProfile=!$record;
+            $before=[];
+            if($record){foreach(['name','reseller_code','customer_prefix','mobile','email','status','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','notes'] as $field)$before[$field]=$record[$field];}
+            if(!$record){$record=ORM::for_table('tbl_resellers')->create();$record->user_id=$user['id'];$record->created_at=date('Y-m-d H:i:s');}
+            $record->reseller_code=$resellerCode;$record->customer_prefix=$customerPrefix;$record->name=$profileName!==''?$profileName:$user['fullname'];
+            $record->mobile=$profileMobile!==''?$profileMobile:$user['phone'];$record->email=$profileEmail!==''?$profileEmail:$user['email'];
+            // Reseller package-recharge profit remains disabled; top-up bonus is separate.
+            $record->profit_percentage=0;
+            if(isset($_POST['topup_bonus_percent']))$record->topup_bonus_percent=round((float)$bonusRate,2);
+            $record->status=$status;$record->auto_approve_customers=isset($_POST['auto_approve_customers'])?1:0;
+            $record->allow_sms=isset($_POST['allow_sms'])?1:0;$record->allow_whatsapp=isset($_POST['allow_whatsapp'])?1:0;$record->allow_email=isset($_POST['allow_email'])?1:0;
+            $record->notes=$notes;$record->updated_at=date('Y-m-d H:i:s');$record->save();
+            if($isNewProfile){
+                foreach(array_unique(array_filter(array_map('intval',(array)($_POST['package_ids']??[])))) as $packageId){
+                    $package=ORM::for_table('tbl_plans')->where('id',$packageId)->where('enabled',1)->find_one();
+                    if($package){$allow=ORM::for_table('tbl_reseller_packages')->create();$allow->reseller_id=$record->id;$allow->plan_id=$package->id;$allow->customer_price=(float)$package['price'];$allow->base_cost=(float)$package['price'];$allow->profit_type='percentage';$allow->profit_value=0;$allow->status=1;$allow->created_at=date('Y-m-d H:i:s');$allow->updated_at=date('Y-m-d H:i:s');$allow->save();}
+                }
+            }
+            $after=[];foreach(['name','reseller_code','customer_prefix','mobile','email','status','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','notes'] as $field)$after[$field]=$record[$field];
+            $changed=[];foreach($after as $field=>$value){if(!array_key_exists($field,$before)|| (string)$before[$field] !== (string)$value)$changed[]=$field;}
+            foreach(['username','fullname','email','phone'] as $field){if(!array_key_exists($field,$userBefore)||(string)$userBefore[$field] !== (string)$user[$field])$changed[]='account_'.$field;}
+            $changed=array_values(array_unique($changed));
+            $auditAction=$isNewProfile?'reseller.created':'reseller.updated';
+            $auditDetails=json_encode(['username'=>(string)$user['username'],'changed_fields'=>$changed],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+            $audit=$db->prepare('INSERT INTO tbl_reseller_activity_logs (reseller_id,user_id,action,details,created_at) VALUES (?,?,?,?,NOW())');
+            $audit->execute([(int)$record->id,(int)$admin['id'],$auditAction,$auditDetails]);
+            $db->commit();
+            _log('['.$admin['username'].']: '.$auditAction.' for Agent '.$user['username'],$admin['user_type'],$admin['id']);
+            r2(getUrl('reseller/resellers/').$user['id'],'s',$isNewProfile?'Reseller account created successfully.':'Reseller changes saved successfully.');
+        }catch(Throwable $e){
+            if($db->inTransaction())$db->rollBack();
+            _log('Reseller save failed for admin #'.(int)$admin['id'].': '.$e->getMessage());
+            r2(getUrl('reseller/resellers'.($editProfileId?'/'.(int)_post('user_id'):'') ),'e','Unable to save the reseller account. Check the submitted details and try again.');
+        }
     }
     if($action==='assign'||$action==='unassign'){
         $customer=ORM::for_table('tbl_customers')->find_one((int)_post('customer_id'));if(!$customer)r2(getUrl('reseller'),'e','Customer was not found.');
