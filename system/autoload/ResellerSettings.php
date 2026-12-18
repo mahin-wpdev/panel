@@ -4,7 +4,7 @@
 final class ResellerSettings
 {
     private const DEFINITIONS = [
-        'reseller_registration' => ['label' => 'Reseller Registration', 'default' => true],
+        'reseller_registration' => ['label' => 'Reseller Registration (reserved: self-signup not built)', 'default' => true],
         'customer_creation' => ['label' => 'Customer Creation', 'default' => true],
         'customer_edit' => ['label' => 'Customer Edit', 'default' => true],
         'customer_delete' => ['label' => 'Customer Delete', 'default' => false],
@@ -118,7 +118,7 @@ final class ResellerSettings
     {
         $definition = self::definition($key);
         if (!self::effective($resellerId, $key)) {
-            throw new RuntimeException($definition['label'] . ' is disabled by Admin for this reseller account.');
+            throw new RuntimeException($definition['label'] . ($resellerId === 0 ? ' is disabled by Admin globally.' : ' is disabled by Admin for this reseller account.'));
         }
     }
 

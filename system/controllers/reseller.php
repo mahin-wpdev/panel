@@ -721,7 +721,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         $mode=($_POST['account_mode']??'existing')==='new'?'new':'existing';
         $user=null;
         if($mode==='new'){
-            try { ResellerSettings::assertAllowed(0, 'reseller_registration'); } catch (Throwable $e) { r2(getUrl('reseller/resellers'), 'e', $e->getMessage()); }
             $username=trim(_post('username'));
             $fullname=trim(_post('fullname'));
             $password=(string)_post('password');
@@ -751,9 +750,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         }
         $record=ORM::for_table('tbl_resellers')->where('user_id',$user['id'])->find_one();
         $isNewProfile=!$record;
-        if ($isNewProfile && $mode !== 'new') {
-            try { ResellerSettings::assertAllowed(0, 'reseller_registration'); } catch (Throwable $e) { r2(getUrl('reseller/resellers'), 'e', $e->getMessage()); }
-        }
         if(!$record){$record=ORM::for_table('tbl_resellers')->create();$record->user_id=$user['id'];$record->created_at=date('Y-m-d H:i:s');}
         $record->reseller_code=trim(_post('reseller_code'))?:strtolower($user['username']);$record->customer_prefix=preg_replace('/[^a-z0-9_-]/i','',trim(_post('customer_prefix'))?:$record->reseller_code);$record->name=trim(_post('name'))?:$user['fullname'];
         if($record->customer_prefix==='')r2(getUrl('reseller/resellers'),'e','Customer username suffix may contain only letters, numbers, underscore or hyphen.');

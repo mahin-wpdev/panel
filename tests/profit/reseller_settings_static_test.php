@@ -24,7 +24,7 @@ $expected = [
     'reseller_profile' => true,
 ];
 $expectedLabels = [
-    'reseller_registration' => 'Reseller Registration', 'customer_creation' => 'Customer Creation',
+    'reseller_registration' => 'Reseller Registration (reserved: self-signup not built)', 'customer_creation' => 'Customer Creation',
     'customer_edit' => 'Customer Edit', 'customer_delete' => 'Customer Delete',
     'package_change' => 'Package Change', 'customer_recharge' => 'Customer Recharge',
     'wallet_topup' => 'Wallet Top-up', 'send_money' => 'Send Money',
@@ -55,7 +55,6 @@ $controller = file_get_contents($root . '/system/controllers/reseller.php');
 $customers = file_get_contents($root . '/system/controllers/customers.php');
 $settingsController = file_get_contents($root . '/system/controllers/settings.php');
 $checks = [
-    'reseller_registration' => strpos($controller, "ResellerSettings::assertAllowed(0, 'reseller_registration')") !== false,
     'customer_creation' => strpos($controller, "ResellerSettings::assertAllowed((int)\$profile['id'], 'customer_creation')") !== false,
     'customer_edit' => strpos($controller, "ResellerSettings::assertAllowed((int)\$profile['id'], 'customer_edit')") !== false,
     'package_change' => strpos($controller, "ResellerSettings::assertAllowed((int)\$profile['id'], 'package_change')") !== false,
