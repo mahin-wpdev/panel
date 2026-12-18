@@ -10,6 +10,8 @@ $checks = [
     'Ref extracted as customer username' => is_array($parsed) && $parsed['username'] === 'babu',
     'TrxID extracted exactly' => is_array($parsed) && $parsed['trxid'] === 'DLD9S0QGG3',
     'gateway fixed to bKash Personal' => is_array($parsed) && $parsed['gateway'] === 'bkash_personal',
+    'confirmed bKash sender is the safe server default' => jm_sms_sender_is_expected('bKash', jm_sms_expected_sender('bkash_personal')),
+    'sender matching does not accept an unconfigured lookalike' => !jm_sms_sender_is_expected('bKashX', jm_sms_expected_sender('bkash_personal')),
     'legacy bKash parser still accepts timestamp for non-username references' => is_array(jm_sms_parse_payment($sample, 'bkash_personal')),
     'wrong SMS prefix rejected' => jm_sms_parse_send_money_bkash_personal(str_replace('You have received','Payment received',$sample)) === null,
     'missing Ref rejected' => jm_sms_parse_send_money_bkash_personal(str_replace('Ref babu. ','',$sample)) === null,

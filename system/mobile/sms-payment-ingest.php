@@ -25,6 +25,10 @@ function jm_sms_expected_sender(string $method, ?PDO $pdo = null): array {
         $setting->execute(['sms_gateway_'.$method.'_senders']);
         $configured = (string)($setting->fetchColumn() ?: '');
     }
+    // The user confirmed the Android-originating Sender/From value is exactly
+    // `bKash`. Always include it for bKash Personal, while preserving any
+    // additional operator-configured sender variants. Other providers remain opt-in.
+    if ($method === 'bkash_personal') $configured = trim($configured . ',bKash', ',');
     if ($configured === '') return [];
     $senders = [];
     foreach (preg_split('/[,;\n]+/', $configured) ?: [] as $sender) {
