@@ -5,6 +5,7 @@ require_once __DIR__ . '/../autoload/ResellerExpiryExtension.php';
 require_once __DIR__ . '/../autoload/ResellerNotificationTemplates.php';
 require_once __DIR__.'/../autoload/ProfitSummary.php';
 require_once __DIR__.'/../autoload/ResellerAccounting.php';
+require_once __DIR__.'/../autoload/ResellerSettings.php';
 _admin();
 
 /** Resolve the configured/fallback driver path without invoking a helper that persists inferred device values. */
@@ -229,7 +230,7 @@ if($action==='templates'){
         $ownerId=(int)$profile['id'];
         if($_SERVER['REQUEST_METHOD']==='POST'){
             if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/templates'),'e','Invalid or expired request token');
-            try{$saved=ResellerNotificationTemplates::save($ownerId,(int)$admin['id'],(array)($_POST['templates']??[]));_log('Reseller #'.$ownerId.' saved '.$saved.' notification template(s)');r2(getUrl('reseller/templates'),'s','Notification templates saved.');}
+            try{ResellerSettings::assertAllowed((int)$profile['id'], 'sms_management');ResellerSettings::assertAllowed((int)$profile['id'], 'sms_templates');$saved=ResellerNotificationTemplates::save($ownerId,(int)$admin['id'],(array)($_POST['templates']??[]));_log('Reseller #'.$ownerId.' saved '.$saved.' notification template(s)');r2(getUrl('reseller/templates'),'s','Notification templates saved.');}
             catch(Throwable $e){r2(getUrl('reseller/templates'),'e',$e->getMessage());}
         }
         $ui->assign('is_reseller_view',true);$ui->assign('template_keys',ResellerNotificationTemplates::keys());
@@ -241,6 +242,7 @@ if($action==='templates'){
             if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/settings'),'e','Invalid or expired request token');
             try{
                 if(_post('rotate_device_id')!==''){
+                    ResellerSettings::assertAllowed((int)$profile['id'], 'sms_management');
                     $device=ORM::for_table('tbl_sms_gateway_devices')->where('id',(int)_post('rotate_device_id'))->where('owner_type','reseller')->where('reseller_id',(int)$profile['id'])->find_one();
                     if(!$device)throw new RuntimeException('This SMS gateway device is not assigned to your reseller account.');
                     $token=rtrim(strtr(base64_encode(random_bytes(32)),'+/','-_'),'=');$device->token_hash=hash('sha256',$token);$device->save();
@@ -275,6 +277,7 @@ if($action==='templates'){
             try{
                 $walletAction=(string)_post('wallet_action');
                 if($walletAction==='topup'){
+                    ResellerSettings::assertAllowed((int)$profile['id'], 'wallet_topup');
                     $topup=ResellerWallet::createTopup($profile,(float)_post('amount'),(string)_post('gateway'));
                     $_SESSION['reseller_wallet_notice']='Top-up request created. Pay the exact amount with the reference shown below.';
                     $_SESSION['reseller_wallet_last_ref']=$topup['ref'];
@@ -282,6 +285,7 @@ if($action==='templates'){
                     ResellerWallet::saveGateway((int)$profile['id'],(string)_post('gateway'),(string)_post('receiver_number'));
                     $_SESSION['reseller_wallet_notice']='Your merchant receiver has been saved.';
                 }elseif($walletAction==='intent'){
+                    ResellerSettings::assertAllowed((int)$profile['id'], 'payment_gateway');
                     $intent=ResellerWallet::createCustomerIntent((int)$profile['id'],(int)_post('customer_id'),(int)_post('plan_id'),(string)_post('gateway'));
                     $_SESSION['reseller_wallet_notice']='Customer payment reference created. Give the receiver, amount and reference to the customer.';
                     $_SESSION['reseller_wallet_last_ref']=$intent['ref'];
@@ -394,6 +398,12 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     }
     if($action==='customer-save'){
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/customer-add'),'e','Invalid or expired request token');
+        try {
+            ResellerSettings::assertAllowed((int)$profile['id'], 'customer_creation');
+            if (isset($_POST['send_whatsapp']) || isset($_POST['send_sms']) || isset($_POST['send_mail'])) {
+                ResellerSettings::assertAllowed((int)$profile['id'], 'customer_notification');
+            }
+        } catch (Throwable $e) { r2(getUrl('reseller/customer-add'), 'e', $e->getMessage()); }
         $base=strtolower(trim(alphanumeric(_post('username'), '_-')));$prefix=strtolower(trim($profile['customer_prefix']?:$profile['reseller_code']));
         if($prefix==='')r2(getUrl('reseller'),'e','Your reseller username suffix is not configured. Please contact an administrator.');
         $username=$base.'.'.$prefix;$fullname=trim(_post('fullname'));$password=trim(_post('password'));
@@ -415,8 +425,8 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
                 $welcomeSms=str_replace(['[[company]]','[[name]]','[[username]]','[[password]]','[[url]]'],[$config['CompanyName'],$customer['fullname'],$customer['username'],$customer['password'],APP_URL.'/?_route=login'],$welcomeSms);
                 $welcomeWhatsapp=str_replace(['[[company]]','[[name]]','[[username]]','[[password]]','[[url]]'],[$config['CompanyName'],$customer['fullname'],$customer['username'],$customer['password'],APP_URL.'/?_route=login'],$welcomeWhatsapp);
                 $sent=[];
-                if(!empty($profile['allow_whatsapp'])&&isset($_POST['send_whatsapp'])&&!empty($customer['phonenumber'])){Message::sendWhatsapp($customer['phonenumber'],$welcomeWhatsapp,['source_type'=>'reseller','reseller_id'=>(int)$profile['id']]);$sent[]='WhatsApp';}
-                if(!empty($profile['allow_sms'])&&isset($_POST['send_sms'])&&!empty($customer['phonenumber'])){Message::sendSMS($customer['phonenumber'],$welcomeSms,['source_type'=>'reseller','reseller_id'=>(int)$profile['id']]);$sent[]='SMS';}
+                if(!empty($profile['allow_whatsapp'])&&isset($_POST['send_whatsapp'])&&!empty($customer['phonenumber'])){ResellerSettings::assertAllowed((int)$profile['id'], 'customer_notification');Message::sendWhatsapp($customer['phonenumber'],$welcomeWhatsapp,['source_type'=>'reseller','reseller_id'=>(int)$profile['id']]);$sent[]='WhatsApp';}
+                if(!empty($profile['allow_sms'])&&isset($_POST['send_sms'])&&!empty($customer['phonenumber'])){ResellerSettings::assertAllowed((int)$profile['id'], 'customer_notification');Message::sendSMS($customer['phonenumber'],$welcomeSms,['source_type'=>'reseller','reseller_id'=>(int)$profile['id']]);$sent[]='SMS';}
                 if(!empty($profile['allow_email'])&&isset($_POST['send_mail'])&&!empty($customer['email'])){Message::sendEmail($customer['email'],'Welcome to '.$config['CompanyName'],$welcomeSms,$customer['email']);$sent[]='Email';}
                 if($sent)_log('Welcome message sent via '.implode(', ',$sent).' for reseller customer #'.$customer->id);
             }catch(Throwable $e){_log('Welcome SMS failed for reseller customer #'.$customer->id.': '.$e->getMessage());}
@@ -433,6 +443,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     if($action==='customer-update'){
         $customerId=(int)_post('customer_id');
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/customer-view/').$customerId,'e','Invalid or expired request token');
+        try { ResellerSettings::assertAllowed((int)$profile['id'], 'customer_edit'); } catch (Throwable $e) { r2(getUrl('reseller/customer-view/').$customerId, 'e', $e->getMessage()); }
         $selected=ORM::for_table('tbl_customers')->where('id',$customerId)->where('reseller_id',$profile['id'])->find_one();
         if(!$selected)r2(getUrl('reseller/customers'),'e','Customer was not found or is not assigned to your reseller.');
         $fullname=trim((string)_post('fullname'));$phone=trim((string)_post('phonenumber'));$email=trim((string)_post('email'));$address=trim((string)_post('address'));
@@ -446,6 +457,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     if($action==='customer-recharge'){
         $customerId=(int)_post('customer_id');$planId=(int)_post('plan_id');$operationKey=(string)_post('operation_key');
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/customer-view/').$customerId,'e','Invalid or expired request token');
+        try { ResellerSettings::assertAllowed((int)$profile['id'], 'customer_recharge'); ResellerSettings::assertAllowed((int)$profile['id'], 'package_change'); } catch (Throwable $e) { r2(getUrl('reseller/customer-view/').$customerId, 'e', $e->getMessage()); }
         $customer=ORM::for_table('tbl_customers')->where('id',$customerId)->where('reseller_id',$profile['id'])->where('approval_status','approved')->where_null('archived_at')->find_one();
         if(!$customer)r2(getUrl('reseller/customers'),'e','Customer was not found or is not approved for this reseller.');
         $assignment=ORM::for_table('tbl_reseller_packages')->where('reseller_id',$profile['id'])->where('plan_id',$planId)->where('status',1)->find_one();
@@ -471,6 +483,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     if($action==='customer-extend-expiry'){
         $customerId=(int)_post('customer_id');
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token')))r2(getUrl('reseller/customer-view/').$customerId,'e','Invalid or expired request token');
+        try { ResellerSettings::assertAllowed((int)$profile['id'], 'customer_recharge'); } catch (Throwable $e) { r2(getUrl('reseller/customer-view/').$customerId, 'e', $e->getMessage()); }
         try{
             $result=ResellerExpiryExtension::extend((int)$profile['id'],$customerId,(int)_post('extra_days'),
                 (string)_post('operation_key'),(int)$admin['id']);
@@ -541,6 +554,28 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     $ui->display('admin/reseller/dashboard.tpl');return;
 }
 if(!$isAdmin)_alert('You do not have permission to access reseller management.','danger','dashboard');
+
+if ($action === 'settings-overrides') {
+    $resellerId = (int)_post('reseller_id');
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) r2(getUrl('reseller/resellers'), 'e', 'Invalid or expired request token.');
+    $overrideProfile = ORM::for_table('tbl_resellers')->find_one($resellerId);
+    if (!$overrideProfile) r2(getUrl('reseller/resellers'), 'e', 'Reseller was not found.');
+    $overrideUserId = (int)$overrideProfile['user_id'];
+    try {
+        $settingsDb = ORM::get_db();
+        $settingsDb->beginTransaction();
+        foreach (ResellerSettings::keys() as $setting) {
+            $state = (string)($_POST['overrides'][$setting['key']] ?? 'inherit');
+            if (!in_array($state, ['inherit', 'on', 'off'], true)) throw new InvalidArgumentException('Invalid override state for ' . $setting['key']);
+            ResellerSettings::saveOverride($resellerId, $setting['key'], $state === 'inherit' ? null : ($state === 'on'), (int)$admin['id']);
+        }
+        $settingsDb->commit();
+        r2(getUrl('reseller/resellers/').$overrideUserId, 's', 'Reseller permissions saved.');
+    } catch (Throwable $e) {
+        if (isset($settingsDb) && $settingsDb->inTransaction()) $settingsDb->rollBack();
+        r2(getUrl('reseller/resellers/').$overrideUserId, 'e', $e->getMessage());
+    }
+}
 
 if($action==='queue-monitor'){
     $qmDb=ORM::get_db();
@@ -686,6 +721,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         $mode=($_POST['account_mode']??'existing')==='new'?'new':'existing';
         $user=null;
         if($mode==='new'){
+            try { ResellerSettings::assertAllowed(0, 'reseller_registration'); } catch (Throwable $e) { r2(getUrl('reseller/resellers'), 'e', $e->getMessage()); }
             $username=trim(_post('username'));
             $fullname=trim(_post('fullname'));
             $password=(string)_post('password');
@@ -715,6 +751,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         }
         $record=ORM::for_table('tbl_resellers')->where('user_id',$user['id'])->find_one();
         $isNewProfile=!$record;
+        if ($isNewProfile && $mode !== 'new') {
+            try { ResellerSettings::assertAllowed(0, 'reseller_registration'); } catch (Throwable $e) { r2(getUrl('reseller/resellers'), 'e', $e->getMessage()); }
+        }
         if(!$record){$record=ORM::for_table('tbl_resellers')->create();$record->user_id=$user['id'];$record->created_at=date('Y-m-d H:i:s');}
         $record->reseller_code=trim(_post('reseller_code'))?:strtolower($user['username']);$record->customer_prefix=preg_replace('/[^a-z0-9_-]/i','',trim(_post('customer_prefix'))?:$record->reseller_code);$record->name=trim(_post('name'))?:$user['fullname'];
         if($record->customer_prefix==='')r2(getUrl('reseller/resellers'),'e','Customer username suffix may contain only letters, numbers, underscore or hyphen.');
@@ -797,6 +836,7 @@ $ui->assign('reversal_options',ORM::for_table('tbl_reseller_settlements')->where
 $ui->assign('operation_key',bin2hex(random_bytes(16)));
 $ui->assign('reseller_form',$resellerForm);
 $ui->assign('is_reseller_view',false);$ui->assign('admin_section',$adminSection);$ui->assign('activity_logs',$activity);$ui->assign('resellers',$resellers);$ui->assign('agents',ORM::for_table('tbl_users')->where('user_type','Agent')->order_by_asc('fullname')->find_many());$ui->assign('plans',ORM::for_table('tbl_plans')->where('enabled',1)->order_by_asc('name_plan')->find_many());$ui->assign('customers',ORM::for_table('tbl_customers')->order_by_asc('fullname')->find_many());$ui->assign('selected_agent',$selectedAgent);$ui->assign('selected_profile',$selectedProfile);$ui->assign('csrf_token',Csrf::generateAndStoreToken());
+if ($selectedProfile) { $overrideValues = ResellerSettings::overrideValues((int)$selectedProfile['id']); $overrideStates = []; foreach (ResellerSettings::keys() as $setting) { $key = $setting['key']; $overrideStates[$key] = !array_key_exists($key, $overrideValues) ? 'inherit' : ($overrideValues[$key] ? 'on' : 'off'); } $ui->assign('reseller_setting_keys', ResellerSettings::keys()); $ui->assign('reseller_setting_overrides', $overrideValues); $ui->assign('reseller_setting_override_states', $overrideStates); $ui->assign('reseller_setting_effective', ResellerSettings::effectiveValues((int)$selectedProfile['id'])); }
 if($action==='resellers'){$ui->display('admin/reseller/users.tpl');return;}
 if($action==='settlements'){$ui->display('admin/reseller/settlements.tpl');return;}
 $ui->display('admin/reseller/dashboard.tpl');

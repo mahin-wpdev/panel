@@ -411,6 +411,7 @@
                                 <li {if $_routes[1] eq 'localisation' }class="active" {/if}><a
                                         href="{Text::url('settings/localisation')}">{Lang::T('Localisation')}</a></li>
                                 <li {if $_routes[1] eq 'sms-gateway' || $_routes[1] eq 'sms-gateway-post'}class="active" {/if}><a href="{Text::url('settings/sms-gateway')}"><i class="fa fa-mobile"></i> SMS Gateway Devices</a></li>
+                                <li {if $_routes[1] eq 'reseller-permissions'}class="active" {/if}><a href="{Text::url('settings/reseller-permissions')}"><i class="fa fa-shield"></i> Reseller Permissions</a></li>
                                 <li {if $_routes[0] eq 'customfield' }class="active" {/if}><a
                                         href="{Text::url('customfield')}">{Lang::T('Custom Fields')}</a></li>
                                 <li {if $_routes[1] eq 'miscellaneous' }class="active" {/if}><a

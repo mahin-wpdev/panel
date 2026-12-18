@@ -60,6 +60,23 @@
     <div class="row"><div class="col-md-12"><div class="panel panel-default panel-hovered panel-stacked"><div class="panel-heading">Allowed packages</div><div class="panel-body"><p class="text-muted">Select packages the reseller may use. Individual price and profit rules can be refined from the <a href="{Text::url('reseller/packages')}">Packages</a> section.</p><select class="form-control" name="package_ids[]" multiple size="6">{foreach $plans as $plan}<option value="{$plan['id']}">{$plan['name_plan']|escape} — {Lang::moneyFormat($plan['price'])}</option>{/foreach}</select></div></div></div></div>
     <div class="form-group text-center"><button class="btn btn-primary" type="submit"><i class="fa fa-save"></i> Save Reseller</button> &nbsp; <a href="{Text::url('reseller/dashboard')}">Cancel</a></div>
 </form>
+{if $selected_profile}
+<div class="panel panel-info panel-hovered panel-stacked mb30">
+    <div class="panel-heading"><i class="fa fa-shield"></i> Per-reseller Permission Overrides</div>
+    <div class="panel-body">
+        <p class="text-muted">Inherit removes the override and follows the global Admin setting. ON cannot bypass a global OFF.</p>
+        <form method="post" action="{Text::url('reseller/settings-overrides')}">
+            <input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="reseller_id" value="{$selected_profile['id']}">
+            <div class="table-responsive"><table class="table table-bordered table-condensed"><thead><tr><th>Permission</th><th>Override</th><th>Effective</th></tr></thead><tbody>
+            {foreach $reseller_setting_keys as $setting}
+                <tr><td>{$setting['label']|escape} <small class="text-muted">({$setting['key']|escape})</small></td><td><select class="form-control input-sm" name="overrides[{$setting['key']}]"><option value="inherit" {if $reseller_setting_override_states[$setting['key']]=='inherit'}selected{/if}>Inherit</option><option value="on" {if $reseller_setting_override_states[$setting['key']]=='on'}selected{/if}>ON</option><option value="off" {if $reseller_setting_override_states[$setting['key']]=='off'}selected{/if}>OFF</option></select></td><td>{if $reseller_setting_effective[$setting['key']]}<span class="label label-success">Effective ON</span>{else}<span class="label label-default">Effective OFF</span>{/if}</td></tr>
+            {/foreach}
+            </tbody></table></div>
+            <button class="btn btn-info" type="submit"><i class="fa fa-save"></i> Save Reseller Overrides</button>
+        </form>
+    </div>
+</div>
+{/if}
 {else}
 <div class="text-right" style="margin-bottom:15px"><a class="btn btn-primary" href="{Text::url('reseller/resellers/add')}"><i class="fa fa-plus"></i> Add Reseller</a></div>
 <div class="panel panel-default panel-hovered panel-stacked mb30">

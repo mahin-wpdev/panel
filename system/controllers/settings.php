@@ -5,6 +5,7 @@
  *  by the PHPNuxBill upstream contributors
  **/
 _admin();
+require_once __DIR__ . '/../autoload/ResellerSettings.php';
 $ui->assign('_title', Lang::T('Settings'));
 $ui->assign('_system_menu', 'settings');
 
@@ -1231,6 +1232,34 @@ switch ($action) {
         $ui->assign('_c', $config);
         $ui->assign('_title', Lang::T('Miscellaneous Settings'));
         $ui->display('admin/settings/miscellaneous.tpl');
+        break;
+
+    case 'reseller-permissions':
+        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) {
+            _alert('You do not have permission to access reseller permissions.', 'danger', 'dashboard');
+        }
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            if (!Csrf::check(_post('csrf_token'))) r2(getUrl('settings/reseller-permissions'), 'e', 'Invalid or expired request token.');
+            $settingsDb = ORM::get_db();
+            try {
+                $settingsDb->beginTransaction();
+                foreach (ResellerSettings::keys() as $setting) {
+                    $key = $setting['key'];
+                    ResellerSettings::saveGlobal($key, isset($_POST['global'][$key]), (int)$admin['id']);
+                }
+                $settingsDb->commit();
+                r2(getUrl('settings/reseller-permissions'), 's', 'Global reseller permissions saved.');
+            } catch (Throwable $e) {
+                if ($settingsDb->inTransaction()) $settingsDb->rollBack();
+                ResellerSettings::invalidate();
+                r2(getUrl('settings/reseller-permissions'), 'e', $e->getMessage());
+            }
+        }
+        $ui->assign('reseller_setting_keys', ResellerSettings::keys());
+        $ui->assign('reseller_global_values', ResellerSettings::globalValues());
+        $ui->assign('csrf_token', Csrf::generateAndStoreToken());
+        $ui->assign('_title', 'Reseller Permissions');
+        $ui->display('admin/settings/reseller-permissions.tpl');
         break;
 
     default:
