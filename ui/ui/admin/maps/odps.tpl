@@ -38,6 +38,7 @@
             var group = L.featureGroup().addTo(map);
 
             var odps = {/literal}{$d|json_encode}{literal};
+            odps = Array.isArray(odps) ? odps : [];
 
             L.tileLayer('https://{s}.google.com/vt/lyrs=m&hl=en&x={x}&y={y}&z={z}&s=Ga', {
             subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
@@ -72,7 +73,9 @@
             marker.bindTooltip(name, { permanent: true }).bindPopup(popupContent);
         });
 
-        map.fitBounds(group.getBounds());
+        if (group.getLayers().length > 0) {
+            map.fitBounds(group.getBounds());
+        }
         }
         window.onload = function() {
             getLocation();
