@@ -1,4 +1,52 @@
 {include file="sections/header.tpl"}
+<style>
+{literal}
+.rw-admin-page{--rw-ink:#172b4d;--rw-muted:#64748b;--rw-line:#e5eaf1;--rw-bg:#f5f7fb;max-width:1500px;margin:0 auto;color:var(--rw-ink)}
+.rw-admin-page>.btn-group{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 20px}
+.rw-admin-page>.btn-group>.btn{float:none;border:1px solid var(--rw-line);border-radius:9px!important;background:#fff;color:#334155;padding:9px 14px;font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.rw-admin-page>.btn-group>.btn:hover,.rw-admin-page>.btn-group>.btn:focus{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8}
+.rw-admin-page .info-box{border:1px solid var(--rw-line);border-radius:13px;box-shadow:0 3px 12px rgba(15,23,42,.045);overflow:hidden;min-height:94px}
+.rw-admin-page .info-box-icon{border-radius:0;width:68px}
+.rw-admin-page .box{border:1px solid var(--rw-line);border-top:3px solid #3b82f6;border-radius:13px;box-shadow:0 4px 16px rgba(15,23,42,.045);overflow:hidden;margin-bottom:18px}
+.rw-admin-page .box-header{padding:16px 18px;background:#fff;border-bottom:1px solid #edf1f6}
+.rw-admin-page .box-title{font-size:16px;font-weight:700;color:var(--rw-ink)}
+.rw-admin-page .box-body{padding:18px;background:#fff}
+.rw-admin-page .box-body>p.text-muted,.rw-admin-page .box-body>p{color:var(--rw-muted);line-height:1.6}
+.rw-admin-page .table-responsive{border:1px solid var(--rw-line);border-radius:10px;margin-bottom:8px}
+.rw-admin-page .table{margin-bottom:0;background:#fff}
+.rw-admin-page .table>thead>tr>th,.rw-admin-page .table>tbody>tr:first-child>th,.rw-admin-page .table>tr:first-child>th{background:#f3f6fb;color:#475569;font-size:12px;font-weight:700;white-space:nowrap;border-bottom:1px solid var(--rw-line)}
+.rw-admin-page .table td,.rw-admin-page .table th{padding:10px 12px;vertical-align:middle;border-color:#edf1f6}
+.rw-admin-page .table tbody tr:hover{background:#f8fbff}
+.rw-admin-page .form-control{border:1px solid #cbd5e1;border-radius:8px;box-shadow:none;min-height:38px;color:#172b4d}
+.rw-admin-page .form-control:focus{border-color:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
+.rw-admin-page .btn{border-radius:8px;font-weight:600;transition:background .15s,border-color .15s}
+.rw-admin-page .btn-primary{background:#2563eb;border-color:#2563eb}
+.rw-admin-page .btn-info{background:#087eaa;border-color:#087eaa}
+.rw-admin-page .btn-warning{background:#b7791f;border-color:#b7791f;color:#fff}
+.rw-admin-page .label{display:inline-block;border-radius:20px;padding:5px 9px;font-size:11px}
+.rw-admin-page input[type=checkbox]{accent-color:#2563eb}
+.rw-admin-page form{max-width:100%}
+.rw-admin-page .box-warning{border-top-color:#d69e2e}
+.rw-admin-page .box-success{border-top-color:#16a34a}
+.rw-admin-page .box-info{border-top-color:#0891b2}
+.rw-admin-page .box-primary{border-top-color:#2563eb}
+.rw-admin-page .box .form-inline{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rw-admin-page .box .form-inline .form-control{max-width:100%}
+@media(max-width:767px){
+ .rw-admin-page{padding:0 2px}
+ .rw-admin-page>.btn-group{display:grid;grid-template-columns:1fr 1fr}
+ .rw-admin-page>.btn-group>.btn{white-space:normal;text-align:center;font-size:12px;padding:9px 6px}
+ .rw-admin-page .box-header{padding:13px}
+ .rw-admin-page .box-body{padding:12px}
+ .rw-admin-page .info-box{min-height:82px}
+ .rw-admin-page .table-responsive{margin-left:-2px;margin-right:-2px}
+ .rw-admin-page .box .form-inline{display:block}
+ .rw-admin-page .box .form-inline .form-control{width:100%;margin:5px 0}
+ .rw-admin-page .btn{margin-top:4px}
+}
+{/literal}
+</style>
+<div class="rw-admin-page">
 
 
 
@@ -33,4 +81,5 @@
 <div class="box"><div class="box-header"><h3 class="box-title">Top-up requests</h3></div><div class="box-body table-responsive"><table class="table table-bordered"><tr><th>Date</th><th>Reseller</th><th>Gateway</th><th>Deposit</th><th>Bonus</th><th>Ref</th><th>Status</th></tr>{foreach $admin_wallet_topups as $t}<tr><td>{$t['created_at']}</td><td>{$t['reseller_name']|escape}</td><td>{$t['gateway']}</td><td>{$t['amount']}</td><td>{$t['bonus_amount']}</td><td>{if $t['payment_reference']}{$t['payment_reference']|escape}{else}{$t['ref_code']|escape}{/if}</td><td>{$t['status']}</td></tr>{/foreach}</table></div></div>
 <div class="box"><div class="box-header"><h3 class="box-title">Customer payments needing review</h3></div><div class="box-body table-responsive"><table class="table table-bordered"><tr><th>Date</th><th>Reseller</th><th>Customer</th><th>Expected</th><th>Paid</th><th>Ref</th><th>Status</th><th>Message</th></tr>{foreach $admin_wallet_review as $p}<tr><td>{$p['created_at']}</td><td>{$p['reseller_name']|escape}</td><td>{$p['customer_username']|escape}</td><td>{$p['expected_amount']}</td><td>{$p['paid_amount']}</td><td>{$p['ref_code']}</td><td>{$p['status']}</td><td>{$p['result_message']|escape}</td></tr>{/foreach}</table></div></div>
 <div class="box box-info"><div class="box-header"><h3 class="box-title">Financial Statement</h3></div><div class="box-body"><form method="get" action=""><input type="hidden" name="_route" value="reseller/wallets"><div class="row"><div class="col-sm-3"><label>From</label><input class="form-control" type="date" name="from" value="{$wallet_statement_from}"></div><div class="col-sm-3"><label>To</label><input class="form-control" type="date" name="to" value="{$wallet_statement_to}"></div><div class="col-sm-4"><label>Reseller</label><select class="form-control" name="reseller_id"><option value="0">All resellers</option>{foreach $admin_wallet_rows as $w}<option value="{$w['reseller_id']}" {if $wallet_statement_reseller==$w['reseller_id']}selected{/if}>{$w['name']|escape} ({$w['username']|escape})</option>{/foreach}</select></div><div class="col-sm-2"><label>&nbsp;</label><button class="btn btn-primary btn-block" name="generate" value="1">Generate</button><button class="btn btn-default btn-block" name="export" value="csv">Export CSV</button></div></div></form><hr><div class="row"><div class="col-sm-4"><b>Transactions:</b> {$wallet_statement_totals['transaction_count']}</div><div class="col-sm-4"><b>Total Credit:</b> {$wallet_statement_totals['total_credit']}</div><div class="col-sm-4"><b>Total Debit:</b> {$wallet_statement_totals['total_debit']}</div></div><p class="text-muted">Showing up to 500 ledger entries. Balance before/after and Admin actor are taken directly from the existing ledger.</p><div class="table-responsive"><table class="table table-bordered table-condensed"><tr><th>Date</th><th>Reseller</th><th>Type</th><th>Direction</th><th>Amount</th><th>Balance Before</th><th>Balance After</th><th>Reference</th><th>Admin Actor</th><th>Note</th></tr>{foreach $admin_wallet_ledger as $l}<tr><td>{$l['created_at']}</td><td>{$l['reseller_name']|escape}</td><td>{$l['type']|escape}</td><td>{$l['direction']|escape}</td><td>{$l['amount']}</td><td>{$l['balance_before']}</td><td>{$l['balance_after']}</td><td>{$l['reference_type']|escape} #{$l['reference_id']}<br><small>{$l['idempotency_key']|escape}</small></td><td>{$l['actor_username']|default:'System'|escape}</td><td>{$l['note']|escape}</td></tr>{foreachelse}<tr><td colspan="10" class="text-center">No wallet ledger entries for this period.</td></tr>{/foreach}</table></div></div></div>
+</div>
 {include file="sections/footer.tpl"}
