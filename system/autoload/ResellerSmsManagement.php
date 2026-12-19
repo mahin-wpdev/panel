@@ -73,8 +73,9 @@ final class ResellerSmsManagement
     public static function audit(string $event,string $actorType,int $actorId,?int $resellerId,array $details=[]): void
     {
         try {
+            $actorType = in_array($actorType, ['admin', 'reseller', 'system'], true) ? $actorType : 'system';
             $q=ORM::get_db()->prepare('INSERT INTO tbl_sms_audit_logs(event_type,actor_type,actor_id,reseller_id,details,ip_address,created_at) VALUES(?,?,?,?,?,?,NOW())');
-            $q->execute([substr($event,0,80),$actorType==='reseller'?'reseller':'admin',$actorId,$resellerId,json_encode($details,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),(string)($_SERVER['REMOTE_ADDR']??'')]);
+            $q->execute([substr($event,0,80),$actorType,$actorId,$resellerId,json_encode($details,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),substr((string)($_SERVER['REMOTE_ADDR']??''),0,45)]);
         } catch(Throwable $e) { error_log('[SMS audit] '.$e->getMessage()); }
     }
 

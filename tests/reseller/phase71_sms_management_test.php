@@ -34,6 +34,7 @@ $assert(strpos($files['reseller'],"where('source_type','reseller')->where('resel
 $assert(strpos($files['reseller'],'sms-history.tpl')!==false,'reseller SMS history route exists');
 $assert(strpos($files['tpl'],'sms-char-count')!==false && strpos($files['tpl'],'GSM-7')!==false,'template editor has live SMS character and segment counter');
 $assert(strpos($files['logs'],"case 'sms-audit'")!==false && strpos($files['logs'],'tbl_sms_audit_logs')!==false,'Admin SMS audit log route exists');
+$assert(strpos($files['sms'], "['admin', 'reseller', 'system']")!==false,'SMS audit preserves Admin, reseller and system actor types');
 $assert(strpos($files['api'],'smsCanDeliver($pdo,$device,$row)')!==false,'gateway rechecks current permissions before leasing queued SMS');
 $assert(strpos($files['api'],'message_log_id')!==false && strpos($files['api'],'WHERE id=? AND source_type=?')!==false,'delivery callback updates the exact correlated message log');
 $assert(strpos($files['api'],"'sms.delivery.'.\$status")!==false,'Android delivery callback is written to SMS audit log');
