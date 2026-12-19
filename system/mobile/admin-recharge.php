@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 function jm_mobile_recharge_is_admin(string $role): bool {
-    return $role === 'admin';
+    return in_array($role, ['admin', 'superadmin'], true);
 }
 function jm_mobile_recharge_ensure_schema(PDO $db): void {
     if (jm_app_table($db,'tbl_mobile_admin_recharge_requests')) return;
