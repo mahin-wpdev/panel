@@ -64,7 +64,7 @@ function jm_sms_parse_payment(string $message, string $method): ?array {
         return array_merge($common, [
             'gateway' => 'bKash',
             'username' => trim($m[3]),
-            'amount' => (int)round((float)str_replace(',', '', $m[1])),
+            'amount' => round((float)str_replace(',', '', $m[1]), 2),
             'sender' => trim($m[2]),
             'trxid' => trim($m[4]),
         ]);
@@ -77,7 +77,7 @@ function jm_sms_parse_payment(string $message, string $method): ?array {
         return array_merge($common, [
             'gateway' => 'bKash Merchant',
             'username' => rtrim(trim($m[3]), '.'),
-            'amount' => (int)round((float)str_replace(',', '', $m[1])),
+            'amount' => round((float)str_replace(',', '', $m[1]), 2),
             'sender' => trim($m[2]),
             'trxid' => trim($m[4]),
         ]);
@@ -91,7 +91,7 @@ function jm_sms_parse_payment(string $message, string $method): ?array {
         return array_merge($common, [
             'gateway' => 'Nagad',
             'username' => in_array(strtoupper($ref), ['N/A', 'NA'], true) ? '' : $ref,
-            'amount' => (int)round((float)str_replace(',', '', $m[1])),
+            'amount' => round((float)str_replace(',', '', $m[1]), 2),
             'sender' => trim($m[2]),
             'trxid' => trim($m[4]),
         ]);
@@ -104,7 +104,7 @@ function jm_sms_parse_payment(string $message, string $method): ?array {
         return array_merge($common, [
             'gateway' => 'Nagad',
             'username' => '',
-            'amount' => (int)round((float)str_replace(',', '', $m[1])),
+            'amount' => round((float)str_replace(',', '', $m[1]), 2),
             'sender' => trim($m[2]),
             'trxid' => trim($m[3]),
         ]);
@@ -126,14 +126,22 @@ function jm_sms_rate_limit_exceeded(int $recentCount, int $newCount): bool {
     return $recentCount < 0 || $newCount < 0 || ($recentCount + $newCount) > 120;
 }
 
+function jm_sms_gateway_key(string $method): string {
+    $key = strtolower((string)preg_replace('/[^a-z0-9]+/i', '', trim($method)));
+    if (strpos($key, 'bkash') !== false) return 'bkash';
+    if (strpos($key, 'nagad') !== false) return 'nagad';
+    if (strpos($key, 'rocket') !== false || strpos($key, 'dbbl') !== false) return 'rocket';
+    return $key !== '' ? $key : 'unknown';
+}
+
 function jm_sms_reserve_payment_receipt(PDO $pdo, string $method, string $trxid, string $deviceId, int $localId): bool {
     try {
         $reserve = $pdo->prepare(
             "INSERT INTO tbl_mobile_payment_receipts
-             (payment_method,transaction_id,device_id,local_id,status,created_at)
-             VALUES (?,?,?,?,'processing',CURRENT_TIMESTAMP)"
+             (payment_method,gateway_key,transaction_id,device_id,local_id,status,created_at)
+             VALUES (?,?,?,?,?,'processing',CURRENT_TIMESTAMP)"
         );
-        $reserve->execute([$method, $trxid, $deviceId, $localId]);
+        $reserve->execute([$method, jm_sms_gateway_key($method), $trxid, $deviceId, $localId]);
         return true;
     } catch (PDOException $error) {
         $mysqlCode = (int)($error->errorInfo[1] ?? 0);
@@ -143,7 +151,7 @@ function jm_sms_reserve_payment_receipt(PDO $pdo, string $method, string $trxid,
 }
 
 /**
- * Reserve the unique method+TrxID before calling the legacy billing engine.
+ * Reserve the unique provider+TrxID before calling the legacy billing engine.
  * A failed/uncertain recharge remains reserved for manual reconciliation;
  * it is never retried automatically and therefore cannot double-credit.
  */
@@ -191,6 +199,7 @@ function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string 
     if (!$payment || $payment['amount'] <= 0 || $payment['trxid'] === '') return 'unverified';
     $metadata['transaction_id'] = $payment['trxid'];
 
+    $billingStarted = false;
     try {
         if (!jm_sms_reserve_payment_receipt($pdo, $method, $payment['trxid'], $deviceId, $localId)) {
             return 'duplicate';
@@ -205,34 +214,40 @@ function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string 
             if (!$walletPayment) throw new RuntimeException('Reseller payment SMS format was not recognized.');
             $incomingRef = strtolower(trim((string)($walletPayment['ref'] ?? '')));
             if (preg_match('/^[a-z0-9_-]{2,64}\.reseller$/', $incomingRef)) {
+                $billingStarted = true;
                 $result = ResellerWallet::creditTopupByResellerReference($method, $walletPayment, $message, $resellerId);
             } else {
+                $billingStarted = true;
                 $result = ResellerWallet::processCustomerPayment($reseller, $method, $walletPayment, $message);
             }
             if (!is_array($result) || ($result['status'] ?? '') !== 'success') throw new RuntimeException('Reseller payment was not credited.');
             $outcome = 'credited';
         } else {
             require_once dirname(__DIR__, 2) . '/autorecharge/autorecharge.php';
+            $billingStarted = true;
             $result = autoRechargeUser($payment);
-            $outcome = (($result['status'] ?? '') === 'success') ? 'credited' : 'failed';
+            if (!is_array($result) || ($result['status'] ?? '') !== 'success') throw new RuntimeException((string)($result['message'] ?? 'Payment engine did not confirm credit.'));
+            $outcome = 'credited';
         }
         $detail = (string)($result['message'] ?? 'No result');
         $update = $pdo->prepare(
-            'UPDATE tbl_mobile_payment_receipts SET status=?,outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE payment_method=? AND transaction_id=?'
+            'UPDATE tbl_mobile_payment_receipts SET status=?,outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE gateway_key=? AND transaction_id=?'
         );
-        $update->execute([$outcome, mb_substr($detail, 0, 500), $method, $payment['trxid']]);
+        $update->execute([$outcome, mb_substr($detail, 0, 500), jm_sms_gateway_key($method), $payment['trxid']]);
         return $outcome;
     } catch (Throwable $error) {
+        $safeStatus = $billingStarted ? 'review' : 'failed';
+        $safeMessage = ($billingStarted ? 'Billing call started; manual reconciliation required. ' : '') . $error->getMessage();
         try {
             $update = $pdo->prepare(
-                "UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE payment_method=? AND transaction_id=?"
+                'UPDATE tbl_mobile_payment_receipts SET status=?,outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE gateway_key=? AND transaction_id=?'
             );
-            $update->execute([mb_substr($error->getMessage(), 0, 500), $method, $payment['trxid']]);
+            $update->execute([$safeStatus, mb_substr($safeMessage, 0, 500), jm_sms_gateway_key($method), $payment['trxid']]);
         } catch (Throwable $receiptError) {
             error_log('[SMS payment receipt update] ' . $receiptError->getMessage());
         }
         error_log('[SMS payment ingest] ' . $error->getMessage());
-        return 'failed';
+        return $safeStatus;
     }
 }
 
