@@ -2,13 +2,13 @@
 declare(strict_types=1);
 require __DIR__.'/../../system/mobile/admin-recharge.php';
 foreach (['customer'=>false,'reseller'=>false,'sales'=>false,
-          'unknown'=>false,'admin'=>true,'superadmin'=>false] as $role=>$expected) {
+          'unknown'=>false,'admin'=>true,'superadmin'=>true] as $role=>$expected) {
     if (jm_mobile_recharge_is_admin($role)!==$expected) {
         fwrite(STDERR,"Recharge role guard failed: $role\n");
         exit(1);
     }
 }
-echo "PASS: admin-only recharge role guard\n";$current=['status'=>'Active','plan_id'=>10,'routers'=>'R1',
+echo "PASS: Admin and SuperAdmin mobile recharge role guard\n";$current=['status'=>'Active','plan_id'=>10,'routers'=>'R1',
     'type'=>'PPPOE','device'=>'Mikrotik','prepaid'=>'yes'];
 $valid=['enabled'=>1,'routers'=>'R1','type'=>'PPPOE',
     'device'=>'Mikrotik','prepaid'=>'yes'];
