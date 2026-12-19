@@ -17,7 +17,8 @@ $db->exec("CREATE TABLE tbl_reseller_settlements (
 CREATE TABLE tbl_profit_events (
     id INTEGER PRIMARY KEY, recharge_id INTEGER, owner_reseller_id INTEGER, customer_id INTEGER,
     reseller_income NUMERIC, admin_share NUMERIC, profit_type TEXT, profit_value NUMERIC, recharge_amount NUMERIC,
-    effective_on TEXT, created_at TEXT, status TEXT
+    effective_on TEXT, created_at TEXT, status TEXT, event_type TEXT,
+    source_type TEXT, source_id INTEGER, actor_id INTEGER, note TEXT
 );
 CREATE TABLE tbl_reseller_earnings (
     id INTEGER PRIMARY KEY, recharge_id INTEGER, reseller_id INTEGER, customer_id INTEGER,
@@ -37,7 +38,7 @@ INSERT INTO tbl_transactions VALUES
  (103,'2026-10-11','08:10:00','Plan 500'),
  (104,'2026-10-13','10:30:00','Plan 500');
 INSERT INTO tbl_profit_events VALUES
- (1,104,1,10,250,250,'percentage',50,500,'2026-10-13','2026-10-13 10:31:00','earned');
+ (1,104,1,10,250,250,'percentage',50,500,'2026-10-13','2026-10-13 10:31:00','earned','package_recharge',NULL,NULL,NULL,'');
 INSERT INTO tbl_reseller_earnings VALUES
  (1,103,1,10,300,200,'percentage',60,500,'2026-10-11 08:11:00','earned'),
  (2,104,1,10,250,250,'percentage',50,500,'2026-10-13 10:31:00','earned');");
