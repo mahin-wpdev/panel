@@ -30,13 +30,26 @@
                         </div>
                     </div>
                     <div class="box box-default">
-                        <div class="box-header with-border"><h4 class="box-title">All Registered Devices &amp; Ownership</h4></div>
+                        <div class="box-header with-border"><h4 class="box-title">All Registered Devices &amp; Live Status</h4></div>
                         <div class="box-body">
+                            <p class="help-block">
+                                <span class="label label-success">Online: {$sms_gateway_online_count}</span>
+                                <span class="label label-danger">Offline: {$sms_gateway_offline_count}</span>
+                                <span class="label label-default">Disabled: {$sms_gateway_disabled_count}</span>
+                                &nbsp; Status uses the last authenticated app heartbeat. A device is Online for up to {$sms_gateway_status_window_minutes} minutes after its last heartbeat.
+                            </p>
                             {if $sms_gateway_devices}
                                 {foreach $sms_gateway_devices as $device}
                                     <div class="well well-sm">
                                         <div class="row">
-                                            <div class="col-md-4"><strong>{$device['label']|escape}</strong><br><code>{$device['device_id']|escape}</code><br><small>Last seen: {$device['last_seen_at']|default:'Never'|escape}</small><br>{if $device['is_enabled']}<span class="label label-success">Enabled</span>{else}<span class="label label-default">Disabled</span>{/if} <span class="text-muted">Credential hash stored</span></div>
+                                            <div class="col-md-4">
+                                                <strong>{$device['label']|escape}</strong><br>
+                                                <code>{$device['device_id']|escape}</code><br>
+                                                <span class="label label-{$device['status_class']|escape}">{$device['status_label']|escape}</span>
+                                                <small>Last heartbeat: {$device['last_seen_at']|default:'Never'|escape}</small><br>
+                                                <small>Queued: {$device['pending_outgoing']} · Failed: {$device['failed_outgoing']} · Incoming: {$device['incoming_count']}</small><br>
+                                                <span class="text-muted">Credential hash stored</span>
+                                            </div>
                                             <div class="col-md-5"><label>Device owner</label><select class="form-control" name="sms_device_owner[{$device['id']}]"><option value="admin" {if $device['owner_type']=='admin'}selected{/if}>Admin</option>{foreach $sms_gateway_resellers as $reseller}<option value="reseller:{$reseller['id']}" {if $device['owner_type']=='reseller' && $device['reseller_id']==$reseller['id']}selected{/if}>Reseller: {$reseller['name']|escape}</option>{/foreach}</select><label class="text-warning" style="margin-top:8px"><input type="checkbox" name="reset_sms_device_installation[{$device['id']}]" value="1"> Reset installation binding (only when moving/reinstalling device)</label></div>
                                             <div class="col-md-3"><label>&nbsp;</label><button class="btn btn-warning btn-block" type="submit" name="rotate_sms_device_credential" value="{$device['id']}" onclick="return confirm('Rotate this device token? The Android app must be updated immediately.');"><i class="fa fa-refresh"></i> Rotate Credential</button></div>
                                         </div>

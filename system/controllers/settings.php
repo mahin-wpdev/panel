@@ -74,7 +74,65 @@ switch ($action) {
         if($smsReseller){foreach(array_keys(ResellerNotificationTemplates::keys()) as $templateKey)$smsTemplatePermissions[$templateKey]=ResellerSmsManagement::templateAllowed($smsResellerId,$templateKey);}
         $ui->assign('sms_template_permissions',$smsTemplatePermissions);
         $ui->assign('sms_template_keys',ResellerNotificationTemplates::keys());
-        $ui->assign('sms_gateway_devices', ORM::for_table('tbl_sms_gateway_devices')->order_by_asc('id')->find_array());
+
+        // A device is Online only when its authenticated heartbeat is recent.
+        // Allow two heartbeat intervals (minimum three minutes) for Android/MIUI scheduling delays.
+        $smsGatewayDevices = ORM::for_table('tbl_sms_gateway_devices')->order_by_asc('id')->find_array();
+        $heartbeatWindowSeconds = max(180, (int)$config['sms_gateway_heartbeat_minutes'] * 120);
+        $db = ORM::get_db();
+        $presenceQuery = $db->prepare(
+            'SELECT CASE WHEN is_enabled=1 AND last_seen_at IS NOT NULL
+                AND TIMESTAMPDIFF(SECOND,last_seen_at,NOW()) BETWEEN -60 AND ?
+                THEN 1 ELSE 0 END AS is_online
+             FROM tbl_sms_gateway_devices WHERE id=? LIMIT 1'
+        );
+        $queueQuery = $db->prepare(
+            "SELECT SUM(status IN ('queued','leased')) AS pending_outgoing,
+                    SUM(status='failed') AS failed_outgoing
+             FROM tbl_sms_gateway_outbox WHERE device_id=?"
+        );
+        $incomingQuery = $db->prepare('SELECT COUNT(*) FROM tbl_sms_gateway_inbox WHERE device_id=?');
+        $smsGatewayOnlineCount = 0;
+        $smsGatewayOfflineCount = 0;
+        $smsGatewayDisabledCount = 0;
+        foreach ($smsGatewayDevices as &$gatewayDevice) {
+            $presenceQuery->execute([$heartbeatWindowSeconds, (int)$gatewayDevice['id']]);
+            $gatewayDevice['is_online'] = (int)$presenceQuery->fetchColumn() === 1;
+            if (!(int)$gatewayDevice['is_enabled']) {
+                $gatewayDevice['status_label'] = 'Disabled';
+                $gatewayDevice['status_class'] = 'default';
+                $smsGatewayDisabledCount++;
+            } elseif ($gatewayDevice['is_online']) {
+                $gatewayDevice['status_label'] = 'Online';
+                $gatewayDevice['status_class'] = 'success';
+                $smsGatewayOnlineCount++;
+            } elseif (empty($gatewayDevice['last_seen_at'])) {
+                $gatewayDevice['status_label'] = 'Never connected';
+                $gatewayDevice['status_class'] = 'warning';
+                $smsGatewayOfflineCount++;
+            } else {
+                $gatewayDevice['status_label'] = 'Offline';
+                $gatewayDevice['status_class'] = 'danger';
+                $smsGatewayOfflineCount++;
+            }
+
+            $gatewayDevice['pending_outgoing'] = 0;
+            $gatewayDevice['failed_outgoing'] = 0;
+            $gatewayDevice['incoming_count'] = 0;
+            $queueQuery->execute([(string)$gatewayDevice['device_id']]);
+            $queueCounts = $queueQuery->fetch(PDO::FETCH_ASSOC) ?: [];
+            $gatewayDevice['pending_outgoing'] = (int)($queueCounts['pending_outgoing'] ?? 0);
+            $gatewayDevice['failed_outgoing'] = (int)($queueCounts['failed_outgoing'] ?? 0);
+            $incomingQuery->execute([(string)$gatewayDevice['device_id']]);
+            $gatewayDevice['incoming_count'] = (int)$incomingQuery->fetchColumn();
+        }
+        unset($gatewayDevice);
+
+        $ui->assign('sms_gateway_devices', $smsGatewayDevices);
+        $ui->assign('sms_gateway_online_count', $smsGatewayOnlineCount);
+        $ui->assign('sms_gateway_offline_count', $smsGatewayOfflineCount);
+        $ui->assign('sms_gateway_disabled_count', $smsGatewayDisabledCount);
+        $ui->assign('sms_gateway_status_window_minutes', (int)ceil($heartbeatWindowSeconds / 60));
         $ui->assign('sms_gateway_resellers', ORM::for_table('tbl_resellers')->where('status', 'active')->order_by_asc('name')->find_array());
         $issued = $_SESSION['sms_gateway_issued_credential'] ?? null; unset($_SESSION['sms_gateway_issued_credential']);
         $ui->assign('sms_gateway_issued_credential', $issued);
