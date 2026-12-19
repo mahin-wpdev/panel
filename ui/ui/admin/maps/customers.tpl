@@ -38,6 +38,7 @@
             var group = L.featureGroup().addTo(map);
 
             var customers = {/literal}{$customers|json_encode}{literal};
+            customers = Array.isArray(customers) ? customers : [];
 
             L.tileLayer('https://{s}.google.com/vt/lyrs=m&hl=en&x={x}&y={y}&z={z}&s=Ga', {
             subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
@@ -66,7 +67,9 @@
             marker.bindTooltip(name, { permanent: true }).bindPopup(popupContent);
         });
 
-        map.fitBounds(group.getBounds());
+        if (group.getLayers().length > 0) {
+            map.fitBounds(group.getBounds());
+        }
         }
         window.onload = function() {
             getLocation();
