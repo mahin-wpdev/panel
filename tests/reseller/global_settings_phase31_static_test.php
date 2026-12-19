@@ -25,7 +25,7 @@ $checks = [
     'customer notifications are enforced at SMS, WhatsApp and email delivery methods' => substr_count($message, "'customer_notification'") >= 3 && strpos($message, 'array $context = []') !== false && strpos($message, "'Blocked'") !== false,
     'reseller Android device access is blocked when SMS management is disabled' => strpos($message, "'sms_management'") !== false,
     'reseller custom templates are ignored when SMS Templates is disabled while Admin fallback remains active' => strpos($lang, "'sms_templates'") !== false && strpos($lang, '$templateOwner=0') !== false && strpos($lang, 'ResellerNotificationTemplates::get($templateOwner') !== false,
-    'reserved features are visibly marked instead of claiming unavailable implementations' => strpos($template, 'Reserved') !== false && strpos($settings, "'availability' => 'reserved'") !== false,
+    'Admin-only registration, profile and Android device controls are implemented and excluded from reseller overrides' => strpos($settings, "'availability' => 'active', 'admin_only' => true") !== false && strpos($settings, 'This is an Admin-only global control') !== false && strpos($template, 'Features marked Reserved') === false,
     'no new reseller settings table or migration is introduced' => !preg_match('/CREATE\\s+TABLE/i', $settingsController) && !preg_match('/CREATE\\s+TABLE/i', $settings),
 ];
 $failed = false;

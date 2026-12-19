@@ -64,6 +64,7 @@ switch ($action) {
         $ui->assign('sms_gateway_heartbeat_options', [1, 2, 5, 10, 15, 30, 60, 120, 360, 720, 1440]);
         $ui->assign('sms_global_enabled',ResellerSmsManagement::globalEnabled());
         $ui->assign('sms_global_reseller_access',ResellerSmsManagement::globalResellerAccessEnabled());
+        $ui->assign('admin_android_device_name_enabled',ResellerSettings::effective(0,'android_device_name'));
         $smsResellerId=(int)_get('reseller_id',0);
         $smsReseller=$smsResellerId?ORM::for_table('tbl_resellers')->where('id',$smsResellerId)->find_one():null;
         $ui->assign('sms_permission_resellers',ORM::for_table('tbl_resellers')->order_by_asc('name')->find_array());
@@ -183,6 +184,8 @@ switch ($action) {
             }
             if (isset($_POST['create_sms_device_credential']) || isset($_POST['rotate_sms_device_credential'])) {
                 $rawId = trim((string)($_POST['new_sms_device_id'] ?? '')); $label = trim((string)($_POST['new_sms_device_label'] ?? ''));
+                $deviceNameEnabled = ResellerSettings::effective(0,'android_device_name');
+                if (isset($_POST['create_sms_device_credential']) && !$deviceNameEnabled) $label = 'JM SMS Gateway';
                 if (isset($_POST['rotate_sms_device_credential'])) {
                     $device = ORM::for_table('tbl_sms_gateway_devices')->find_one((int)$_POST['rotate_sms_device_credential']);
                     if (!$device) throw new RuntimeException('SMS gateway device was not found.');
@@ -201,6 +204,24 @@ switch ($action) {
                 ResellerSmsManagement::audit($credentialEvent,'admin',(int)$admin['id'],null,['device_id'=>$deviceId??$rawId]);
                 _log((isset($_POST['rotate_sms_device_credential']) ? 'Rotated' : 'Created') . ' Android SMS gateway credential for device ' . ($deviceId ?? $rawId));
                 r2(getUrl('settings/sms-gateway'), 's', 'Device credential issued. Copy the token now; it is shown only once.');
+            }
+            if (isset($_POST['save_sms_device_names'])) {
+                ResellerSettings::assertAllowed(0,'android_device_name');
+                $labels=(array)($_POST['sms_device_label']??[]);if(!$labels)throw new RuntimeException('No Android device names were submitted.');
+                $db=ORM::get_db();$db->beginTransaction();$changed=0;
+                try{
+                    foreach($labels as $rawDeviceId=>$rawLabel){
+                        $deviceId=filter_var($rawDeviceId,FILTER_VALIDATE_INT);if(!$deviceId)continue;
+                        $label=trim((string)$rawLabel);if($label===''||mb_strlen($label)>120)throw new RuntimeException('Device names must contain 1 to 120 characters.');
+                        $device=ORM::for_table('tbl_sms_gateway_devices')->find_one($deviceId);if(!$device)continue;
+                        $before=(string)$device['label'];if($before===$label)continue;
+                        $device->label=$label;$device->save();$changed++;
+                        ResellerSmsManagement::audit('sms.device.label.updated','admin',(int)$admin['id'],null,['device_id'=>(string)$device['device_id'],'label_before'=>$before,'label_after'=>$label]);
+                        ResellerAudit::record('sms.device.label.updated',0,['device_id'=>(string)$device['device_id'],'label'=>$before],['device_id'=>(string)$device['device_id'],'label'=>$label]);
+                    }
+                    $db->commit();
+                }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+                r2(getUrl('settings/sms-gateway'),'s',$changed.' Android device name(s) updated.');
             }
             if (isset($_POST['save_sms_device_owners'])) {
                 foreach ((array)($_POST['sms_device_owner'] ?? []) as $rawDeviceId => $owner) {

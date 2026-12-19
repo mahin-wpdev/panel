@@ -24,7 +24,7 @@ $expected = [
     'reseller_profile' => true,
 ];
 $expectedLabels = [
-    'reseller_registration' => 'Reseller Registration (reserved: self-signup not built)', 'customer_creation' => 'Customer Creation',
+    'reseller_registration' => 'Reseller Registration', 'customer_creation' => 'Customer Creation',
     'customer_edit' => 'Customer Edit', 'customer_delete' => 'Customer Delete',
     'package_change' => 'Package Change', 'customer_recharge' => 'Customer Recharge',
     'wallet_topup' => 'Wallet Top-up', 'send_money' => 'Send Money',
@@ -88,9 +88,19 @@ if (preg_match('/DROP\s+TABLE(?!\s+IF\s+EXISTS\s+tbl_reseller_(?:setting_overrid
     throw new RuntimeException('Rollback may drop only the two Stage 2 tables.');
 }
 
-// No routes currently exist for these settings; the keys are defined fail-closed/defaulted as ordered.
-foreach (['send_money', 'android_device_name', 'two_fa_security', 'reseller_profile'] as $notBuilt) {
-    if (!array_key_exists($notBuilt, $actual)) throw new RuntimeException('Missing reserved key ' . $notBuilt . '.');
+// These three controls are Admin-only global settings, never individual reseller overrides.
+$adminOnly = [];
+foreach (ResellerSettings::keys() as $definition) if (!empty($definition['admin_only'])) $adminOnly[] = $definition['key'];
+if ($adminOnly !== ['reseller_registration', 'android_device_name', 'reseller_profile']) {
+    throw new RuntimeException('Registration, Android device naming and reseller profile must be Admin-only global controls.');
+}
+foreach ($adminOnly as $adminOnlyKey) {
+    try {
+        ResellerSettings::saveOverride(1, $adminOnlyKey, true, 1);
+        throw new RuntimeException('Admin-only setting was incorrectly accepted as a reseller override: ' . $adminOnlyKey);
+    } catch (RuntimeException $e) {
+        if (strpos($e->getMessage(), 'Admin-only global control') === false) throw $e;
+    }
 }
 
 echo "PASS: 15 reseller setting keys/defaults and SQL seed match the approved list.\n";

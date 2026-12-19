@@ -4,7 +4,7 @@
 final class ResellerSettings
 {
     private const DEFINITIONS = [
-        'reseller_registration' => ['label' => 'Reseller Registration (reserved: self-signup not built)', 'default' => true, 'category' => 'Accounts & Security', 'description' => 'Controls reseller self-registration. No public self-registration route is currently implemented.', 'availability' => 'reserved'],
+        'reseller_registration' => ['label' => 'Reseller Registration', 'default' => true, 'category' => 'Accounts & Security', 'description' => 'Allow Admin to create or attach new reseller accounts. This does not enable public self-registration.', 'availability' => 'active', 'admin_only' => true],
         'customer_creation' => ['label' => 'Customer Creation', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to create customer accounts.', 'availability' => 'active'],
         'customer_edit' => ['label' => 'Customer Edit', 'default' => true, 'category' => 'Customer Management', 'description' => 'Allow resellers to edit basic details of their own customers.', 'availability' => 'active'],
         'customer_delete' => ['label' => 'Customer Delete', 'default' => false, 'category' => 'Customer Management', 'description' => 'Allow reseller customer archive actions. Permanent deletion remains unavailable.', 'availability' => 'active'],
@@ -16,9 +16,9 @@ final class ResellerSettings
         'sms_management' => ['label' => 'SMS Management', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow reseller SMS gateway device credential management and SMS queue access.', 'availability' => 'active'],
         'sms_templates' => ['label' => 'SMS Templates', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow resellers to manage their own SMS and WhatsApp templates.', 'availability' => 'active'],
         'customer_notification' => ['label' => 'Customer Notification', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow reseller-triggered customer SMS, WhatsApp and email notifications.', 'availability' => 'active'],
-        'android_device_name' => ['label' => 'Android Device Name', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Reserved for reseller Android device display-name editing; credential/device access is controlled by SMS Management.', 'availability' => 'reserved'],
+        'android_device_name' => ['label' => 'Android Device Name', 'default' => true, 'category' => 'Messaging & Devices', 'description' => 'Allow Admin to set and rename registered Android SMS gateway device display names.', 'availability' => 'active', 'admin_only' => true],
         'two_fa_security' => ['label' => '2FA Security', 'default' => false, 'category' => 'Accounts & Security', 'description' => 'Allow reseller self-service authenticator enrollment and disablement when Admin policy permits.', 'availability' => 'active'],
-        'reseller_profile' => ['label' => 'Reseller Profile', 'default' => true, 'category' => 'Accounts & Security', 'description' => 'Reserved for reseller self-service profile editing; Admin profile management remains available.', 'availability' => 'reserved'],
+        'reseller_profile' => ['label' => 'Reseller Profile', 'default' => true, 'category' => 'Accounts & Security', 'description' => 'Allow Admin to edit an existing reseller profile and its linked Agent account details.', 'availability' => 'active', 'admin_only' => true],
     ];
 
     private static array $globalCache = [];
@@ -31,7 +31,7 @@ final class ResellerSettings
     {
         $keys = [];
         foreach (self::DEFINITIONS as $key => $definition) {
-            $keys[] = ['key' => $key, 'label' => $definition['label'], 'default' => $definition['default'], 'category' => $definition['category'], 'description' => $definition['description'], 'availability' => $definition['availability']];
+            $keys[] = ['key' => $key, 'label' => $definition['label'], 'default' => $definition['default'], 'category' => $definition['category'], 'description' => $definition['description'], 'availability' => $definition['availability'], 'admin_only' => !empty($definition['admin_only'])];
         }
         return $keys;
     }
@@ -94,7 +94,7 @@ final class ResellerSettings
             $query = ORM::get_db()->prepare('SELECT setting_key, enabled FROM tbl_reseller_setting_overrides WHERE reseller_id = ?');
             $query->execute([$resellerId]);
             foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                if (array_key_exists($row['setting_key'], self::DEFINITIONS)) {
+                if (array_key_exists($row['setting_key'], self::DEFINITIONS) && empty(self::DEFINITIONS[$row['setting_key']]['admin_only'])) {
                     self::$overrideCache[$resellerId . ':' . $row['setting_key']] = (int)$row['enabled'] === 1;
                 }
             }
@@ -122,7 +122,7 @@ final class ResellerSettings
         if (!$globalEnabled) {
             return self::$effectiveCache[$cacheKey] = false;
         }
-        $override = $resellerId > 0 ? self::overrideValue($resellerId, $key) : null;
+        $override = $resellerId > 0 && empty($definition['admin_only']) ? self::overrideValue($resellerId, $key) : null;
         return self::$effectiveCache[$cacheKey] = self::evaluate($global, $override, (bool)$definition['default']);
     }
 
@@ -147,7 +147,8 @@ final class ResellerSettings
     {
         self::loadOverrides($resellerId);
         $values = [];
-        foreach (self::DEFINITIONS as $key => $_definition) {
+        foreach (self::DEFINITIONS as $key => $definition) {
+            if (!empty($definition['admin_only'])) continue;
             $value = self::$overrideCache[$resellerId . ':' . $key];
             if ($value !== null) $values[$key] = $value;
         }
@@ -198,7 +199,8 @@ final class ResellerSettings
 
     public static function saveOverride(int $resellerId, string $key, ?bool $enabled, int $updatedBy): void
     {
-        self::definition($key);
+        $definition = self::definition($key);
+        if (!empty($definition['admin_only'])) throw new RuntimeException('This is an Admin-only global control and cannot be overridden per reseller.');
         if(!class_exists('ResellerAudit'))require_once __DIR__.'/ResellerAudit.php';if(!ResellerAudit::schemaReady())throw new RuntimeException('Reseller audit migration is required before changing permissions.');$db=ORM::get_db();$old=$db->prepare('SELECT enabled FROM tbl_reseller_setting_overrides WHERE reseller_id=? AND setting_key=?');$old->execute([$resellerId,$key]);$previous=$old->fetchColumn();
         if ($resellerId <= 0) {
             throw new InvalidArgumentException('A valid reseller is required for a setting override.');

@@ -10,6 +10,7 @@ $security = file_get_contents(__DIR__ . '/../../system/autoload/ResellerSecurity
 $admin = file_get_contents(__DIR__ . '/../../system/autoload/Admin.php');
 $login = file_get_contents(__DIR__ . '/../../system/controllers/admin.php');
 $controller = file_get_contents(__DIR__ . '/../../system/controllers/reseller.php');
+$twoFaTemplate = file_get_contents(__DIR__ . '/../../ui/ui/admin/admin/login-2fa.tpl');
 phase81_check(strpos($security, "'force_enable'") !== false && strpos($security, "'force_disable'") !== false, 'Admin 2FA policy modes exist');
 phase81_check(strpos($security, 'validateSession') !== false && strpos($security, 'revoked_at IS NULL') !== false, 'actual session revocation is validated');
 phase81_check(strpos($security, 'aes-256-gcm') !== false, 'TOTP secret is encrypted at rest');
@@ -18,5 +19,7 @@ phase81_check(strpos($security, 'account_locked') !== false && strpos($security,
 phase81_check(strpos($admin, "\$user['user_type'] ?? '') === 'Agent'") !== false, 'request-time security gate applies only to reseller Agent accounts');
 phase81_check(strpos($admin, '$tokenUser[\'user_type\'] !== \'Agent\'') !== false, 'API compatibility bypass does not skip reseller session validation');
 phase81_check(strpos($login, "case 'verify-2fa'") !== false, 'interactive TOTP login verification route exists');
+phase81_check(strpos($twoFaTemplate, 'pattern="[0-9][0-9][0-9][0-9][0-9][0-9]"') !== false, '2FA verification form uses a Smarty-safe six-digit HTML pattern');
+phase81_check(strpos($twoFaTemplate, '{literal}.login-box-body') !== false, '2FA verification CSS is protected from Smarty brace parsing');
 phase81_check(strpos($controller, "if(\$action==='security')") !== false, 'reseller self-service security route exists');
 echo "Phase 8.1 security static tests: {$checks} passed\n";
