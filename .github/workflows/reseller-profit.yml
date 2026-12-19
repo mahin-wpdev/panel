@@ -32,14 +32,17 @@ jobs:
           php -l tests/billing/radius_expiry_provisioning_test.php
           php -l tests/billing/recharge_outbox_static_test.php
           php -l autorecharge/autorecharge.php
-          php -l autorecharge/bkash.php
-          php -l autorecharge/bkash_merchant.php
-          php -l autorecharge/nogod.php
+          php -l system/mobile/sms-payment-ingest.php
+          php -l system/autoload/AdminPaymentManagement.php
+          php -l system/autoload/ResellerCustomerWallet.php
+          php -l tests/payments/transaction_safety_regression_test.php
           php -l tests/profit/reseller_profit_config_test.php
           php -l tests/profit/reseller_legacy_earnings_write_static_test.php
           php -l tests/profit/reseller_balance_history_test.php
           php -l tests/auth/password_hash_test.php
           php -l tests/autorecharge/response_code_test.php
+      - name: SMS payment transaction safety
+        run: php tests/payments/transaction_safety_regression_test.php
       - name: Reseller zero-commission invariant
         run: php tests/profit/reseller_profit_config_test.php
       - name: No writes to legacy reseller earnings
