@@ -13,7 +13,7 @@ $db->exec("CREATE TABLE tbl_transactions(id INTEGER PRIMARY KEY,user_id INTEGER,
 CREATE TABLE tbl_users(id INTEGER PRIMARY KEY,user_type TEXT);
 CREATE TABLE tbl_customers(id INTEGER PRIMARY KEY,reseller_id INTEGER);
 CREATE TABLE tbl_reseller_earnings(recharge_id INTEGER,reseller_id INTEGER,status TEXT,created_at TEXT,profit_amount NUMERIC);
-CREATE TABLE tbl_profit_events(recharge_id INTEGER,owner_reseller_id INTEGER,reseller_income NUMERIC,recharge_amount NUMERIC,status TEXT,effective_on TEXT);
+CREATE TABLE tbl_profit_events(recharge_id INTEGER,owner_reseller_id INTEGER,reseller_income NUMERIC,recharge_amount NUMERIC,event_type TEXT,status TEXT,effective_on TEXT);
 CREATE TABLE tbl_reseller_settlements(id INTEGER PRIMARY KEY,reseller_id INTEGER,amount NUMERIC,entry_type TEXT);
 CREATE TABLE tbl_reseller_debts(id INTEGER PRIMARY KEY,reseller_id INTEGER,amount NUMERIC,entry_type TEXT,recharge_id INTEGER);
 INSERT INTO tbl_users VALUES (1,'Admin'),(2,'Agent');
@@ -29,8 +29,8 @@ INSERT INTO tbl_reseller_earnings VALUES
  (102,9,'earned','2026-10-13 10:00:00',100),
  (103,9,'earned','2026-10-13 10:00:00',50);
 INSERT INTO tbl_profit_events VALUES
- (102,9,50,500,'earned','2026-10-13'),
- (104,9,0,200,'earned','2026-10-13');
+ (102,9,50,500,'package_recharge','earned','2026-10-13'),
+ (104,9,0,200,'package_recharge','earned','2026-10-13');
 INSERT INTO tbl_reseller_settlements VALUES (1,9,20,'debt_repayment');
 INSERT INTO tbl_reseller_debts VALUES (1,9,200,'debt',NULL),(2,9,-20,'recovery',103);");
 
