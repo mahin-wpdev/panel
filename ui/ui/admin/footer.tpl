@@ -42,6 +42,53 @@
 </script>
 
 <script>
+    (function () {
+        var input = document.getElementById('sidebarMenuSearch');
+        var menu = document.querySelector('.sidebar-menu');
+        if (!input || !menu) return;
+
+        var items = Array.prototype.slice.call(menu.querySelectorAll('li'));
+        function filterMenu() {
+            var query = input.value.trim().toLocaleLowerCase();
+            items.forEach(function (item) {
+                item.classList.remove('menu-search-hidden', 'menu-search-open');
+            });
+            if (!query) return;
+
+            items.slice().reverse().forEach(function (item) {
+                var directLink = Array.prototype.find.call(item.children, function (child) {
+                    return child.tagName === 'A';
+                });
+                var label = directLink ? directLink.textContent.toLocaleLowerCase() : '';
+                var childLists = Array.prototype.filter.call(item.children, function (child) {
+                    return child.tagName === 'UL';
+                });
+                var childVisible = childLists.some(function (list) {
+                    return Array.prototype.some.call(list.children, function (child) {
+                        return child.tagName === 'LI' && !child.classList.contains('menu-search-hidden');
+                    });
+                });
+
+                if (label.indexOf(query) === -1 && !childVisible) {
+                    item.classList.add('menu-search-hidden');
+                } else if (childVisible && item.classList.contains('treeview')) {
+                    item.classList.add('menu-search-open');
+                }
+            });
+        }
+
+        input.addEventListener('input', filterMenu);
+        input.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                input.value = '';
+                filterMenu();
+                input.blur();
+            }
+        });
+    })();
+</script>
+
+<script>
     const toggleIcon = document.getElementById('toggleIcon');
     const body = document.body;
     const savedMode = localStorage.getItem('mode');

@@ -1124,3 +1124,45 @@ select:not(#filterNavigateMenu),
 /* Dark Mode - Select2 Dropdown ends here */
 
 /* dark mode styles start ends here */
+
+/* Sidebar navigation search and responsive menu refinements */
+body.sidebar-collapse .sidebar-menu-search {
+    display: none;
+}
+.sidebar-menu-search {
+    padding: 12px 12px 6px;
+}
+.sidebar-menu-search .input-group-addon,
+.sidebar-menu-search .form-control {
+    height: 36px;
+    color: #dbe5f2;
+    background: #202c3e;
+    border-color: #3b4b61;
+    box-shadow: none;
+}
+.sidebar-menu-search .input-group-addon {
+    border-right: 0;
+}
+.sidebar-menu-search .form-control {
+    border-left: 0;
+    border-radius: 0 7px 7px 0;
+}
+.sidebar-menu-search .form-control::placeholder {
+    color: #91a1b7;
+    opacity: 1;
+}
+.sidebar-menu-search .form-control:focus {
+    border-color: #6689bd;
+    outline: 0;
+}
+.sidebar-menu li.menu-search-hidden {
+    display: none !important;
+}
+.sidebar-menu li.menu-search-open > .treeview-menu {
+    display: block !important;
+}
+@media (max-width: 767px) {
+    .sidebar-menu-search {
+        padding: 10px 12px 5px;
+    }
+}

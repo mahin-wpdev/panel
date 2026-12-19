@@ -2,7 +2,7 @@
 <div class="reseller-shell">
 <div class="row">
  <div class="col-md-7">
-  <div class="box box-primary"><div class="box-header"><h3 class="box-title"><i class="fa fa-credit-card"></i> Payment Receiver Accounts</h3></div>
+  <div class="box box-primary" id="payment-receiver-accounts"><div class="box-header"><h3 class="box-title"><i class="fa fa-credit-card"></i> Payment Receiver Accounts</h3></div>
    <div class="box-body"><p class="text-muted">এখানে আপনার reseller account-এর প্রতিটি payment gateway-এর receiver number আলাদাভাবে সংরক্ষণ করুন। Admin-এর receiver number থেকে এটি আলাদা।</p>
     {foreach $wallet_gateways as $gateway=>$label}
     <form method="post" action="{Text::url('reseller/settings')}" class="form-horizontal" style="padding:12px 0;border-bottom:1px solid #edf1f5">
@@ -14,8 +14,8 @@
   </div>
  </div>
  <div class="col-md-5">
-  <div class="box box-info"><div class="box-header"><h3 class="box-title"><i class="fa fa-comments"></i> Notification Templates</h3></div><div class="box-body"><p>SMS এবং WhatsApp message template নিজের মতো করে সেট করুন। Admin-এর default template-এর বদলে আপনার customer-দের জন্য আপনার template ব্যবহার হবে।</p><a class="btn btn-info btn-block" href="{Text::url('reseller/templates')}">Manage Custom SMS &amp; WhatsApp Templates</a></div></div>
-  <div class="box box-default">
+  <div class="box box-info" id="notification-templates"><div class="box-header"><h3 class="box-title"><i class="fa fa-comments"></i> Notification Templates</h3></div><div class="box-body"><p>SMS এবং WhatsApp message template নিজের মতো করে সেট করুন। Admin-এর default template-এর বদলে আপনার customer-দের জন্য আপনার template ব্যবহার হবে।</p><a class="btn btn-info btn-block" href="{Text::url('reseller/templates')}">Manage Custom SMS &amp; WhatsApp Templates</a></div></div>
+  <div class="box box-default" id="sms-gateway-devices">
    <div class="box-header with-border"><h3 class="box-title"><i class="fa fa-mobile"></i> My SMS Gateway Devices &amp; Credentials</h3></div>
    <div class="box-body">
     <p class="text-muted">Here you can see every Android SMS Gateway device assigned to your reseller account. Existing bearer tokens are stored securely as hashes and cannot be viewed again. Rotate a credential to issue a new token.</p>
