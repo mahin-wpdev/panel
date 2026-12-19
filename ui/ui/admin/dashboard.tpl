@@ -19,6 +19,40 @@
     <div class="col-lg-3 col-md-6"><div class="small-box bg-yellow"><div class="inner"><h3>{Lang::moneyFormat($reseller_month_profit)}</h3><p>Reseller Profit This Month</p></div><div class="icon"><i class="fa fa-bar-chart"></i></div><a href="{Text::url('reseller/earnings')}" class="small-box-footer">View earnings <i class="fa fa-arrow-circle-right"></i></a></div></div>
 </div>
 <div class="row">
+    <div class="col-md-12"><h4 class="page-header"><i class="fa fa-mobile"></i> Mobile App Presence <small>Active within the last 5 minutes</small></h4></div>
+    <div class="col-lg-3 col-md-6">
+        <div class="small-box bg-teal">
+            <div class="inner"><h3>{$mobile_app_online_users}</h3><p>Admin / Reseller Online</p><small>{$mobile_app_online_devices} active device(s)</small></div>
+            <div class="icon"><i class="fa fa-mobile"></i></div>
+        </div>
+    </div>
+    <div class="col-lg-9 col-md-12">
+        <div class="box box-info">
+            <div class="box-header with-border"><h3 class="box-title">Online Mobile App Users</h3></div>
+            <div class="box-body table-responsive">
+                <table class="table table-striped table-condensed">
+                    <thead><tr><th>User</th><th>Role</th><th>Reseller</th><th>Devices</th><th>Last Seen</th></tr></thead>
+                    <tbody>
+                        {if $mobile_app_online_list}
+                            {foreach $mobile_app_online_list as $mobile_app_user}
+                                <tr>
+                                    <td>{$mobile_app_user.fullname|escape} <small class="text-muted">@{$mobile_app_user.username|escape}</small></td>
+                                    <td><span class="label label-success">{$mobile_app_user.display_role|escape}</span></td>
+                                    <td>{if $mobile_app_user.reseller_name}{$mobile_app_user.reseller_name|escape}{else}&mdash;{/if}</td>
+                                    <td>{$mobile_app_user.active_devices}</td>
+                                    <td>{$mobile_app_user.last_seen_at|escape}</td>
+                                </tr>
+                            {/foreach}
+                        {else}
+                            <tr><td colspan="5" class="text-muted">No Admin or Reseller mobile app activity in the last 5 minutes.</td></tr>
+                        {/if}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="row">
     <div class="col-md-12"><h4 class="page-header"><i class="fa fa-money"></i> Recorded Income <small>Current reset period</small></h4></div>
     <div class="col-lg-3 col-md-6"><div class="small-box bg-aqua"><div class="inner"><h3>{Lang::moneyFormat($profit_direct_month)}</h3><p>Direct Customer Sales</p></div><div class="icon"><i class="fa fa-users"></i></div></div></div>
     <div class="col-lg-3 col-md-6"><div class="small-box bg-purple"><div class="inner"><h3>{Lang::moneyFormat($profit_reseller_admin_month)}</h3><p>Admin Share of Reseller Sales</p></div><div class="icon"><i class="fa fa-share-alt"></i></div></div></div>

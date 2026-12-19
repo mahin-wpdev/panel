@@ -75,8 +75,8 @@ try {
         jm_mobile_query($db,'DELETE FROM tbl_mobile_auth_attempts WHERE attempt_key IN (?,?)',
             [$attemptKeys['ip'],$attemptKeys['account']]);
         $access=jm_mobile_token();$refresh=jm_mobile_token();
-        jm_mobile_query($db,'INSERT INTO tbl_mobile_auth_sessions(actor_type,actor_id,device_id,access_hash,refresh_hash,access_expires_at,refresh_expires_at)
-            VALUES(?,?,?,?,?,DATE_ADD(NOW(),INTERVAL 15 MINUTE),DATE_ADD(NOW(),INTERVAL 30 DAY))',
+        jm_mobile_query($db,'INSERT INTO tbl_mobile_auth_sessions(actor_type,actor_id,device_id,access_hash,refresh_hash,access_expires_at,refresh_expires_at,last_seen_at)
+            VALUES(?,?,?,?,?,DATE_ADD(NOW(),INTERVAL 15 MINUTE),DATE_ADD(NOW(),INTERVAL 30 DAY),NOW())',
             [$identity['type'],(int)$identity['actor']['id'],$deviceId!==''?$deviceId:null,hash('sha256',$access),hash('sha256',$refresh)]);
         $db->commit();
         respond(200,['success'=>true,'data'=>['access_token'=>$access,'refresh_token'=>$refresh,'expires_in'=>900,'device_bound'=>$deviceId!=='','user'=>jm_mobile_public_actor($identity)]]);
@@ -119,6 +119,11 @@ try {
     if (!jm_mobile_session_allowed($db, $session)) {
         respond(403,['error'=>'ACCOUNT_DISABLED']);
     }
+    // Authenticated API activity refreshes presence; throttle writes to once per 30 seconds per session.
+    jm_mobile_query($db,
+        'UPDATE tbl_mobile_auth_sessions SET last_seen_at=NOW() WHERE id=? AND revoked_at IS NULL
+         AND (last_seen_at IS NULL OR last_seen_at < DATE_SUB(NOW(), INTERVAL 30 SECOND))',
+        [(int)$session['id']]);
     if ($action==='customer-dashboard' && $method==='GET') {
         if ($session['actor_type'] !== 'customer') respond(403,['error'=>'FORBIDDEN']);
         require_once __DIR__.'/system/mobile/customer-dashboard.php';

@@ -103,6 +103,49 @@ if (in_array($tipeUser, ['SuperAdmin', 'Admin'])) {
     }
 }
 
+
+/*
+ * Mobile app presence is based on an authenticated Admin/Reseller API
+ * request within the last five minutes. The API refreshes last_seen_at.
+ */
+$mobileAppOnlineUsers = 0;
+$mobileAppOnlineDevices = 0;
+$mobileAppOnlineList = [];
+try {
+    $presenceDb = ORM::get_db();
+    $mobileAppOnlineList = $presenceDb->query(
+        "SELECT u.id,u.username,u.fullname,u.user_type,r.name reseller_name,
+                COUNT(s.id) active_devices,MAX(s.last_seen_at) last_seen_at
+         FROM tbl_mobile_auth_sessions s
+         INNER JOIN tbl_users u ON s.actor_type='staff' AND s.actor_id=u.id
+         LEFT JOIN tbl_resellers r ON r.user_id=u.id
+         WHERE s.revoked_at IS NULL
+           AND s.refresh_expires_at>NOW()
+           AND s.last_seen_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE)
+           AND u.status='Active'
+           AND u.user_type IN ('Admin','SuperAdmin','Agent')
+           AND (u.user_type<>'Agent' OR r.status='active')
+         GROUP BY u.id,u.username,u.fullname,u.user_type,r.name
+         ORDER BY MAX(s.last_seen_at) DESC
+         LIMIT 20"
+    )->fetchAll(PDO::FETCH_ASSOC);
+    $mobileAppOnlineUsers = count($mobileAppOnlineList);
+    foreach ($mobileAppOnlineList as &$mobileAppUser) {
+        $mobileAppUser['display_role'] = $mobileAppUser['user_type'] === 'Agent'
+            ? 'Reseller' : $mobileAppUser['user_type'];
+        $mobileAppOnlineDevices += (int)$mobileAppUser['active_devices'];
+    }
+    unset($mobileAppUser);
+} catch (Throwable $e) {
+    // Keep the main dashboard available on installations without mobile tables.
+    $mobileAppOnlineUsers = 0;
+    $mobileAppOnlineDevices = 0;
+    $mobileAppOnlineList = [];
+}
+$ui->assign('mobile_app_online_users', $mobileAppOnlineUsers);
+$ui->assign('mobile_app_online_devices', $mobileAppOnlineDevices);
+$ui->assign('mobile_app_online_list', $mobileAppOnlineList);
+
 $widgets = ORM::for_table('tbl_widgets')->where("enabled", 1)->where('user', $tipeUser)->order_by_asc("orders")->findArray();
 $count = count($widgets);
 for ($i = 0; $i < $count; $i++) {
