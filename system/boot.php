@@ -89,10 +89,14 @@ try {
         $_COOKIE['uid'] = $_GET['uid'];
     }
     $admin = Admin::_info();
-    // An Agent is a reseller-only account.  Keep the restriction on the
+    // Reseller login accounts use the legacy Agent role. Keep the restriction on the
     // server, not merely in the sidebar, so a typed URL cannot expose an
     // administrative controller or another customer's data.
-    if ($admin && $admin['user_type'] === 'Agent' && !in_array($handler, ['reseller', 'dashboard', 'logout', 'login'], true)) {
+    if (
+        $admin && $admin['user_type'] === 'Agent' &&
+        !in_array($handler, ['reseller', 'dashboard', 'logout', 'login'], true) &&
+        !($handler === 'plugin' && ($routes[1] ?? '') === 'reseller_wallets')
+    ) {
         r2(getUrl('reseller'));
     }
     $sys_render = $root_path . File::pathFixer('system/controllers/' . $handler . '.php');
