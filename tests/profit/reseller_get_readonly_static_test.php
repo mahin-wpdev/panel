@@ -11,12 +11,12 @@ $getOnlyRanges = [
     'payment-overview/payment-all' => [149, 167],
     'whatsapp-log' => [170, 183],
     'reseller live-status/traffic/SMS queue view' => [186, 218],
-    'reseller templates GET rendering' => [418, 420],
-    'reseller settings GET rendering' => [443, 455],
-    'reseller wallet GET rendering' => [485, 503],
-    'customer-add form' => [507, 510],
-    'customer list GET rendering' => [668, 675],
-    'admin templates GET rendering' => [812, 814],
+    'reseller templates GET rendering' => [453, 455],
+    'reseller settings GET rendering' => [478, 482],
+    'reseller wallet GET rendering' => [520, 538],
+    'customer-add form' => [542, 545],
+    'customer list GET rendering' => [703, 715],
+    'admin templates GET rendering' => [852, 854],
 ];
 
 $writePatterns = [

@@ -325,6 +325,36 @@ if($action==='whatsapp-log'){
     $ui->display('admin/reseller/whatsapp-log.tpl');return;
 }
 
+if($action==='sms-history'&&$isAdmin){
+    $db=ORM::get_db();$search=trim((string)_req('q'));$status=strtolower(trim((string)_req('status','all')));$source=strtolower(trim((string)_req('source','all')));$resellerFilter=(int)_req('reseller_id',0);
+    $where=[];$params=[];
+    if($status!=='all'&&in_array($status,['sent','success','queued','failed','error','pending','delivered'],true)){$where[]='LOWER(m.status)=?';$params[]=$status;}
+    if($source!=='all'&&in_array($source,['admin','reseller'],true)){$where[]='m.source_type=?';$params[]=$source;}
+    if($resellerFilter>0){$where[]='m.reseller_id=?';$params[]=$resellerFilter;}
+    if($search!==''){$where[]='(m.recipient LIKE ? OR m.message_content LIKE ? OR m.message_type LIKE ? OR m.error_message LIKE ?)';array_push($params,'%'.$search.'%','%'.$search.'%','%'.$search.'%','%'.$search.'%');}
+    $sqlWhere=$where?' WHERE '.implode(' AND ',$where):'';
+    $query=$db->prepare("SELECT m.id,m.message_type,m.recipient,m.message_content,m.status,m.error_message,m.sent_at,m.source_type,m.reseller_id,r.name reseller_name,u.username reseller_username FROM tbl_message_logs m LEFT JOIN tbl_resellers r ON r.id=m.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id".$sqlWhere." ORDER BY m.id DESC LIMIT 500");$query->execute($params);$rows=$query->fetchAll(PDO::FETCH_ASSOC);
+    $summaryQuery=$db->prepare("SELECT COUNT(*) total_count,SUM(LOWER(status) IN ('sent','success','delivered')) sent_count,SUM(LOWER(status) IN ('failed','error')) failed_count,SUM(LOWER(status) IN ('queued','pending')) pending_count FROM tbl_message_logs m".$sqlWhere);$summaryQuery->execute($params);$summary=$summaryQuery->fetch(PDO::FETCH_ASSOC)?:[];
+    $ui->assign('sms_admin_rows',$rows);$ui->assign('sms_admin_summary',$summary);$ui->assign('sms_admin_search',$search);$ui->assign('sms_admin_status',$status);$ui->assign('sms_admin_source',$source);$ui->assign('sms_admin_reseller',$resellerFilter);$ui->assign('sms_admin_resellers',ORM::for_table('tbl_resellers')->order_by_asc('name')->find_array());
+    $ui->display('admin/reseller/sms-history-admin.tpl');return;
+}
+
+if($action==='customer-admin-view'){
+    if(!$isAdmin){http_response_code(403);r2(getUrl('reseller/ownership'),'e','Only Admin and SuperAdmin may view all-customer details.');}
+    $customerId=(int)($routes[2]??0);$selected=ORM::for_table('tbl_customers')->find_one($customerId);
+    if(!$selected)r2(getUrl('reseller/ownership'),'e','Customer was not found.');
+    $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$customerId)->where('status','on')->order_by_desc('id')->find_one();
+    $liveSnapshot=reseller_customer_session_snapshots([$selected],$active?[$customerId=>$active->as_array()]:[])[$customerId]??['status'=>'Unknown','ip_address'=>'','mac_address'=>''];
+    $reseller=$selected['reseller_id']?ORM::for_table('tbl_resellers')->find_one((int)$selected['reseller_id']):null;
+    $onu=ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','olt.name')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where('o.customer_id',$customerId)->find_one();
+    $db=ORM::get_db();$summaryQuery=$db->prepare("SELECT COUNT(*) recharge_count,COALESCE(SUM(CAST(price AS DECIMAL(15,2))),0) lifetime_recharge_total FROM tbl_transactions WHERE user_id=? AND type IN ('Hotspot','PPPOE')");$summaryQuery->execute([$customerId]);$summary=$summaryQuery->fetch(PDO::FETCH_ASSOC)?:['recharge_count'=>0,'lifetime_recharge_total'=>0];
+    $transactions=ORM::for_table('tbl_transactions')->where('user_id',$customerId)->where_in('type',['Hotspot','PPPOE'])->order_by_desc('id')->limit(50)->find_array();
+    $walletLedger=[];if((int)$selected['reseller_id']>0){$q=$db->prepare('SELECT created_at,operation,amount,customer_balance_before,customer_balance_after,note FROM tbl_reseller_customer_wallet_ledger WHERE customer_id=? ORDER BY id DESC LIMIT 50');$q->execute([$customerId]);$walletLedger=$q->fetchAll(PDO::FETCH_ASSOC);}
+    $expiryWarning='none';$expiryDaysRemaining=null;if($active){$expiryTimestamp=strtotime(trim((string)$active['expiration'].' '.(string)($active['time']??'00:00:00')));if($expiryTimestamp!==false){$expiryDaysRemaining=(int)floor(($expiryTimestamp-time())/86400);$expiryWarning=$expiryDaysRemaining<0?'expired':($expiryDaysRemaining<=2?'critical':($expiryDaysRemaining<=7?'soon':'ok'));}}
+    $ui->assign('admin_customer',$selected);$ui->assign('admin_customer_reseller',$reseller);$ui->assign('admin_customer_package',$active);$ui->assign('admin_customer_live',$liveSnapshot);$ui->assign('admin_customer_onu',$onu);$ui->assign('admin_customer_summary',$summary);$ui->assign('admin_customer_transactions',$transactions);$ui->assign('admin_customer_wallet_ledger',$walletLedger);$ui->assign('admin_customer_expiry_warning',$expiryWarning);$ui->assign('admin_customer_expiry_days',$expiryDaysRemaining);
+    $ui->display('admin/reseller/admin-customer-view.tpl');return;
+}
+
 if($isReseller){
     $profile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
     if(!$profile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
@@ -690,6 +720,11 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$selected->id)->where('status','on')->order_by_desc('id')->find_one();
         $liveSnapshot=reseller_customer_session_snapshots([$selected],$active?[(int)$selected['id']=>$active]:[])[(int)$selected['id']]??['status'=>'Unknown','ip_address'=>'','mac_address'=>''];
         $onu=ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','olt.name')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where('o.customer_id',$selected->id)->find_one();$transactions=ORM::for_table('tbl_transactions')->where('user_id',$selected->id)->where('owner_reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_many();
+        $customerDb=ORM::get_db();$summaryQuery=$customerDb->prepare("SELECT COUNT(*) recharge_count,COALESCE(SUM(CAST(price AS DECIMAL(15,2))),0) lifetime_recharge_total FROM tbl_transactions WHERE user_id=? AND owner_reseller_id=? AND type IN ('Hotspot','PPPOE')");$summaryQuery->execute([(int)$selected['id'],(int)$profile['id']]);$customerRechargeSummary=$summaryQuery->fetch(PDO::FETCH_ASSOC)?:['recharge_count'=>0,'lifetime_recharge_total'=>0];
+        $lastRechargeQuery=$customerDb->prepare("SELECT recharged_on,recharged_time,price,method,plan_name FROM tbl_transactions WHERE user_id=? AND owner_reseller_id=? AND type IN ('Hotspot','PPPOE') ORDER BY id DESC LIMIT 1");$lastRechargeQuery->execute([(int)$selected['id'],(int)$profile['id']]);$lastCustomerTransaction=$lastRechargeQuery->fetch(PDO::FETCH_ASSOC)?:null;
+        $walletLedgerQuery=$customerDb->prepare('SELECT created_at,operation,amount,customer_balance_before,customer_balance_after,note FROM tbl_reseller_customer_wallet_ledger WHERE reseller_id=? AND customer_id=? ORDER BY id DESC LIMIT 50');$walletLedgerQuery->execute([(int)$profile['id'],(int)$selected['id']]);$customerWalletLedger=$walletLedgerQuery->fetchAll(PDO::FETCH_ASSOC);
+        $expiryWarning='none';$expiryDaysRemaining=null;if($active){$expiryTimestamp=strtotime(trim((string)$active['expiration'].' '.(string)($active['time']??'00:00:00')));if($expiryTimestamp!==false){$expiryDaysRemaining=(int)floor(($expiryTimestamp-time())/86400);$expiryWarning=$expiryDaysRemaining<0?'expired':($expiryDaysRemaining<=2?'critical':($expiryDaysRemaining<=7?'soon':'ok'));}}
+        $ui->assign('customer_recharge_summary',$customerRechargeSummary);$ui->assign('last_customer_transaction',$lastCustomerTransaction);$ui->assign('customer_wallet_ledger',$customerWalletLedger);$ui->assign('expiry_warning',$expiryWarning);$ui->assign('expiry_days_remaining',$expiryDaysRemaining);
         $ui->assign('is_reseller_view',true);$ui->assign('reseller_screen','customer-view');$ui->assign('profile',$profile);$ui->assign('selected_customer',$selected);$ui->assign('customer_package',$active);$ui->assign('customer_live_snapshot',$liveSnapshot);$ui->assign('customer_onu',$onu);$ui->assign('customer_transactions',$transactions);$assignedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','p.routers','p.validity','p.validity_unit','rp.customer_price','rp.allow_package_change','rp.expiry_policy')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_array();$ui->assign('reseller_packages',$assignedPackages);$ui->assign('allow_customer_wallet_transfer',ResellerSettings::effective((int)$profile['id'],'send_money'));$ui->assign('recharge_operation_key',bin2hex(random_bytes(16)));$ui->assign('wallet_operation_key',bin2hex(random_bytes(16)));$ui->assign('expiry_operation_key',bin2hex(random_bytes(16)));$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/dashboard.tpl');return;
     }
     if($action==='invoice'){

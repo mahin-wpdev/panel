@@ -210,11 +210,12 @@
                         </li>
                         <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'ownership'}active{/if}"><a href="{Text::url('reseller/ownership')}"><i class="fa fa-users"></i><span>Customer Management</span></a></li>
                         <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'packages'}active{/if}"><a href="{Text::url('reseller/packages')}"><i class="fa fa-cubes"></i><span>Package Management</span></a></li>
-                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['templates','queue-monitor'])}active{/if}">
+                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['templates','queue-monitor','sms-history'])}active{/if}">
                             <a href="#"><i class="fa fa-comments"></i><span>SMS Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
                                 <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-file-text-o"></i> Message Templates</a></li>
                                 <li><a href="{Text::url('reseller/queue-monitor')}"><i class="fa fa-tasks"></i> Queue Monitor</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'sms-history'}active{/if}"><a href="{Text::url('reseller/sms-history')}"><i class="fa fa-history"></i> SMS History</a></li>
                             </ul>
                         </li>
                         <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'security-management'}active{/if}"><a href="{Text::url('reseller/security-management')}"><i class="fa fa-shield"></i><span>Security Management</span></a></li>
@@ -441,12 +442,12 @@
                                 <li class="treeview {if $_routes[1] eq 'reseller-permissions' || $_routes[1] eq 'sms-gateway' || $_routes[0] eq 'reseller'}active{/if}">
                                     <a href="#"><i class="fa fa-handshake-o"></i> Reseller Settings <i class="fa fa-angle-left pull-right"></i></a>
                                     <ul class="treeview-menu">
-                                        <li class="{if $_routes[1] eq 'reseller-permissions'}active{/if}"><a href="{Text::url('settings/reseller-permissions')}"><i class="fa fa-sliders"></i> Global Permissions &amp; Defaults</a></li>
+                                        <li class="{if $_routes[1] eq 'reseller-permissions'}active{/if}"><a href="{Text::url('settings/reseller-permissions')}"><i class="fa fa-sliders"></i> Global Reseller Settings</a></li>
                                         <li class="{if $_routes[1] eq 'sms-gateway'}active{/if}"><a href="{Text::url('settings/sms-gateway')}"><i class="fa fa-mobile"></i> Android SMS Gateway</a></li>
                                         <li><a href="{Text::url('reseller/security-management')}"><i class="fa fa-shield"></i> Reseller Security</a></li>
                                         <li><a href="{Text::url('reseller/wallets')}#commission-settings"><i class="fa fa-percent"></i> Commission Defaults</a></li>
                                         <li><a href="{Text::url('reseller/wallets')}#payment-defaults"><i class="fa fa-credit-card"></i> Payment Defaults</a></li>
-                                        <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i> Notification Templates</a></li>
+                                        <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i> Notification Defaults</a></li>
                                         <li class="{if $_routes[1] eq 'activity'}active{/if}"><a href="{Text::url('reseller/activity')}"><i class="fa fa-history"></i> Activity Log</a></li>
                                     </ul>
                                 </li>
