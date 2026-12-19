@@ -238,10 +238,15 @@ if($action==='audit'){
     $sql='SELECT a.*,r.name reseller_name,u.username reseller_username FROM tbl_reseller_audit_trail a LEFT JOIN tbl_resellers r ON r.id=a.reseller_id LEFT JOIN tbl_users u ON u.id=r.user_id'.($where?' WHERE '.implode(' AND ',$where):'').' ORDER BY a.id DESC LIMIT 500';$q=ORM::get_db()->prepare($sql);$q->execute($params);$auditRows=$q->fetchAll(PDO::FETCH_ASSOC);
     $ui->assign('audit_rows',$auditRows);$ui->assign('audit_filters',$filters);$ui->assign('audit_resellers',ORM::for_table('tbl_resellers')->order_by_asc('name')->find_array());$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/reseller/audit.tpl');return;
 }
-if(in_array($action,['payment-review','payment-approve','payment-reject','payment-reverse'],true)){
+if(in_array($action,['payment-review','payment-approve','payment-reject','payment-reverse','payment-reconcile'],true)){
+    require_once __DIR__.'/../autoload/AdminPaymentManagement.php';
+    if($action==='payment-reconcile'){
+        if(!$isAdmin||$_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_receipt_reconcile')!=='1')r2(getUrl('reseller/payment-review'),'e','Admin confirmation is required for SMS receipt reconciliation.');
+        try{$result=AdminPaymentManagement::reconcileSmsReceipt((int)_post('source_id'),(string)_post('receipt_outcome'),(string)_post('reason'),(int)$admin['id']);_log('Admin SMS receipt reconciliation #'.(int)_post('source_id').' => '.(string)_post('receipt_outcome'));r2(getUrl('reseller/payment-review'),'s',$result['message']);}
+        catch(Throwable $e){r2(getUrl('reseller/payment-review'),'e',$e->getMessage());}
+    }
     if(in_array($action,['payment-approve','payment-reject','payment-reverse'],true)&&!ResellerAudit::schemaReady())r2(getUrl('reseller/payment-review'),'e','Reseller audit migration is required before processing payments.');
     if(!$isAdmin)_alert('Unified Admin Payment Management is restricted to Admin and SuperAdmin.','danger','dashboard');
-    require_once __DIR__.'/../autoload/AdminPaymentManagement.php';
     if($action==='payment-approve'){
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_payment_action')!=='1')r2(getUrl('reseller/payment-review'),'e','Invalid request or missing Admin confirmation.');
         try{$sourceType=(string)_post('source_type');$sourceId=(int)_post('source_id');$beforePayment=ResellerAudit::paymentSnapshot($sourceType,$sourceId);$result=AdminPaymentManagement::approve($sourceType,$sourceId,[

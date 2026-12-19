@@ -328,5 +328,15 @@
         "CREATE TRIGGER trg_reseller_audit_no_update BEFORE UPDATE ON tbl_reseller_audit_trail FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Reseller audit history is append-only'",
         "DROP TRIGGER IF EXISTS trg_reseller_audit_no_delete",
         "CREATE TRIGGER trg_reseller_audit_no_delete BEFORE DELETE ON tbl_reseller_audit_trail FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Reseller audit history is append-only'"
+    ],
+    "2026.12.19.10": [
+        "ALTER TABLE tbl_reseller_activity_logs ADD COLUMN IF NOT EXISTS user_id INT UNSIGNED NULL AFTER reseller_id",
+        "ALTER TABLE tbl_mobile_payment_receipts ADD COLUMN IF NOT EXISTS gateway_key VARCHAR(32) NULL AFTER payment_method",
+        "UPDATE tbl_mobile_payment_receipts SET gateway_key=CASE WHEN LOWER(payment_method) LIKE '%bkash%' OR LOWER(payment_method) LIKE '%b-kash%' THEN 'bkash' WHEN LOWER(payment_method) LIKE '%nagad%' THEN 'nagad' WHEN LOWER(payment_method) LIKE '%rocket%' OR LOWER(payment_method) LIKE '%dbbl%' THEN 'rocket' ELSE LOWER(payment_method) END WHERE gateway_key IS NULL OR gateway_key=''",
+        "ALTER TABLE tbl_mobile_payment_receipts MODIFY gateway_key VARCHAR(32) NOT NULL",
+        "ALTER TABLE tbl_mobile_payment_receipts ADD UNIQUE KEY IF NOT EXISTS uq_mobile_payment_receipt_gateway_trxid(gateway_key,transaction_id)",
+        "ALTER TABLE tbl_mobile_payment_receipts MODIFY status ENUM('processing','review','credited','failed') NOT NULL DEFAULT 'processing'",
+        "UPDATE tbl_mobile_payment_receipts SET status='review',outcome_message='Legacy failed receipt requires Admin reconciliation before retry' WHERE status='failed'",
+        "ALTER TABLE tbl_sms_gateway_inbox MODIFY payment_status ENUM('pending','unverified','processing','review','credited','failed','duplicate') NOT NULL DEFAULT 'pending'"
     ]
 }
