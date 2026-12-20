@@ -406,7 +406,27 @@ switch ($action) {
                     $ui->assign('activation', $activation);
                     break;
             }
-            $ui->assign('packages', User::_billing($customer['id']));
+            $customerPackages = User::_billing($customer['id']);
+            $now = new DateTimeImmutable('now');
+            foreach ($customerPackages as $customerPackage) {
+                $expiryValue = trim((string) $customerPackage['expiration']);
+                $expiryTime = trim((string) ($customerPackage['time'] ?? ''));
+                $expiryAt = null;
+                if ($expiryValue !== '' && $expiryValue !== '0000-00-00') {
+                    $timePart = preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $expiryTime) ? $expiryTime : '23:59:59';
+                    if (strlen($timePart) === 5) {
+                        $timePart .= ':00';
+                    }
+                    $parsedExpiry = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', substr($expiryValue, 0, 10) . ' ' . $timePart);
+                    if ($parsedExpiry instanceof DateTimeImmutable) {
+                        $expiryAt = $parsedExpiry;
+                    }
+                }
+                $isExpired = $expiryAt instanceof DateTimeImmutable && $expiryAt < $now;
+                $planEnabled = strtolower(trim((string) $customerPackage['status'])) === 'on';
+                $customerPackage['service_status'] = $isExpired ? 'Expired' : ($planEnabled ? 'Active' : 'Inactive');
+            }
+            $ui->assign('packages', $customerPackages);
             $ui->assign('customerOnu', ORM::for_table('tbl_onus')->where('customer_id', $customer['id'])->find_one());
             $ui->assign('unassignedOnus', ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','olt.name')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where_null('o.customer_id')->order_by_desc('o.updated_at')->find_many());
             $ui->assign('v', $v);

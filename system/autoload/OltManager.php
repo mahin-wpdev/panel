@@ -74,8 +74,9 @@ class OltManager {
     }
     public static function parseCdataOnlineOnus($output,$ponPort){
         if(preg_match('/(?:bad command|unknown command|invalid command|error:)/i',(string)$output))throw new Exception('C-DATA OLT rejected the ONU inventory command');
-        preg_match_all('/^\s*onu-(\d+)\s+((?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2})\s+(\S+)\s+(\d+)\s+(\d+(?:\.\d+)?)\s*m?\s*$/mi',(string)$output,$matches,PREG_SET_ORDER);
-        if(!$matches && stripos((string)$output,'onuId')===false && stripos((string)$output,'no online')===false && !preg_match('/total\s*:\s*0/i',(string)$output)){
+        // C-DATA FD1104SN prints PON ONU MAC TYPE CTC DIST SOFTWARE. Keep older output compatible.
+        preg_match_all('/^\s*(?:\d+\s+)?(?:onu-)?(\d+)\s+((?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2})\s+(\S+)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*m?(?:\s+\S+)?\s*$/mi',(string)$output,$matches,PREG_SET_ORDER);
+        if(!$matches && stripos((string)$output,'onuId')===false && stripos((string)$output,'no online')===false && stripos((string)$output,'no ont available')===false && !preg_match('/total\s*:\s*0/i',(string)$output)){
             throw new Exception('C-DATA ONU inventory response was incomplete');
         }
         $rows=[];
@@ -88,8 +89,8 @@ class OltManager {
         $started=date('Y-m-d H:i:s');$log=self::syncLog($olt['id'],$started);$socket=null;
         try{
             $socket=self::cdataConnect($olt);$rows=[];
-            // FD1104SN is a four-PON EPON model. Poll every PON before changing any status.
-            for($port=1;$port<=4;$port++){
+            // This site currently provisions only PON 1; avoid timeouts on unused PONs.
+            for($port=1;$port<=1;$port++){
                 $output=self::cdataCommand($socket,'show olt '.$port.' online-onu',18);
                 $rows=array_merge($rows,self::parseCdataOnlineOnus($output,$port));
             }
@@ -112,8 +113,8 @@ class OltManager {
                 }
                 $found++;
             }
-            // All four PON polls succeeded, so existing unseen ONUs are confirmed offline.
-            $known=ORM::for_table('tbl_onus')->where('olt_id',$olt['id'])->find_many();
+            // Reconcile only ONUs on the successfully polled active PON.
+            $known=ORM::for_table('tbl_onus')->where('olt_id',$olt['id'])->where('pon_port','1')->find_many();
             foreach($known as $onu){
                 $mac=strtoupper(str_replace('-',':',(string)$onu['mac_address']));
                 if(isset($seen[$mac]) || (string)$onu['status']==='OFFLINE')continue;

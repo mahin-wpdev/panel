@@ -953,8 +953,9 @@ if(in_array($action,['wallet-bkash','wallet-nagad','wallet-rocket'],true)){
     $ui->assign('is_reseller_view',false);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->display('admin/reseller/wallet-gateway.tpl');return;
 }
 if($action==='wallets'){
+    if (!$isAdmin) $denyResellerAccess("Only Admin and SuperAdmin may access reseller wallet administration.");
     // Wallet & Commission uses explicit page routes under reseller/wallets/<page>.
-    $walletPage=(string)($routes[2]??'overview');
+    $walletPage=strtolower(trim((string)($routes[2]??'overview')));
     $walletPages=['overview','resellers','topups','transactions','commission-settings','commission-reports','payment-gateways'];
     if(!in_array($walletPage,$walletPages,true))$walletPage='overview';
     $walletPageTitles=['overview'=>'Wallet Overview','resellers'=>'Reseller Wallets','topups'=>'Top-up History','transactions'=>'All Transactions','commission-settings'=>'Commission Settings','commission-reports'=>'Commission Reports','payment-gateways'=>'Payment Gateways'];

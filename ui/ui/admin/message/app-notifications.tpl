@@ -125,6 +125,7 @@ document.addEventListener('DOMContentLoaded', function() {
     var message = document.getElementById('pushMessage');
     var titleCount = document.getElementById('titleCount');
     var messageCount = document.getElementById('messageCount');
+    if (!title || !message || !titleCount || !messageCount) return;
     function updateCounts() {
         titleCount.textContent = title.value.length;
         messageCount.textContent = message.value.length;

@@ -313,3 +313,8 @@ body.dark-mode .content .coupon-code { color: #e2eaf5; background: #22334b; bord
 .content .wallet-commission-page > .panel { display: block; width: 100%; max-width: none; }
 .content .wallet-commission-page .table-responsive { width: 100%; max-width: 100%; }
 .content .wallet-commission-page .table-responsive > .table { width: 100%; min-width: 100%; }
+
+/* Full-height shell: keep the footer at the viewport bottom on short pages. */
+html, body { min-height: 100%; }
+.wrapper { min-height: 100vh; }
+.wrapper > .content-wrapper { min-height: calc(100vh - 106px) !important; }

@@ -30,7 +30,7 @@
                         {/if}
                         <button type="submit" class="btn btn-primary btn-block">{Lang::T('Save')}</button>
                         <br>
-                        <p class="help-block">{Lang::T('Sometimes you need to refresh 3 times until content change')}</p>
+                        <p class="help-block">{Lang::T('Saved page changes are served without browser caching. If an older copy still appears, perform one hard refresh (Ctrl+Shift+R).')}</p>
                         <input type="text" class="form-control" onclick="this.select()" readonly
                             value="{$app_url}/{$PAGES_PATH}/{$PageFile}.html">
                     </div>
@@ -69,13 +69,18 @@
 {literal}
     <script type="text/javascript">
         document.addEventListener("DOMContentLoaded", function() {
-            $('#summernote').summernote();
+            if (!window.jQuery) return;
+            var editor = window.jQuery('#summernote');
+            if (editor.length && typeof editor.summernote === 'function') {
+                editor.summernote({height: 360, dialogsInBody: true});
+            }
         });
 
         function selectTemplate(f) {
-            let children = f.children;
-            $('#template_name').val(children[0].innerHTML)
-            $('#summernote').summernote('code', children[1].innerHTML);
+            if (!window.jQuery) return;
+            var children = f.children;
+            window.jQuery('#template_name').val(children[0].innerHTML);
+            window.jQuery('#summernote').summernote('code', children[1].innerHTML);
             window.scrollTo(0, 0);
         }
     </script>

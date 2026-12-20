@@ -1756,6 +1756,86 @@ body.dark-mode.modern-skin-dark .main-header .navbar .sidebar-toggle:hover {
     color: #ffffff !important;
 }
 
+/* Responsive wallet navigation and safe overflow for dense admin tables. */
+.wallet-section-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px 0 18px;
+    padding: 10px;
+    background: #f4f7fb;
+    border: 1px solid #dce5f0;
+    border-radius: 10px;
+}
+.wallet-section-nav a {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 12px;
+    border: 1px solid #cbd8e8;
+    border-radius: 7px;
+    background: #fff;
+    color: #24466f;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+}
+.wallet-section-nav a:hover,
+.wallet-section-nav a:focus {
+    background: #e8f1ff;
+    border-color: #7aa7e8;
+    color: #174ea6;
+    outline: 0;
+}
+#wallet-overview, #payment-defaults, #wallet-sms-senders, #wallet-management,
+#commission-settings, #commission-reports, #wallet-topups, #wallet-review,
+#wallet-statement { scroll-margin-top: 76px; }
+.table-responsive { -webkit-overflow-scrolling: touch; }
+@media (max-width: 767px) {
+    .content-wrapper, .right-side { overflow-x: hidden; }
+    .content { padding: 10px; }
+    .wallet-section-nav { gap: 6px; padding: 8px; }
+    .wallet-section-nav a { flex: 1 1 calc(50% - 6px); justify-content: center; text-align: center; padding: 9px 6px; }
+    .info-box { min-height: 82px; }
+    .info-box-content { margin-left: 78px; }
+    .box-header .box-title { white-space: normal; line-height: 1.35; }
+    .table-responsive { border: 0; }
+    .table-responsive > .table { min-width: 680px; }
+    .form-inline .form-control { max-width: 100%; }
+}
+@media (min-width: 768px) and (max-width: 1024px) {
+    .content { padding: 12px; }
+    .table-responsive > .table { min-width: 720px; }
+}
+
+
+/* QA fix: align the dark-skin header with the dark sidebar in every viewport. */
+.modern-skin-dark .main-header,
+.modern-skin-dark .main-header .logo,
+.modern-skin-dark .main-header .navbar {
+    background: #111c2e !important;
+    color: #e8eff9 !important;
+    border-color: #26364b !important;
+}
+.modern-skin-dark .main-header .logo { border-right: 1px solid #26364b !important; }
+.modern-skin-dark .main-header .navbar .sidebar-toggle,
+.modern-skin-dark .main-header .navbar .nav > li > a,
+.modern-skin-dark .main-header .navbar .nav > li > a .fa,
+.modern-skin-dark .main-header .navbar .nav > li > a .ion {
+    color: #cbd8e8 !important;
+}
+.modern-skin-dark .main-header .navbar .sidebar-toggle:hover,
+.modern-skin-dark .main-header .navbar .nav > li > a:hover,
+.modern-skin-dark .main-header .navbar .nav > li > a:focus,
+.modern-skin-dark .main-header .navbar .nav > li.open > a {
+    background: #26364b !important;
+    color: #ffffff !important;
+}
+.modern-skin-dark .main-header .navbar .dropdown-menu {
+    background: #17283f !important;
+    color: #e8eff9 !important;
+    border-color: #33445d !important;
+}
+
 /* Admin-only navigation hierarchy: clear section labels and compact SaaS menu rhythm. */
 .main-sidebar .sidebar .sidebar-menu > li.menu-section-heading {
     display: block;
