@@ -18,7 +18,9 @@ if (!function_exists('reseller_wallets')) {
         require_once __DIR__ . '/../autoload/ResellerAccounting.php';
         require_once __DIR__ . '/../autoload/ResellerAudit.php';
 
-        $actor = is_array($admin ?? null) ? $admin : [];
+        // Admin::_info() returns an Idiorm model (ArrayAccess), not a PHP array.
+        // Do not use is_array() here or every authenticated role becomes empty.
+        $actor = $admin ?? null;
         $actorId = (int)($actor['id'] ?? 0);
         $role = (string)($actor['user_type'] ?? '');
         $isAdmin = in_array($role, ['Admin', 'SuperAdmin'], true);

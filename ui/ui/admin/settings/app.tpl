@@ -9,8 +9,8 @@
 <form class="form-horizontal" method="post" role="form" action="{Text::url('')}settings/app-post"
     enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{$csrf_token}">
-    <div class="panel" id="accordion" role="tablist" aria-multiselectable="true">
-        <div class="panel-heading" role="tab" id="General">
+    <div class="panel" id="accordion">
+        <div class="panel-heading" id="General">
             <h3 class="panel-title">
                 <a role="button" data-toggle="collapse" data-parent="#accordion" href="#collapseGeneral"
                     aria-expanded="true" aria-controls="collapseGeneral">
@@ -150,8 +150,8 @@
         </div>
     </div>
 
-    <div class="panel" id="accordion" role="tablist" aria-multiselectable="true">
-        <div class="panel-heading" role="tab" id="LoginPage">
+    <div class="panel" id="accordion">
+        <div class="panel-heading" id="LoginPage">
             <h3 class="panel-title">
                 <a role="button" data-toggle="collapse" data-parent="#accordion" href="#collapseLoginPage"
                     aria-expanded="true" aria-controls="collapseLoginPage">
@@ -255,7 +255,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="Registration">
+        <div class="panel-heading" id="Registration">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseRegistration" aria-expanded="false" aria-controls="collapseRegistration">
@@ -393,7 +393,7 @@
 
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="Security">
+        <div class="panel-heading" id="Security">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseSecurity" aria-expanded="false" aria-controls="collapseSecurity">
@@ -466,7 +466,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="Voucher">
+        <div class="panel-heading" id="Voucher">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseVoucher" aria-expanded="false" aria-controls="collapseVoucher">
@@ -530,7 +530,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="FreeRadius">
+        <div class="panel-heading" id="FreeRadius">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseFreeRadius" aria-expanded="false" aria-controls="collapseFreeRadius">
@@ -561,7 +561,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="ExtendPostpaidExpiration">
+        <div class="panel-heading" id="ExtendPostpaidExpiration">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseExtendPostpaidExpiration" aria-expanded="false"
@@ -605,7 +605,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="CustomerBalanceSystem">
+        <div class="panel-heading" id="CustomerBalanceSystem">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseCustomerBalanceSystem" aria-expanded="false"
@@ -675,7 +675,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="TelegramNotification">
+        <div class="panel-heading" id="TelegramNotification">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseTelegramNotification" aria-expanded="false"
@@ -715,7 +715,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="SMSNotification">
+        <div class="panel-heading" id="SMSNotification">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseSMSNotification" aria-expanded="false" aria-controls="collapseSMSNotification">
@@ -774,7 +774,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="WhatsappNotification">
+        <div class="panel-heading" id="WhatsappNotification">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseWhatsappNotification" aria-expanded="false"
@@ -808,7 +808,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="EmailNotification">
+        <div class="panel-heading" id="EmailNotification">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseEmailNotification" aria-expanded="false" aria-controls="collapseEmailNotification">
@@ -890,7 +890,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="UserNotification">
+        <div class="panel-heading" id="UserNotification">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseUserNotification" aria-expanded="false" aria-controls="collapseUserNotification">
@@ -971,7 +971,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="TawkToChatWidget">
+        <div class="panel-heading" id="TawkToChatWidget">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseTawkToChatWidget" aria-expanded="false" aria-controls="collapseTawkToChatWidget">
@@ -1008,7 +1008,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="APIKey">
+        <div class="panel-heading" id="APIKey">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseAPIKey" aria-expanded="false" aria-controls="collapseAPIKey">
@@ -1035,7 +1035,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="Proxy">
+        <div class="panel-heading" id="Proxy">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion" href="#collapseProxy"
                     aria-expanded="false" aria-controls="collapseProxy">
@@ -1068,7 +1068,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="TaxSystem">
+        <div class="panel-heading" id="TaxSystem">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseTaxSystem" aria-expanded="false" aria-controls="collapseTaxSystem">
@@ -1139,7 +1139,7 @@
     </div>
 
     <div class="panel">
-        <div class="panel-heading" role="tab" id="GithubAuthentication">
+        <div class="panel-heading" id="GithubAuthentication">
             <h4 class="panel-title">
                 <a class="collapsed" role="button" data-toggle="collapse" data-parent="#accordion"
                     href="#collapseAuthentication" aria-expanded="false" aria-controls="collapseAuthentication">

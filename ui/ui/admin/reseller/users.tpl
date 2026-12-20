@@ -97,7 +97,7 @@
 </div>
 {/if}
 {else}
-<div class="row" style="margin-bottom:15px"><div class="col-sm-6"><div class="btn-group"><a class="btn btn-default" href="{Text::url('reseller/resellers')}">All Resellers</a><a class="btn btn-default" href="{Text::url('reseller/resellers')}&amp;status=suspended">Suspended Resellers</a></div></div><div class="col-sm-6 text-right">{if $admin_reseller_registration_enabled}<a class="btn btn-primary" href="{Text::url('reseller/resellers/add')}"><i class="fa fa-plus"></i> Add Reseller</a>{else}<span class="text-muted">Reseller Registration disabled by Admin</span>{/if}</div></div>
+<div class="row" style="margin-bottom:15px"><div class="col-sm-6"><div class="form-group" style="max-width:300px;margin:0"><label for="reseller-status-filter">Reseller Status</label><select id="reseller-status-filter" class="form-control" onchange="window.location.href=this.value"><option value="{Text::url('reseller/resellers')}" {if $reseller_status_filter!='suspended'}selected{/if}>All Resellers</option><option value="{Text::url('reseller/resellers')}&amp;status=suspended" {if $reseller_status_filter=='suspended'}selected{/if}>Suspended Resellers</option></select></div></div><div class="col-sm-6 text-right">{if $admin_reseller_registration_enabled}<a class="btn btn-primary" href="{Text::url('reseller/resellers/add')}"><i class="fa fa-plus"></i> Add Reseller</a>{else}<span class="text-muted">Reseller Registration disabled by Admin</span>{/if}</div></div>
 {if $reseller_status_filter=='suspended'}<div class="alert alert-warning">Showing suspended reseller accounts only.</div>{/if}
 <div class="panel panel-default panel-hovered panel-stacked mb30">
     <div class="panel-heading"><i class="fa fa-users"></i> Existing Resellers</div>

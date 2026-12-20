@@ -228,8 +228,15 @@ $ui->assign('_title',$isReseller?'Reseller Dashboard':'Reseller Management');
 $ui->assign('_system_menu','reseller');
 $ui->assign('_admin',$admin);
 $action=$routes[1] ?? 'list';
+$denyResellerAccess = static function (string $message) use ($ui): void {
+    http_response_code(403);
+    $ui->assign('_title', 'Access denied');
+    $ui->assign('access_denied_message', $message);
+    $ui->display('admin/403.tpl');
+    exit;
+};
 if($action==='audit'){
-    if(!$isAdmin){http_response_code(403);r2(getUrl('reseller'),'e','Only Admin and SuperAdmin may view the reseller audit trail.');}
+    if(!$isAdmin)$denyResellerAccess('Only Admin and SuperAdmin may view the reseller audit trail.');
     if(!ResellerAudit::schemaReady())r2(getUrl('reseller'),'e','Reseller audit migration is required before opening the Audit Dashboard.');
     $filters=['search'=>trim((string)_req('search','')),'action'=>trim((string)_req('event','')),'actor'=>trim((string)_req('actor','')),'reseller_id'=>(int)_req('reseller_id',0),'from'=>trim((string)_req('from','')),'to'=>trim((string)_req('to',''))];
     foreach(['from','to'] as $field)if($filters[$field]!==''){$d=DateTime::createFromFormat('!Y-m-d',$filters[$field]);if(!$d||$d->format('Y-m-d')!==$filters[$field])r2(getUrl('reseller/audit'),'e','Invalid audit date filter.');}
@@ -241,12 +248,13 @@ if($action==='audit'){
 if(in_array($action,['payment-review','payment-approve','payment-reject','payment-reverse','payment-reconcile'],true)){
     require_once __DIR__.'/../autoload/AdminPaymentManagement.php';
     if($action==='payment-reconcile'){
-        if(!$isAdmin||$_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_receipt_reconcile')!=='1')r2(getUrl('reseller/payment-review'),'e','Admin confirmation is required for SMS receipt reconciliation.');
+        if(!$isAdmin)$denyResellerAccess('Only Admin and SuperAdmin may reconcile SMS payment receipts.');
+        if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_receipt_reconcile')!=='1')r2(getUrl('reseller/payment-review'),'e','Admin confirmation is required for SMS receipt reconciliation.');
         try{$result=AdminPaymentManagement::reconcileSmsReceipt((int)_post('source_id'),(string)_post('receipt_outcome'),(string)_post('reason'),(int)$admin['id']);_log('Admin SMS receipt reconciliation #'.(int)_post('source_id').' => '.(string)_post('receipt_outcome'));r2(getUrl('reseller/payment-review'),'s',$result['message']);}
         catch(Throwable $e){r2(getUrl('reseller/payment-review'),'e',$e->getMessage());}
     }
     if(in_array($action,['payment-approve','payment-reject','payment-reverse'],true)&&!ResellerAudit::schemaReady())r2(getUrl('reseller/payment-review'),'e','Reseller audit migration is required before processing payments.');
-    if(!$isAdmin)_alert('Unified Admin Payment Management is restricted to Admin and SuperAdmin.','danger','dashboard');
+    if(!$isAdmin)$denyResellerAccess('Unified Admin Payment Management is restricted to Admin and SuperAdmin.');
     if($action==='payment-approve'){
         if($_SERVER['REQUEST_METHOD']!=='POST'||!Csrf::check(_post('csrf_token'))||(string)_post('confirm_payment_action')!=='1')r2(getUrl('reseller/payment-review'),'e','Invalid request or missing Admin confirmation.');
         try{$sourceType=(string)_post('source_type');$sourceId=(int)_post('source_id');$beforePayment=ResellerAudit::paymentSnapshot($sourceType,$sourceId);$result=AdminPaymentManagement::approve($sourceType,$sourceId,[
@@ -279,10 +287,10 @@ if(in_array($action,['payment-review','payment-approve','payment-reject','paymen
 }
 
 if(in_array($action,['payment-overview','payment-all'],true)){
-    if(!$isAdmin && !$isReseller)_alert('You do not have permission to view payments.','danger','dashboard');
+    if(!$isAdmin && !$isReseller)$denyResellerAccess('You do not have permission to view payments.');
     require_once __DIR__.'/../autoload/PaymentDashboard.php';
     $paymentProfile=$isReseller?ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one():null;
-    if($isReseller && !$paymentProfile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
+    if($isReseller && !$paymentProfile)$denyResellerAccess('Your reseller profile is not active. Please contact an administrator.');
     $paymentScope=$isAdmin?null:(int)$paymentProfile['id'];
     $paymentFilter=(string)($_GET['gateway']??'');
     $ui->assign('is_reseller_view',$isReseller);
@@ -296,7 +304,7 @@ if(in_array($action,['payment-overview','payment-all'],true)){
 }
 
 if($action==='security-management'){
-    if(!$isAdmin){http_response_code(403);r2(getUrl('reseller'),'e','Only Admin and SuperAdmin may manage reseller security.');}
+    if(!$isAdmin)$denyResellerAccess('Only Admin and SuperAdmin may manage reseller security.');
     $securityReady=ResellerSecurity::schemaReady();
     $securityRows=[];
     if($securityReady){
@@ -310,9 +318,9 @@ if($action==='security-management'){
 }
 
 if($action==='whatsapp-log'){
-    if(!$isReseller)_alert('This log is available to resellers. Admins use Logs > Message Log.','danger','dashboard');
+    if(!$isReseller)$denyResellerAccess('This log is available to resellers. Admins use Logs > Message Log.');
     $waProfile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
-    if(!$waProfile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
+    if(!$waProfile)$denyResellerAccess('Your reseller profile is not active. Please contact an administrator.');
     $waRows=ORM::for_table('tbl_message_logs')
         ->where('source_type','reseller')
         ->where('reseller_id',(int)$waProfile['id'])
@@ -340,7 +348,7 @@ if($action==='sms-history'&&$isAdmin){
 }
 
 if($action==='customer-admin-view'){
-    if(!$isAdmin){http_response_code(403);r2(getUrl('reseller/ownership'),'e','Only Admin and SuperAdmin may view all-customer details.');}
+    if(!$isAdmin)$denyResellerAccess('Only Admin and SuperAdmin may view all-customer details.');
     $customerId=(int)($routes[2]??0);$selected=ORM::for_table('tbl_customers')->find_one($customerId);
     if(!$selected)r2(getUrl('reseller/ownership'),'e','Customer was not found.');
     $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$customerId)->where('status','on')->order_by_desc('id')->find_one();
@@ -357,7 +365,7 @@ if($action==='customer-admin-view'){
 
 if($isReseller){
     $profile=ORM::for_table('tbl_resellers')->where('user_id',$admin['id'])->where('status','active')->find_one();
-    if(!$profile)_alert('Your reseller profile is not active. Please contact an administrator.','danger','dashboard');
+    if(!$profile)$denyResellerAccess('Your reseller profile is not active. Please contact an administrator.');
     // Preserve the legacy suffix in this request only; GET must never write profile data.
     if(trim((string)$profile['customer_prefix'])==='' && trim((string)$profile['reseller_code'])!==''){
         $profile->customer_prefix=preg_replace('/[^a-z0-9_-]/i','',strtolower($profile['reseller_code']));
@@ -603,7 +611,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         $username=$base.'.'.$prefix;$fullname=trim(_post('fullname'));$password=trim(_post('password'));
         $msg='';if(!preg_match('/^[a-z0-9][a-z0-9_-]{1,40}$/',$base))$msg.='Username must use 2-41 letters, numbers, underscore or hyphen.<br>';
         if(Validator::Length($fullname,36,1)===false)$msg.='Full name should be between 2 and 35 characters.<br>';
-        if(!Validator::Length($password,36,2))$msg.='Password should be between 3 and 35 characters.<br>';
+        if(strlen($password)<12||strlen($password)>35)$msg.='Password should be between 12 and 35 characters.<br>';
         if(ORM::for_table('tbl_customers')->where('username',$username)->find_one()||ORM::for_table('tbl_customers')->where('pppoe_username',$username)->find_one())$msg.='This reseller username already exists.<br>';
         if($msg!=='')r2(getUrl('reseller/customer-add'),'e',$msg);
         $customer=ORM::for_table('tbl_customers')->create();$customer->username=$username;$customer->pppoe_username=$username;$customer->password=$password;$customer->portal_password_hash=Password::customerHash($password);$customer->pppoe_password=$password;
@@ -773,10 +781,10 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
     $ui->assign('month_sales',$sales);$ui->assign('profit_share',round($legacyEarned-$settled,2));$ui->assign('today_profit',$today);$ui->assign('month_profit',$month);$ui->assign('lifetime_profit',$earned);$ui->assign('total_settled',$settled);$ui->assign('recent_earnings',$earnings);$ui->assign('settlements',$settlements);
     $ui->display('admin/reseller/dashboard.tpl');return;
 }
-if(!$isAdmin)_alert('You do not have permission to access reseller management.','danger','dashboard');
+if(!$isAdmin)$denyResellerAccess('You do not have permission to access reseller management.');
 
 if ($action === 'settings-overrides') {
-    if (!$isAdmin) _alert('Only Admin or SuperAdmin can manage reseller permissions.', 'danger', 'dashboard');
+    if (!$isAdmin) $denyResellerAccess('Only Admin or SuperAdmin can manage reseller permissions.');
     if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) r2(getUrl('reseller/resellers'), 'e', 'Invalid or expired request token.');
     $resellerId = (int)_post('reseller_id');
     $overrideProfile = ORM::for_table('tbl_resellers')->find_one($resellerId);
@@ -945,8 +953,17 @@ if(in_array($action,['wallet-bkash','wallet-nagad','wallet-rocket'],true)){
     $ui->assign('is_reseller_view',false);$ui->assign('gateway_title',$page['title']);$ui->assign('gateway_keys',$keys);$ui->assign('gateway_labels',ResellerWallet::gateways());$ui->assign('gateway_stats',$stats);$ui->assign('gateway_receivers',$receivers);$ui->assign('gateway_payments',$payments);$ui->assign('gateway_topups',$topups);$ui->display('admin/reseller/wallet-gateway.tpl');return;
 }
 if($action==='wallets'){
+    // Wallet & Commission uses explicit page routes under reseller/wallets/<page>.
+    $walletPage=(string)($routes[2]??'overview');
+    $walletPages=['overview','resellers','topups','transactions','commission-settings','commission-reports','payment-gateways'];
+    if(!in_array($walletPage,$walletPages,true))$walletPage='overview';
+    $walletPageTitles=['overview'=>'Wallet Overview','resellers'=>'Reseller Wallets','topups'=>'Top-up History','transactions'=>'All Transactions','commission-settings'=>'Commission Settings','commission-reports'=>'Commission Reports','payment-gateways'=>'Payment Gateways'];
+    $ui->assign('_title',$walletPageTitles[$walletPage].' - Wallet & Commission');
+    $ui->assign('wallet_page',$walletPage);$ui->assign('wallet_page_title',$walletPageTitles[$walletPage]);
     $walletRows=ORM::for_table('tbl_reseller_wallets')->raw_query("SELECT w.*,r.name,r.topup_bonus_percent,r.status reseller_status,u.username FROM tbl_reseller_wallets w JOIN tbl_resellers r ON r.id=w.reseller_id JOIN tbl_users u ON u.id=r.user_id ORDER BY r.name")->find_array();
-    $walletOperationKeys=[];foreach($walletRows as $walletRow)$walletOperationKeys[(int)$walletRow['reseller_id']]=bin2hex(random_bytes(16));
+    $walletOperationKeys=[];$walletBalanceTotal=0.0;$walletReservedTotal=0.0;foreach($walletRows as $walletRow){$walletOperationKeys[(int)$walletRow['reseller_id']]=bin2hex(random_bytes(16));$walletBalanceTotal+=(float)$walletRow['balance'];$walletReservedTotal+=(float)$walletRow['reserved_balance'];}
+    $ui->assign('wallet_reseller_count',count($walletRows));$ui->assign('wallet_balance_total',$walletBalanceTotal);$ui->assign('wallet_reserved_total',$walletReservedTotal);
+    $ui->assign('wallet_overview',['wallet_count'=>count($walletRows),'total_balance'=>$walletBalanceTotal,'reserved_balance'=>$walletReservedTotal]);
     $statementFrom=(string)_req('from',date('Y-m-01'));$statementTo=(string)_req('to',date('Y-m-d'));$statementReseller=(int)_req('reseller_id',0);
     foreach(['from'=>$statementFrom,'to'=>$statementTo] as $field=>$dateValue){$parsed=DateTime::createFromFormat('!Y-m-d',$dateValue);if(!$parsed||$parsed->format('Y-m-d')!==$dateValue)r2(getUrl('reseller/wallets'),'e','Invalid financial statement date range.');}
     if($statementFrom>$statementTo)r2(getUrl('reseller/wallets'),'e','Statement start date must not be after end date.');
@@ -992,7 +1009,7 @@ if($action==='wallets'){
 
 
 if($action==='profile'){
-    if(!$isAdmin){http_response_code(403);_alert('Only Admin can view reseller profiles.','danger','dashboard');}
+    if(!$isAdmin)$denyResellerAccess('Only Admin can view reseller profiles.');
     $resellerId=(int)($routes[2]??0);if($resellerId<1)r2(getUrl('reseller/resellers'),'e','Choose a valid reseller.');
     $db=ORM::get_db();$q=$db->prepare("SELECT r.*,u.username,u.fullname,u.phone account_phone,u.email account_email,u.city,u.subdistrict,u.ward,u.status user_status,u.creationdate,u.last_login,u.id user_id,(SELECT COUNT(*) FROM tbl_customers c WHERE c.reseller_id=r.id) total_customers FROM tbl_resellers r INNER JOIN tbl_users u ON u.id=r.user_id WHERE r.id=? AND u.user_type='Agent'");$q->execute([$resellerId]);$profile=$q->fetch(PDO::FETCH_ASSOC);
     if(!$profile)r2(getUrl('reseller/resellers'),'e','Reseller profile was not found.');
@@ -1047,7 +1064,7 @@ if($action==='customers'){
 }
 
 if($action==='packages' && $_SERVER['REQUEST_METHOD']!=='POST'){
-    if(!$isAdmin)_alert('Only Admin and SuperAdmin can manage reseller package access and pricing.','danger','dashboard');
+    if(!$isAdmin)$denyResellerAccess('Only Admin and SuperAdmin can manage reseller package access and pricing.');
     $selectedResellerId=(int)_req('reseller_id',0);
     $selectedReseller=$selectedResellerId?ORM::for_table('tbl_resellers')->find_one($selectedResellerId):null;
     $packageRows=[];
@@ -1065,7 +1082,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token')))r2(getUrl('reseller'),'e','Invalid or expired request token');
     if(in_array($action,['profile-password-reset','profile-revoke-sessions','profile-archive','profile-security-update'],true)){
         if(!ResellerAudit::schemaReady())r2(getUrl('reseller/resellers'),'e','Reseller audit migration is required before administering reseller accounts.');
-        if(!$isAdmin){http_response_code(403);r2(getUrl('reseller/resellers'),'e','Only Admin can administer reseller accounts.');}
+        if(!$isAdmin)$denyResellerAccess('Only Admin can administer reseller accounts.');
         $targetId=(int)_post('reseller_id');if($targetId<1)r2(getUrl('reseller/resellers'),'e','Invalid reseller account.');$db=ORM::get_db();
         try{$db->beginTransaction();$lock=$db->prepare("SELECT r.id,r.user_id,r.status,u.username,u.user_type,u.status user_status FROM tbl_resellers r INNER JOIN tbl_users u ON u.id=r.user_id WHERE r.id=? FOR UPDATE");$lock->execute([$targetId]);$target=$lock->fetch(PDO::FETCH_ASSOC);
             if(!$target||$target['user_type']!=='Agent')throw new RuntimeException('Only a linked Agent reseller account can be administered.');
@@ -1321,7 +1338,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     }
     if($action==='packages'){
         if(!ResellerAudit::schemaReady())r2(getUrl('reseller/packages'),'e','Reseller audit migration is required before changing package assignments.');
-        if(!$isAdmin)_alert('Only Admin and SuperAdmin can manage reseller package access and pricing.','danger','dashboard');
+        if(!$isAdmin)$denyResellerAccess('Only Admin and SuperAdmin can manage reseller package access and pricing.');
         try{
             $resellerId=(int)_post('reseller_id');$beforePackages=ResellerAudit::packageSnapshot($resellerId);
             $changed=ResellerPackageManager::saveAdminAssignments($resellerId,(array)($_POST['package_settings']??[]),(int)$admin['id']);

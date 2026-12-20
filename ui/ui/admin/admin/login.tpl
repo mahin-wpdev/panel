@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{Lang::T('Login')} - {$_c['CompanyName']}</title>
     <link rel="shortcut icon" href="{$app_url}/ui/ui/images/logo.png" type="image/x-icon" />
 
@@ -48,11 +48,13 @@
             <form action="{Text::url('admin/post')}" method="post">
                 <input type="hidden" name="csrf_token" value="{$csrf_token}">
                 <div class="form-group has-feedback">
-                    <input type="text" required class="form-control" name="username" placeholder="{Lang::T('Username')}">
+                    <label class="sr-only" for="admin-login-username">{Lang::T('Username')}</label>
+                    <input id="admin-login-username" type="text" required class="form-control" name="username" autocomplete="username" placeholder="{Lang::T('Username')}">
                     <span class="glyphicon glyphicon-user form-control-feedback"></span>
                 </div>
                 <div class="form-group has-feedback">
-                    <input type="password" required class="form-control" name="password" placeholder="{Lang::T('Password')}">
+                    <label class="sr-only" for="admin-login-password">{Lang::T('Password')}</label>
+                    <input id="admin-login-password" type="password" required class="form-control" name="password" autocomplete="current-password" placeholder="{Lang::T('Password')}">
                     <span class="glyphicon glyphicon-lock form-control-feedback"></span>
                 </div>
                 <button type="submit" class="btn btn-primary btn-block btn-flat">{Lang::T('Login')}</button>

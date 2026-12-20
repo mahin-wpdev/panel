@@ -40,21 +40,17 @@
 </form>
 
 <div>
-    <!-- Nav tabs -->
-    <ul class="nav nav-tabs" role="tablist">
-        <li role="presentation" class="active"><a href="#plugin" aria-controls="plugin" role="tab"
-                data-toggle="tab">{Lang::T('Plugin')}</a></li>
-        <li role="presentation"><a href="#pg" aria-controls="pg" role="tab"
-                data-toggle="tab">{Lang::T('Payment Gateway')}</a>
-        </li>
-        <li role="presentation"><a href="#device" aria-controls="device" role="tab"
-                data-toggle="tab">{Lang::T('Devices')}</a>
-        </li>
-    </ul>
-    <br>
-    <!-- Tab panes -->
-    <div class="tab-content">
-        <div role="tabpanel" class="tab-pane active" id="plugin">
+    <div class="form-group" style="max-width:320px;margin:12px 0;">
+        <label for="plugin-manager-category">{Lang::T('Category')}</label>
+        <select id="plugin-manager-category" class="form-control" onchange="showPluginManagerCategory(this.value)">
+            <option value="plugin">{Lang::T('Plugin')}</option>
+            <option value="pg">{Lang::T('Payment Gateway')}</option>
+            <option value="device">{Lang::T('Devices')}</option>
+        </select>
+    </div>
+    <!-- Category panels remain independently selectable without horizontal tabs. -->
+    <div class="plugin-category-panels">
+        <div class="plugin-category-panel active" id="plugin" style="display:block;">
             <div class="row">
                 {foreach $plugins as $plugin}
                     <div class="col-md-4">
@@ -93,7 +89,7 @@
                 {/foreach}
             </div>
         </div>
-        <div role="tabpanel" class="tab-pane" id="pg">
+        <div class="plugin-category-panel" id="pg" style="display:none;">
             <div class="row">
                 {foreach $pgs as $pg}
                     <div class="col-md-4">
@@ -128,7 +124,7 @@
                 {/foreach}
             </div>
         </div>
-        <div role="tabpanel" class="tab-pane" id="device">
+        <div class="plugin-category-panel" id="device" style="display:none;">
             <div class="row">
                 {foreach $dvcs as $dvc}
                     <div class="col-md-4">
@@ -166,4 +162,18 @@
     </div>
 
 </div>
+<script>
+{literal}
+function showPluginManagerCategory(category) {
+    ['plugin', 'pg', 'device'].forEach(function (id) {
+        var panel = document.getElementById(id);
+        if (panel) {
+            var active = id === category;
+            panel.style.display = active ? 'block' : 'none';
+            panel.classList.toggle('active', active);
+        }
+    });
+}
+{/literal}
+</script>
 {include file="sections/footer.tpl"}

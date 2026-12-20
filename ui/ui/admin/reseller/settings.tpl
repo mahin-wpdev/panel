@@ -16,9 +16,9 @@
  <div class="col-md-5">
   <div class="box box-info" id="notification-templates"><div class="box-header"><h3 class="box-title"><i class="fa fa-comments"></i> Notification Templates</h3></div><div class="box-body"><p>SMS এবং WhatsApp message template নিজের মতো করে সেট করুন। Admin-এর default template-এর বদলে আপনার customer-দের জন্য আপনার template ব্যবহার হবে।</p><a class="btn btn-info btn-block" href="{Text::url('reseller/templates')}">Manage Custom SMS &amp; WhatsApp Templates</a></div></div>
   <div class="box box-default" id="sms-gateway-devices">
-   <div class="box-header with-border"><h3 class="box-title"><i class="fa fa-mobile"></i> My SMS Gateway Devices &amp; Credentials</h3></div>
+   <div class="box-header with-border"><h3 class="box-title"><i class="fa fa-mobile"></i> JM SMS Gateway Devices &amp; Credentials</h3></div>
    <div class="box-body">
-    <p class="text-muted">Here you can see every Android SMS Gateway device assigned to your reseller account. Existing bearer tokens are stored securely as hashes and cannot be viewed again. Rotate a credential to issue a new token.</p>
+    <p class="text-muted">Here you can see every JM SMS Gateway device assigned to your reseller account. Existing bearer tokens are stored securely as hashes and cannot be viewed again. Rotate a credential to issue a new token.</p>
     {if $reseller_sms_issued_credential}
      <div class="alert alert-success">
       <h4><i class="fa fa-check-circle"></i> New credential issued — copy now</h4>
@@ -48,7 +48,7 @@
       {/foreach}
      </div>
     {else}
-     <div class="alert alert-warning"><i class="fa fa-info-circle"></i> No Android SMS Gateway device is assigned to your reseller account. Ask Admin to assign a device from Settings → SMS Gateway Devices.</div>
+     <div class="alert alert-warning"><i class="fa fa-info-circle"></i> No JM SMS Gateway device is assigned to your reseller account. Ask Admin to assign a device from Settings → JM SMS Gateway Devices.</div>
     {/if}
     <a class="btn btn-default btn-block" href="{Text::url('reseller/sms-queue')}"><i class="fa fa-list"></i> View My SMS Queue</a>
     <a class="btn btn-default btn-block" href="{Text::url('reseller/sms-history')}"><i class="fa fa-history"></i> SMS History &amp; Delivery Status</a>

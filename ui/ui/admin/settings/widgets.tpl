@@ -1,15 +1,13 @@
 {include file="sections/header.tpl"}
-<ul class="nav nav-tabs nav-justified">
-    <li role="presentation" {if $tipeUser=='Admin'} class="active" {/if}><a
-            href="{Text::url('widgets&user=Admin')}">Admin</a></li>
-    <li role="presentation" {if $tipeUser=='Agent'} class="active" {/if}><a
-            href="{Text::url('widgets&user=Agent')}">Agent</a></li>
-    <li role="presentation" {if $tipeUser=='Sales'} class="active" {/if}><a
-            href="{Text::url('widgets&user=Sales')}">Sales</a></li>
-    <li role="presentation" {if $tipeUser=='Customer'} class="active" {/if}><a
-            href="{Text::url('widgets&user=Customer')}">Customer</a></li>
-</ul>
-<br>
+<div class="form-group" style="max-width:320px;margin:12px 0;">
+    <label for="widget-dashboard-role">{Lang::T('Dashboard Role')}</label>
+    <select id="widget-dashboard-role" class="form-control" onchange="window.location.href=this.value">
+        <option value="{Text::url('widgets&user=Admin')}" {if $tipeUser=='Admin'}selected{/if}>Admin</option>
+        <option value="{Text::url('widgets&user=Agent')}" {if $tipeUser=='Agent'}selected{/if}>Agent</option>
+        <option value="{Text::url('widgets&user=Sales')}" {if $tipeUser=='Sales'}selected{/if}>Sales</option>
+        <option value="{Text::url('widgets&user=Customer')}" {if $tipeUser=='Customer'}selected{/if}>Customer</option>
+    </select>
+</div>
 {function showWidget pos=0}
     <form method="post" action="{Text::url('widgets/pos/', '&user=', $tipeUser)}">
         <div class="panel panel-info">

@@ -1,3 +1,4 @@
+{include file="sections/header.tpl"}
 <div class="row">
     <div class="col-md-12">
         <div class="panel panel-primary panel-hovered panel-stacked mb30">

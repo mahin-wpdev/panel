@@ -149,13 +149,13 @@
         </div>
         {/if}
         <div class="box box-info">
-            <ul class="nav nav-tabs">
-                <li role="presentation" {if $v=='order' }class="active" {/if}><a
-                        href="{Text::url('customers/view/', $d['id'], '/order')}">30 {Lang::T('Order History')}</a></li>
-                <li role="presentation" {if $v=='activation' }class="active" {/if}><a
-                        href="{Text::url('customers/view/', $d['id'], '/activation')}">30
-                        {Lang::T('Activation History')}</a></li>
-            </ul>
+            <div class="form-group" style="max-width:320px;margin:12px 0;">
+                <label for="customer-history-view">{Lang::T('History Type')}</label>
+                <select id="customer-history-view" class="form-control" onchange="window.location.href=this.value">
+                    <option value="{Text::url('customers/view/', $d['id'], '/order')}" {if $v=='order'}selected{/if}>30 {Lang::T('Order History')}</option>
+                    <option value="{Text::url('customers/view/', $d['id'], '/activation')}" {if $v=='activation'}selected{/if}>30 {Lang::T('Activation History')}</option>
+                </select>
+            </div>
             <div class="table-responsive" style="background-color: white;">
                 <table id="datatable" class="table table-bordered table-striped">
                     {if Lang::arrayCount($activation)}

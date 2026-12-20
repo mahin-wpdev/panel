@@ -52,7 +52,7 @@ $checks['Admin UI visibly separates Global boundary, Individual override and Eff
     && strpos($template, 'Inherited') !== false
     && strpos($template, 'Allowed') !== false
     && strpos($template, 'Disabled') !== false;
-$checks['only Admin and SuperAdmin may save individual overrides'] = strpos($controller, "if (!\$isAdmin) _alert('Only Admin or SuperAdmin can manage reseller permissions.'") !== false;
+$checks['only Admin and SuperAdmin may save individual overrides'] = strpos($controller, "if (!\$isAdmin) \$denyResellerAccess('Only Admin or SuperAdmin can manage reseller permissions.'") !== false;
 $checks['override writes require POST and a valid CSRF token'] = strpos($controller, "\$_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))") !== false;
 $checks['partial payloads are rejected and all 12 reseller-scoped keys must be submitted'] = strpos($controller, 'Submit all 12 reseller permission controls') !== false
     && strpos($controller, '$missingOverrideKeys = array_diff') !== false

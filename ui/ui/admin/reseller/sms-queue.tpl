@@ -1,6 +1,6 @@
 {include file="sections/header.tpl"}
 <div class="box box-primary">
-<div class="box-header"><h3 class="box-title">Android SMS Gateway Queue</h3><div class="box-tools"><a class="btn btn-default btn-xs" href="{Text::url('reseller/wallets')}">Payment Dashboard</a></div></div>
+<div class="box-header"><h3 class="box-title">JM SMS Gateway Queue</h3><div class="box-tools"><a class="btn btn-default btn-xs" href="{Text::url('reseller/wallets')}">Payment Dashboard</a></div></div>
 <div class="box-body">
 <div class="row">
 <div class="col-sm-3"><div class="info-box"><span class="info-box-icon bg-blue"><i class="fa fa-clock-o"></i></span><div class="info-box-content"><span class="info-box-text">Queued</span><span class="info-box-number">{$queue_counts['queued']|default:0}</span></div></div></div>

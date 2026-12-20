@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{$_title} - {$_c['CompanyName']}</title>
     <link rel="shortcut icon" href="{$app_url}/ui/ui/images/logo.png" type="image/x-icon" />
 
@@ -20,13 +20,17 @@
     <link rel="stylesheet" href="{$app_url}/ui/ui/styles/sweetalert2.min.css" />
     <link rel="stylesheet" href="{$app_url}/ui/ui/styles/plugins/pace.css" />
     <link rel="stylesheet" href="{$app_url}/ui/ui/summernote/summernote.min.css" />
-    <link rel="stylesheet" href="{$app_url}/ui/ui/styles/phpnuxbill.css?2026.12.19-menu1" />
+    <link rel="stylesheet" href="{$app_url}/ui/ui/styles/phpnuxbill.css?2026.12.20-ajax-menu-fix1" />
     <link rel="stylesheet" href="{$app_url}/ui/ui/styles/7.css" />
 
+    <script src="{$app_url}/ui/ui/scripts/jquery.min.js"></script>
     <script src="{$app_url}/ui/ui/scripts/sweetalert2.all.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@3.5.1/dist/chart.min.js"></script>
     <style>
         {literal}
+        .main-footer{color:#cbd5e1}
+        .main-footer a{color:#93c5fd;text-decoration:underline;text-underline-offset:2px}
+        .main-footer a:hover,.main-footer a:focus{color:#bfdbfe}
         body.reseller-ui .content-wrapper{background:#f4f7fb}
         body.reseller-ui .content-header{padding:18px 22px 8px}
         body.reseller-ui .content{padding:12px 22px 24px}
@@ -45,9 +49,14 @@
         body.reseller-ui .content .table>tbody>tr:hover{background:#f8fbff}
         body.reseller-ui .main-sidebar .sidebar-menu>li>a{padding-top:12px;padding-bottom:12px}
         body.reseller-ui .main-sidebar .treeview-menu>li>a{padding-top:9px;padding-bottom:9px}
+        body.reseller-ui .sidebar-menu>li:not(.reseller-nav-item){display:none!important}
+        body.reseller-ui .sidebar-menu>li.reseller-nav-item{display:block!important}
+        body.reseller-ui .sidebar-menu>li.reseller-nav-item .treeview-menu{display:none}
+        body.reseller-ui .sidebar-menu>li.reseller-nav-item.active.menu-open>.treeview-menu{display:block}
         @media(max-width:767px){body.reseller-ui .content{padding:8px 10px 18px}body.reseller-ui .content .box-body{padding:13px}body.reseller-ui .content-header{padding:12px 12px 4px}}
         {/literal}
     </style>
+    <link rel="stylesheet" href="{$app_url}/ui/ui/styles/jm-premium-ui.css?2026.12.20-v2" />
     {if isset($xheader)}
         {$xheader}
     {/if}
@@ -67,21 +76,22 @@
                 </a>
                 <div class="navbar-custom-menu">
                     <ul class="nav navbar-nav">
-                        <div class="wrap">
-                            <div class="">
-                                <button id="openSearch" class="search"><i class="fa fa-search x2"></i></button>
+                        <li class="search-menu-item">
+                            <div class="wrap">
+                                <button type="button" id="openSearch" class="search" aria-label="Open search" title="Open search"><i class="fa fa-search x2" aria-hidden="true"></i></button>
                             </div>
-                        </div>
-                        <div id="searchOverlay" class="search-overlay">
-                            <div class="search-container">
-                                <input type="text" id="searchTerm" class="searchTerm"
-                                    placeholder="{Lang::T('Search Users')}" autocomplete="off">
-                                <div id="searchResults" class="search-results">
-                                    <!-- Search results will be displayed here -->
+                            <div id="searchOverlay" class="search-overlay">
+                                <div class="search-container">
+                                    <label class="sr-only" for="searchTerm">{Lang::T('Search Users')}</label>
+                                    <input type="text" id="searchTerm" class="searchTerm"
+                                        placeholder="{Lang::T('Search Users')}" autocomplete="off">
+                                    <div id="searchResults" class="search-results" aria-live="polite">
+                                        <!-- Search results will be displayed here -->
+                                    </div>
+                                    <button type="button" id="closeSearch" class="cancelButton">{Lang::T('Cancel')}</button>
                                 </div>
-                                <button type="button" id="closeSearch" class="cancelButton">{Lang::T('Cancel')}</button>
                             </div>
-                        </div>
+                        </li>
                         <li>
                             <a class="toggle-container" href="#">
                                 <i class="toggle-icon" id="toggleIcon">🌜</i>
@@ -107,13 +117,13 @@
                                 <li class="user-body">
                                     <div class="row">
                                         <div class="col-xs-7 text-center text-sm">
-                                            <a href="{Text::url('settings/change-password')}"><i
+                                            <a href="{if $_admin['user_type'] eq 'Agent'}{Text::url('reseller/security')}{else}{Text::url('settings/change-password')}{/if}"><i
                                                     class="ion ion-settings"></i>
-                                                {Lang::T('Change Password')}</a>
+                                                {if $_admin['user_type'] eq 'Agent'}Account Security{else}{Lang::T('Change Password')}{/if}</a>
                                         </div>
                                         <div class="col-xs-5 text-center text-sm">
-                                            <a href="{Text::url('settings/users-view/', $_admin['id'])}">
-                                                <i class="ion ion-person"></i> {Lang::T('My Account')}</a>
+                                            <a href="{if $_admin['user_type'] eq 'Agent'}{Text::url('reseller/settings')}{else}{Text::url('settings/users-view/', $_admin['id'])}{/if}">
+                                                <i class="ion ion-person"></i> {if $_admin['user_type'] eq 'Agent'}My Settings{else}{Lang::T('My Account')}{/if}</a>
                                         </div>
                                     </div>
                                 </li>
@@ -142,10 +152,225 @@
                 {if $_admin['user_type'] eq 'Agent'}
                 <style>{literal}.sidebar-menu > li.agent-hide{display:none!important}{/literal}</style>
                 {/if}
-                <script>{literal}document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('.sidebar-menu a[href*="_route=plugin/reseller"],.sidebar-menu a[href*="_route=plugin/quickadd"]').forEach(function(link){var item=link.closest('li');if(item)item.remove();});var ids={'Create / Update Reseller':'reseller-config','Allowed Packages by Reseller':'package-management','Manual Profit Settlement':'profit-settlement'};document.querySelectorAll('.box').forEach(function(box){var h=box.querySelector('.box-title');if(h&&ids[h.textContent.trim()])box.id=ids[h.textContent.trim()];});if(location.hash){var target=document.getElementById(location.hash.slice(1));if(target)setTimeout(function(){target.scrollIntoView({behavior:'smooth',block:'start'});},80);}});{/literal}</script>
-                {if $_admin['user_type'] eq 'Agent'}<script>{literal}document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('.sidebar-menu a[href*="_route=plugin/mikrotik_monitor_ui"]').forEach(function(link){var item=link.closest('li');if(item)item.remove();});});{/literal}</script>{/if}
+                <script>{literal}
+                document.addEventListener('DOMContentLoaded', function () {
+                    var role = document.body.classList.contains('reseller-ui') ? 'agent' : 'admin';
+                    var menu = document.querySelector('.sidebar-menu');
+                    if (!menu) return;
+                    // Keep exactly one navigation branch open at a time. Use AdminLTE's
+                    // native accordion so sibling menus close with its slide animation.
+                    menu.setAttribute('data-accordion', 'true');
+                    menu.setAttribute('data-animation-speed', '280');
+
+                    // Preserve legacy page anchors used by the reseller administration screens.
+                    var boxIds = {'Create / Update Reseller':'reseller-config','Allowed Packages by Reseller':'package-management','Manual Profit Settlement':'profit-settlement'};
+                    document.querySelectorAll('.box').forEach(function (box) {
+                        var heading = box.querySelector('.box-title');
+                        if (heading && boxIds[heading.textContent.trim()]) box.id = boxIds[heading.textContent.trim()];
+                    });
+                    if (location.hash) {
+                        var target = document.getElementById(location.hash.slice(1));
+                        if (target) setTimeout(function () { target.scrollIntoView({behavior:'smooth', block:'start'}); }, 80);
+                    }
+
+                    // Agent accounts are restricted server-side to reseller pages and the reseller-wallet plugin.
+                    if (role === 'agent') {
+                        Array.prototype.forEach.call(menu.querySelectorAll('a[href*="_route=plugin/"]'), function (link) {
+                            var item = link.closest('li');
+                            if (link.href.indexOf('_route=plugin/reseller_wallets') === -1) {
+                                if (item) item.remove();
+                            } else if (item) {
+                                item.classList.add('reseller-nav-item');
+                            }
+                        });
+                    }
+
+                    // Rebuild the Admin sidebar from a page-level route inventory.
+                    // Agent navigation remains on its existing markup and logic.
+                    if (role === 'admin') {
+                        function directLink(item) {
+                            return Array.prototype.find.call(item.children, function (child) { return child.tagName === 'A'; });
+                        }
+                        function routeDetails(link) {
+                            if (!link) return {route:'', href:'', hash:''};
+                            var href = link.getAttribute('href') || '';
+                            var match = href.match(/[?&]_route=([^&#]+)/);
+                            return {route:match ? decodeURIComponent(match[1]).toLowerCase() : '', href:href, hash:link.hash || ''};
+                        }
+                        function labelOf(item) {
+                            var link = directLink(item);
+                            return link ? link.textContent.replace(/\s+/g, ' ').trim() : '';
+                        }
+                        var leafItems = Array.prototype.filter.call(menu.querySelectorAll('li'), function (item) {
+                            var link = directLink(item);
+                            if (!link || item.querySelector(':scope > ul')) return false;
+                            var info = routeDetails(link);
+                            if (!info.route) return false;
+                            if (info.route === 'dashboard' && info.href.slice(-1) === '#' && !/dashboard/i.test(labelOf(item))) return false;
+                            return true;
+                        });
+                        var pages = [];
+                        var seenHrefs = Object.create(null);
+                        leafItems.forEach(function (item) {
+                            var link = directLink(item);
+                            var info = routeDetails(link);
+                            var key = info.href.replace(/&amp;/g, '&');
+                            if (seenHrefs[key]) return;
+                            seenHrefs[key] = true;
+                            pages.push({el:item, link:link, route:info.route, href:info.href, hash:info.hash, label:labelOf(item)});
+                        });
+                        function addPage(route, label, icon, extraParams) {
+                            var dashboard = pages.find(function (p) { return p.route === 'dashboard'; });
+                            var base = dashboard ? dashboard.href : (location.pathname + '?_route=dashboard');
+                            var url = new URL(base, location.href);
+                            url.searchParams.set('_route', route);
+                            if (extraParams) Object.keys(extraParams).forEach(function (key) { url.searchParams.set(key, extraParams[key]); });
+                            url.hash = '';
+                            var href = url.pathname + url.search.replace(/%2F/gi, "/");
+                            if (pages.some(function (p) { return p.href === href; })) return;
+                            var li = document.createElement('li');
+                            var a = document.createElement('a');
+                            a.href = href;
+                            var i = document.createElement('i');
+                            i.className = icon || 'fa fa-circle-o';
+                            var span = document.createElement('span');
+                            span.textContent = label;
+                            a.appendChild(i); a.appendChild(span); li.appendChild(a);
+                            pages.push({el:li, link:a, route:route, href:a.getAttribute('href'), hash:'', label:label});
+                        }
+                        // Restore dedicated navigation entries that were hidden because dashboard cards offered shortcuts.
+                        addPage('reseller/resellers', 'Reseller List', 'fa fa-handshake-o');
+                        addPage('reseller/resellers/add', 'Add Reseller', 'fa fa-user-plus');
+                        addPage('reseller/resellers', 'Suspended Resellers', 'fa fa-ban', {status:'suspended'});
+                        addPage('reseller/ownership', 'Customer Management', 'fa fa-users');
+                        addPage('reseller/packages', 'Package Management', 'fa fa-cubes');
+                        addPage('reseller/wallets/commission-reports', 'Commission Reports', 'fa fa-bar-chart');
+                        addPage('reseller/payment-review', 'All Payment History', 'fa fa-list-alt');
+                        addPage('olts', 'OLT List', 'fa fa-server');
+                        addPage('onus', 'All ONU', 'fa fa-sitemap');
+                        addPage('customers/list', 'Customer List', 'fa fa-user');
+                        addPage('coupons', 'Coupons', 'fa fa-ticket');
+                        addPage('plan/deposit', 'Refill Balance', 'fa fa-credit-card');
+                        addPage('services/balance', 'Balance Plans', 'fa fa-balance-scale');
+                        // Recompute the active leaf from the actual URL. Legacy PHP menu
+                        // flags can mark several unrelated pages active at once after routes
+                        // are regrouped, which leaves multiple categories expanded on load.
+                        var currentUrl = new URL(location.href);
+                        var currentRoute = (currentUrl.searchParams.get('_route') || 'dashboard').toLowerCase();
+                        function activeScore(page) {
+                            var pageUrl = new URL(page.href, location.href);
+                            var score = 0;
+                            pageUrl.searchParams.forEach(function (value, key) {
+                                if (key === '_route') return;
+                                score += currentUrl.searchParams.get(key) === value ? 10 : -100;
+                            });
+                            if (page.hash && page.hash === currentUrl.hash) score += 20;
+                            return score;
+                        }
+                        pages.forEach(function (page) { page.el.classList.remove('active', 'menu-open'); });
+                        var activePages = pages.filter(function (page) { return page.route === currentRoute; });
+                        activePages.sort(function (a, b) { return activeScore(b) - activeScore(a); });
+                        if (activePages.length) activePages[0].el.classList.add('active');
+
+                        function matches(page, routes) { return routes.indexOf(page.route) !== -1; }
+                        function categoryFor(page) {
+                            var r = page.route;
+                            if (r === 'dashboard') return 'dashboard';
+                            if (matches(page, ['customers','customers/list','reseller/ownership','plan/list','plan/refill','plan/recharge'])) return 'customers';
+                            if (matches(page, ['reseller/packages','coupons','plan/voucher','plan/deposit','services/balance','services/hotspot','services/pppoe','services/vpn','bandwidth/list'])) return 'plans';
+                            if (r === 'reseller/dashboard' || r.indexOf('reseller/resellers') === 0) return 'resellers';
+                            if (r === 'reseller/wallets' && page.hash === '#payment-defaults') return 'payments';
+                            if (r.indexOf('reseller/wallets') === 0 || (r === 'reseller/payment-review' && /payment_type=reseller_wallet_topup/.test(page.href))) return 'wallet';
+                            if (r === 'reseller/payment-review') return 'payments';
+                            if (matches(page, ['routers','pool/list','pool/port','odp','olts','olts/add','onus','onus/unassigned','onus/los','maps/customer','maps/routers','maps/odp'])) return 'network';
+                            if (matches(page, ['message/send','message/send_bulk','appnotifications/send','reseller/templates','reseller/queue-monitor','reseller/sms-history'])) return 'communication';
+                            if (matches(page, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/phpnuxbill','logs/message'])) return 'reports';
+                            if (r.indexOf('settings/') === 0 || matches(page, ['customfield','widgets','paymentgateway','pluginmanager','plugin/reseller_wallets']) || r.indexOf('pages/') === 0) return 'settings';
+                            if (r === 'community') return 'more';
+                            return 'more';
+                        }
+                        var groups = {
+                            customers:[], plans:[], resellers:[], wallet:[], payments:[], network:[], communication:[], reports:[], settings:[], more:[]
+                        };
+                        pages.forEach(function (page) {
+                            if (page.route === 'dashboard') return;
+                            groups[categoryFor(page)].push(page);
+                        });
+                        function orderPages(list, routes) {
+                            list.sort(function (a,b) {
+                                var ai = routes.indexOf(a.route), bi = routes.indexOf(b.route);
+                                if (ai < 0) ai = 999; if (bi < 0) bi = 999;
+                                return ai - bi || a.label.localeCompare(b.label);
+                            });
+                        }
+                        orderPages(groups.customers, ['customers','reseller/ownership','plan/list','plan/refill','plan/recharge']);
+                        orderPages(groups.plans, ['reseller/packages','services/balance','services/hotspot','services/pppoe','services/vpn','bandwidth/list','coupons','plan/voucher','plan/deposit']);
+                        orderPages(groups.resellers, ['reseller/dashboard','reseller/resellers','reseller/resellers/add']);
+                        orderPages(groups.wallet, ['reseller/wallets/overview','reseller/wallets/resellers','reseller/payment-review','reseller/wallets/topups','reseller/wallets/transactions','reseller/wallets/commission-settings','reseller/wallets/commission-reports','reseller/wallets/payment-gateways']);
+                        orderPages(groups.payments, ['reseller/payment-review','reseller/wallets']);
+                        orderPages(groups.communication, ['message/send','message/send_bulk','appnotifications/send','reseller/templates','reseller/queue-monitor','reseller/sms-history']);
+                        orderPages(groups.reports, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/phpnuxbill','logs/message']);
+                        function makeGroup(title, icon, list, extraClass) {
+                            var li = document.createElement('li');
+                            li.className = 'treeview menu-new-category' + (extraClass ? ' ' + extraClass : '');
+                            var a = document.createElement('a'); a.href = '#';
+                            var i = document.createElement('i'); i.className = icon;
+                            var span = document.createElement('span'); span.textContent = title;
+                            var right = document.createElement('span'); right.className = 'pull-right-container';
+                            var arrow = document.createElement('i'); arrow.className = 'fa fa-angle-left pull-right'; right.appendChild(arrow);
+                            a.appendChild(i); a.appendChild(span); a.appendChild(right);
+                            var ul = document.createElement('ul'); ul.className = 'treeview-menu';
+                            list.forEach(function (entry) { ul.appendChild(entry.el); });
+                            li.appendChild(a); li.appendChild(ul);
+                            if (ul.querySelector('li.active')) li.classList.add('active');
+                            return li;
+                        }
+                        function makeSubgroup(title, icon, list) { return makeGroup(title, icon, list, 'menu-new-subcategory'); }
+                        // Build the two-level network hierarchy without changing any page URL.
+                        var netEquipment = [], fiber = [], maps = [];
+                        groups.network.forEach(function (page) {
+                            if (matches(page, ['routers','pool/list','pool/port'])) netEquipment.push(page);
+                            else if (matches(page, ['olts','olts/add','onus','onus/unassigned','onus/los','odp'])) fiber.push(page);
+                            else maps.push(page);
+                        });
+                        groups.network = [];
+                        if (netEquipment.length) groups.network.push({el:makeSubgroup('Network Equipment','fa fa-server',netEquipment)});
+                        if (fiber.length) groups.network.push({el:makeSubgroup('Fiber Network','fa fa-sitemap',fiber)});
+                        if (maps.length) groups.network.push({el:makeSubgroup('Network Maps','fa fa-map',maps)});
+                        // Keep all Static Pages together as a nested item inside Settings.
+                        var staticPages = groups.settings.filter(function (page) { return page.route.indexOf('pages/') === 0; });
+                        groups.settings = groups.settings.filter(function (page) { return page.route.indexOf('pages/') !== 0; });
+                        if (staticPages.length) groups.settings.push({el:makeSubgroup('Static Pages','fa fa-file-text-o',staticPages)});
+                        var dashboardPage = pages.find(function (p) { return p.route === 'dashboard'; });
+                        while (menu.firstChild) menu.removeChild(menu.firstChild);
+                        if (dashboardPage) menu.appendChild(dashboardPage.el);
+                        [
+                            ['Customer Management','fa fa-users',groups.customers],
+                            ['Plans & Services','fa fa-cubes',groups.plans],
+                            ['Reseller Management','fa fa-sitemap',groups.resellers],
+                            ['Wallet & Commission','fa fa-money',groups.wallet],
+                            ['Payments','fa fa-credit-card',groups.payments],
+                            ['Network & Infrastructure','fa fa-globe',groups.network],
+                            ['Communication','fa fa-comments',groups.communication],
+                            ['Reports & Security','fa fa-line-chart',groups.reports],
+                            ['Settings & Website','fa fa-cog',groups.settings],
+                            ['More','fa fa-ellipsis-h',groups.more]
+                        ].forEach(function (definition) {
+                            // Do not render an empty category or a subgroup with no real route link.
+                            var usableEntries = definition[2].filter(function (entry) {
+                                var links = entry.el.querySelectorAll('a[href]');
+                                return Array.prototype.some.call(links, function (link) {
+                                    var href = link.getAttribute('href') || '';
+                                    return href !== '#' && /[?&]_route=[^&#]+/.test(href);
+                                });
+                            });
+                            if (usableEntries.length) menu.appendChild(makeGroup(definition[0],definition[1],usableEntries));
+                        });
+                    }
+                });
+                {/literal}</script>
                 <ul class="sidebar-menu" data-widget="tree">
-                    <li {if $_system_menu eq 'dashboard' }class="active" {/if}>
+                    <li class="{if $_admin['user_type'] eq 'Agent'}reseller-nav-item {/if}{if $_system_menu eq 'dashboard' }active{/if}">
                         <a href="{if $_admin['user_type'] eq 'Agent'}{Text::url('reseller')}{else}{Text::url('dashboard')}{/if}">
                             <i class="ion ion-monitor"></i>
                             <span>{Lang::T('Dashboard')}</span>
@@ -153,49 +378,52 @@
                     </li>
                     {$_MENU_AFTER_DASHBOARD}
                     {if $_admin['user_type'] eq 'Agent'}
-                    <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'customers'}active{/if}"><a href="{Text::url('reseller/customers')}"><i class="fa fa-users"></i><span>My Customers</span></a></li>
-                    <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'customer-add'}active{/if}"><a href="{Text::url('reseller/customer-add')}"><i class="fa fa-user-plus"></i><span>Add Customer</span></a></li>
-                    <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'whatsapp-log'}active{/if}"><a href="{Text::url('reseller/whatsapp-log')}"><i class="fa fa-whatsapp"></i><span>WhatsApp Log</span></a></li>
-                    <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'report'}active{/if}"><a href="{Text::url('reseller/report')}"><i class="fa fa-line-chart"></i><span>Earnings &amp; Reports</span></a></li>
-                    <li class="treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallet','wallet-bkash','wallet-nagad','wallet-rocket','payment-overview','payment-all']))}active{/if}">
-                        <a href="#"><i class="fa fa-money"></i><span>Payment Dashboard</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+
+                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallet-bkash','wallet-nagad','wallet-rocket']) || $_routes[1] eq 'wallet')}active{/if}">
+                        <a href="#"><i class="fa fa-credit-card"></i><span>Wallet &amp; Payments</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
-                            <li><a href="{Text::url('reseller/payment-overview')}"><i class="fa fa-dashboard"></i> Main Dashboard</a></li>
-                            <li><a href="{Text::url('reseller/payment-all')}"><i class="fa fa-list"></i> All Transactions</a></li>
-                            <li><a href="{Text::url('reseller/wallet-bkash')}">bKash Dashboard</a></li>
-                            <li><a href="{Text::url('reseller/wallet-nagad')}">Nagad</a></li>
-                            <li><a href="{Text::url('reseller/wallet-rocket')}">Rocket</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet' && (!isset($_routes[2]) || $_routes[2] eq 'overview')}active{/if}"><a href="{Text::url('reseller/wallet/overview')}"><i class="fa fa-dashboard"></i> Wallet Overview</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet' && $_routes[2] eq 'add-funds'}active{/if}"><a href="{Text::url('reseller/wallet/add-funds')}"><i class="fa fa-plus-circle"></i> Add Funds</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet' && $_routes[2] eq 'topups'}active{/if}"><a href="{Text::url('reseller/wallet/topups')}"><i class="fa fa-history"></i> Top-up History</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet' && $_routes[2] eq 'transactions'}active{/if}"><a href="{Text::url('reseller/wallet/transactions')}"><i class="fa fa-list"></i> Wallet Transactions</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet-bkash'}active{/if}"><a href="{Text::url('reseller/wallet-bkash')}"><i class="fa fa-credit-card"></i> bKash</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet-nagad'}active{/if}"><a href="{Text::url('reseller/wallet-nagad')}"><i class="fa fa-credit-card"></i> Nagad</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet-rocket'}active{/if}"><a href="{Text::url('reseller/wallet-rocket')}"><i class="fa fa-credit-card"></i> Rocket</a></li>
+                            {$_MENU_AFTER_PAYMENTGATEWAY}
                         </ul>
                     </li>
-                    <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['templates','settings','security','sms-queue','sms-history'])}active{/if}">
-                        <a href="#"><i class="fa fa-cog"></i><span>Settings</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+
+                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['whatsapp-log','templates','sms-history','sms-queue'])}active{/if}">
+                        <a href="#"><i class="fa fa-comments"></i><span>Communication</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
-                            <li><a href="{Text::url('settings/users-view/', $_admin['id'])}"><i class="fa fa-user"></i> My Profile</a></li>
-                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'settings'}active{/if}"><a href="{Text::url('reseller/settings')}#payment-receiver-accounts"><i class="fa fa-credit-card"></i> Payment Receiver Accounts</a></li>
-                            <li><a href="{Text::url('reseller/settings')}#sms-gateway-devices"><i class="fa fa-mobile"></i> SMS Gateway Devices</a></li>
-                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'templates'}active{/if}"><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i> SMS &amp; WhatsApp Templates</a></li>
-                            <li><a href="{Text::url('reseller/sms-queue')}"><i class="fa fa-tasks"></i> SMS Queue</a></li>
-                            <li><a href="{Text::url('reseller/sms-history')}"><i class="fa fa-history"></i> SMS History</a></li>
-                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'security'}active{/if}"><a href="{Text::url('reseller/security')}"><i class="fa fa-shield"></i> Account Security</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'whatsapp-log'}active{/if}"><a href="{Text::url('reseller/whatsapp-log')}"><i class="fa fa-whatsapp"></i> WhatsApp History</a></li>
+
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'sms-queue'}active{/if}"><a href="{Text::url('reseller/sms-queue')}"><i class="fa fa-tasks"></i> JM SMS Gateway Queue</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'sms-history'}active{/if}"><a href="{Text::url('reseller/sms-history')}"><i class="fa fa-history"></i> Message History</a></li>
+                        </ul>
+                    </li>
+                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['settings','security'])}active{/if}">
+                        <a href="#"><i class="fa fa-cog"></i><span>Account Settings</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                        <ul class="treeview-menu">
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'settings'}active{/if}"><a href="{Text::url('reseller/settings')}"><i class="fa fa-credit-card"></i> Payment Receiver Accounts</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'security'}active{/if}"><a href="{Text::url('reseller/security')}"><i class="fa fa-shield"></i> Security &amp; Password</a></li>
                         </ul>
                     </li>
                     {/if}
                     {if in_array($_admin['user_type'],['SuperAdmin','Admin'])}
                         <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'dashboard'}active{/if}"><a href="{Text::url('reseller/dashboard')}"><i class="fa fa-dashboard"></i><span>Reseller Overview</span></a></li>
-                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['resellers','profile','customers'])}active{/if}">
-                            <a href="#"><i class="fa fa-sitemap"></i><span>Reseller Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
-                            <ul class="treeview-menu">
-                                <li><a href="{Text::url('reseller/resellers')}"><i class="fa fa-list"></i> Reseller List</a></li>
-                                <li><a href="{Text::url('reseller/resellers/add')}"><i class="fa fa-user-plus"></i> Add Reseller</a></li>
-                                <li><a href="{Text::url('reseller/resellers')}&amp;status=suspended"><i class="fa fa-ban"></i> Suspended Resellers</a></li>
-                            </ul>
-                        </li>
-                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['wallets','settlements','earnings'])}active{/if}">
+
+                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['wallets','payment-review'])}active{/if}">
                             <a href="#"><i class="fa fa-money"></i><span>Wallet &amp; Commission</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
-                                <li><a href="{Text::url('reseller/wallets')}"><i class="fa fa-exchange"></i> Wallet Transactions</a></li>
-                                <li><a href="{Text::url('reseller/wallets')}#commission-settings"><i class="fa fa-percent"></i> Commission Settings</a></li>
-                                <li><a href="{Text::url('reseller/wallets')}#commission-reports"><i class="fa fa-line-chart"></i> Financial Reports</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'overview'}active{/if}"><a href="{Text::url('reseller/wallets/overview')}"><i class="fa fa-dashboard"></i> Wallet Overview</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'resellers'}active{/if}"><a href="{Text::url('reseller/wallets/resellers')}"><i class="fa fa-users"></i> Reseller Wallets</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'topups'}active{/if}"><a href="{Text::url('reseller/wallets/topups')}"><i class="fa fa-history"></i> Top-up History</a></li>
+                                <li><a href="{Text::url('reseller/payment-review')}&amp;payment_type=reseller_wallet_topup"><i class="fa fa-plus-circle"></i> Top-up Requests</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'transactions'}active{/if}"><a href="{Text::url('reseller/wallets/transactions')}"><i class="fa fa-list"></i> All Transactions</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'commission-settings'}active{/if}"><a href="{Text::url('reseller/wallets/commission-settings')}"><i class="fa fa-percent"></i> Commission Settings</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'commission-reports'}active{/if}"><a href="{Text::url('reseller/wallets/commission-reports')}"><i class="fa fa-bar-chart"></i> Commission Reports</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'payment-gateways'}active{/if}"><a href="{Text::url('reseller/wallets/payment-gateways')}"><i class="fa fa-credit-card-alt"></i> Payment Gateways</a></li>
                             </ul>
                         </li>
                         <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['payment-review','payment-approve','payment-reject','payment-reverse','payment-reconcile'])}active{/if}">
@@ -205,11 +433,12 @@
                                 <li><a href="{Text::url('reseller/payment-review')}&amp;payment_type=nagad">Nagad Payments</a></li>
                                 <li><a href="{Text::url('reseller/payment-review')}&amp;payment_type=rocket">Rocket Payments</a></li>
                                 <li><a href="{Text::url('reseller/payment-review')}&amp;payment_type=send_money">Send Money</a></li>
-                                <li><a href="{Text::url('reseller/payment-review')}">All Payment History</a></li>
+
+                                <li><a href="{Text::url('reseller/wallets')}#payment-defaults">Payment Defaults</a></li>
                             </ul>
                         </li>
-                        <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'ownership'}active{/if}"><a href="{Text::url('reseller/ownership')}"><i class="fa fa-users"></i><span>Customer Management</span></a></li>
-                        <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'packages'}active{/if}"><a href="{Text::url('reseller/packages')}"><i class="fa fa-cubes"></i><span>Package Management</span></a></li>
+
+
                         <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['templates','queue-monitor','sms-history'])}active{/if}">
                             <a href="#"><i class="fa fa-comments"></i><span>SMS Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
@@ -219,15 +448,13 @@
                             </ul>
                         </li>
                         <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'security-management'}active{/if}"><a href="{Text::url('reseller/security-management')}"><i class="fa fa-shield"></i><span>Security Management</span></a></li>
-                        <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'audit'}active{/if}"><a href="{Text::url('reseller/audit')}"><i class="fa fa-history"></i><span>Audit Log &amp; Reports</span></a></li>
-                    {/if}
-                    {if $_admin['user_type'] neq 'Agent'}
-                    <li {if $_system_menu eq 'customers' }class="active" {/if}>
-                        <a href="{Text::url('customers')}">
-                            <i class="fa fa-user"></i>
-                            <span>{Lang::T('Customer')}</span>
-                        </a>
-                    </li>
+                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['audit','activity'])}active{/if}">
+                            <a href="#"><i class="fa fa-history"></i><span>Audit Log &amp; Reports</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                            <ul class="treeview-menu">
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'audit'}active{/if}"><a href="{Text::url('reseller/audit')}">Reseller Audit Trail</a></li>
+                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'activity'}active{/if}"><a href="{Text::url('reseller/activity')}">Reseller Activity Logs</a></li>
+                            </ul>
+                        </li>
                     {/if}
                     {$_MENU_AFTER_CUSTOMERS}
                     {if !in_array($_admin['user_type'],['Report'])}
@@ -372,9 +599,9 @@
                         <li class="{if $_routes[0] eq 'olts' || $_routes[0] eq 'onus'}active{/if} treeview">
                             <a href="#"><i class="fa fa-server"></i> <span>OLT Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
-                                <li {if $_routes[0] eq 'olts' && ($_routes[1] eq '' || $_routes[1] eq 'list')}class="active"{/if}><a href="{Text::url('olts')}"><i class="fa fa-list"></i> OLT List</a></li>
+
                                 <li {if $_routes[0] eq 'olts' && $_routes[1] eq 'add'}class="active"{/if}><a href="{Text::url('olts/add')}"><i class="fa fa-plus-circle"></i> Add OLT</a></li>
-                                <li {if $_routes[0] eq 'onus' && $_routes[1] eq ''}class="active"{/if}><a href="{Text::url('onus')}"><i class="fa fa-sitemap"></i> All ONU</a></li>
+
                                 <li {if $_routes[0] eq 'onus' && $_routes[1] eq 'unassigned'}class="active"{/if}><a href="{Text::url('onus/unassigned')}"><i class="fa fa-unlink"></i> Unassigned ONU</a></li>
                                 <li {if $_routes[0] eq 'onus' && $_routes[1] eq 'los'}class="active"{/if}><a href="{Text::url('onus/los')}"><i class="fa fa-warning"></i> LOS Alerts</a></li>
                             </ul>
@@ -426,7 +653,7 @@
                     {/if}
                     {$_MENU_AFTER_PAGES}
                     <li
-                        class="agent-hide {if $_system_menu eq 'settings' || $_system_menu eq 'paymentgateway' || $_routes[0] eq 'reseller'}active{/if} treeview">
+                        class="agent-hide {if $_system_menu eq 'settings' || $_system_menu eq 'paymentgateway'}active{/if} treeview">
                         <a href="#">
                             <i class="ion ion-gear-a"></i> <span>{Lang::T('Settings')}</span>
                             <span class="pull-right-container">
@@ -439,16 +666,10 @@
                                         href="{Text::url('settings/app')}">{Lang::T('General Settings')}</a></li>
                                 <li {if $_routes[1] eq 'localisation' }class="active" {/if}><a
                                         href="{Text::url('settings/localisation')}">{Lang::T('Localisation')}</a></li>
-                                <li class="treeview {if $_routes[1] eq 'reseller-permissions' || $_routes[1] eq 'sms-gateway' || $_routes[0] eq 'reseller'}active{/if}">
+                                <li class="treeview {if $_routes[1] eq 'reseller-permissions' || $_routes[1] eq 'sms-gateway'}active{/if}">
                                     <a href="#"><i class="fa fa-handshake-o"></i> Reseller Settings <i class="fa fa-angle-left pull-right"></i></a>
                                     <ul class="treeview-menu">
                                         <li class="{if $_routes[1] eq 'reseller-permissions'}active{/if}"><a href="{Text::url('settings/reseller-permissions')}"><i class="fa fa-sliders"></i> Global Reseller Settings</a></li>
-                                        <li class="{if $_routes[1] eq 'sms-gateway'}active{/if}"><a href="{Text::url('settings/sms-gateway')}"><i class="fa fa-mobile"></i> Android SMS Gateway</a></li>
-                                        <li><a href="{Text::url('reseller/security-management')}"><i class="fa fa-shield"></i> Reseller Security</a></li>
-                                        <li><a href="{Text::url('reseller/wallets')}#commission-settings"><i class="fa fa-percent"></i> Commission Defaults</a></li>
-                                        <li><a href="{Text::url('reseller/wallets')}#payment-defaults"><i class="fa fa-credit-card"></i> Payment Defaults</a></li>
-                                        <li><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i> Notification Defaults</a></li>
-                                        <li class="{if $_routes[1] eq 'activity'}active{/if}"><a href="{Text::url('reseller/activity')}"><i class="fa fa-history"></i> Activity Log</a></li>
                                     </ul>
                                 </li>
                                 <li {if $_routes[0] eq 'customfield' }class="active" {/if}><a
@@ -476,6 +697,7 @@
                                         <span class="text">{Lang::T('Payment Gateway')}</span>
                                     </a>
                                 </li>
+                                {$_MENU_AFTER_PAYMENTGATEWAY}
                                 {$_MENU_SETTINGS}
                                 <li {if $_routes[0] eq 'pluginmanager' }class="active" {/if}>
                                     <a href="{Text::url('pluginmanager')}"><i class="glyphicon glyphicon-tasks"></i>

@@ -1,13 +1,15 @@
 {include file="sections/header.tpl"}
 {if $wallet_last_ref}<div class="alert alert-success"><b>New payment reference:</b> <code>{$wallet_last_ref|escape}</code></div>{/if}
 <div class="box box-default"><div class="box-header"><h3 class="box-title"><i class="fa fa-dashboard"></i> Payment Dashboard</h3><span class="pull-right text-muted">{if $wallet_gateway_filter neq 'all'}Filtered: {$wallet_gateway_filter|escape}{else}All payment channels{/if}</span></div><div class="box-body">
-<div class="btn-group" style="margin:4px 0 12px;flex-wrap:wrap">
-<a class="btn {if $wallet_gateway_filter eq 'all'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet')}">Main Dashboard / All Transactions</a>
-<a class="btn {if $wallet_gateway_filter eq 'bkash_personal'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet&gateway=bkash_personal')}">bKash Personal</a>
-<a class="btn {if $wallet_gateway_filter eq 'bkash_merchant'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet&gateway=bkash_merchant')}">bKash Merchant</a>
-<a class="btn {if $wallet_gateway_filter eq 'nagad'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet&gateway=nagad')}">Nagad</a>
-<a class="btn {if $wallet_gateway_filter eq 'rocket'}btn-primary{else}btn-default{/if}" href="{Text::url('reseller/wallet&gateway=rocket')}">Rocket</a>
-</div>
+<div class="form-group" style="max-width:340px;margin:4px 0 12px">
+<label for="reseller-wallet-gateway-filter">Payment Channel</label>
+<select id="reseller-wallet-gateway-filter" class="form-control" onchange="window.location.href=this.value">
+<option value="{Text::url('reseller/wallet')}" {if $wallet_gateway_filter eq 'all'}selected{/if}>Main Dashboard / All Transactions</option>
+<option value="{Text::url('reseller/wallet&gateway=bkash_personal')}" {if $wallet_gateway_filter eq 'bkash_personal'}selected{/if}>bKash Personal</option>
+<option value="{Text::url('reseller/wallet&gateway=bkash_merchant')}" {if $wallet_gateway_filter eq 'bkash_merchant'}selected{/if}>bKash Merchant</option>
+<option value="{Text::url('reseller/wallet&gateway=nagad')}" {if $wallet_gateway_filter eq 'nagad'}selected{/if}>Nagad</option>
+<option value="{Text::url('reseller/wallet&gateway=rocket')}" {if $wallet_gateway_filter eq 'rocket'}selected{/if}>Rocket</option>
+</select></div>
 </div></div>
 <div class="row">
 {foreach $gateway_options as $gw=>$label}

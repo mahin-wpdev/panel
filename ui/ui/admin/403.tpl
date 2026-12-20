@@ -1,0 +1,3 @@
+{include file="sections/header.tpl"}
+<div class="row"><div class="col-md-8 col-md-offset-2"><div class="box box-danger"><div class="box-header with-border"><h3 class="box-title"><i class="fa fa-lock"></i> Access denied</h3></div><div class="box-body"><p>{$access_denied_message|default:'You do not have permission to access this page.'|escape}</p><p class="text-muted">If you believe this is incorrect, contact an administrator.</p><a class="btn btn-primary" href="{Text::url('dashboard')}"><i class="fa fa-dashboard"></i> Return to dashboard</a></div></div></div></div>
+{include file="sections/footer.tpl"}
