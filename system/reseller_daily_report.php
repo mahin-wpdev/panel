@@ -80,9 +80,18 @@ foreach ($profiles as $profile) {
     }
 
     try {
+        $sendStartedAt = date('Y-m-d H:i:s');
         Message::sendEmail($to, $subject, $body);
-        $sent++;
-        echo 'Reseller #' . (int)$profile['id'] . ' report queued to ' . $to . "\n";
+        $delivery = $db->prepare("SELECT status,error_message FROM tbl_message_logs WHERE message_type='Email' AND recipient=? AND sent_at>=? ORDER BY id DESC LIMIT 1");
+        $delivery->execute([$to, $sendStartedAt]);
+        $deliveryResult = $delivery->fetch(PDO::FETCH_ASSOC);
+        if ($deliveryResult && strtolower((string)$deliveryResult['status']) === 'success') {
+            $sent++;
+            echo 'Reseller #' . (int)$profile['id'] . ' report sent to ' . $to . "\n";
+        } else {
+            $failed++;
+            echo 'Reseller #' . (int)$profile['id'] . ' email delivery failed: ' . (string)($deliveryResult['error_message'] ?? 'No successful email log entry') . "\n";
+        }
     } catch (Throwable $e) {
         $failed++;
         error_log('Reseller daily report failed for reseller #' . (int)$profile['id'] . ': ' . $e->getMessage());
