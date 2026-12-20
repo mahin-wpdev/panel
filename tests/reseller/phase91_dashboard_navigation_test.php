@@ -11,7 +11,7 @@ $checks = [
     'Suspended reseller navigation is restored while dashboard filters remain' => strpos($header, "addPage('reseller/resellers', 'Suspended Resellers'") !== false && strpos($dashboard, "status=suspended") !== false,
     'Wallet and commission navigation' => strpos($header, 'Wallet &amp; Commission') !== false,
     'Payment management navigation' => strpos($header, 'Payment Management') !== false,
-    'Settings submenu keeps global reseller settings and removes obsolete Android SMS Gateway link' => strpos($header, 'Global Reseller Settings') !== false && strpos($header, 'Android SMS Gateway') === false,
+    'Settings submenu exposes Global Reseller Settings and JM SMS Gateway with active route state' => strpos($header, 'Global Reseller Settings') !== false && strpos($header, 'JM SMS Gateway') !== false && strpos($header, "Text::url('settings/sms-gateway')") !== false && strpos($header, "\$_routes[1] eq 'sms-gateway'") !== false,
     'Suspended reseller filter' => strpos($controller, "_req('status','all')") !== false && strpos($controller, 'strtolower((string)$row[\'status\'])===\'suspended\'') !== false,
     'Database-backed online reseller metric' => strpos($controller, 'tbl_reseller_login_sessions') !== false,
     'Database-backed wallet metric' => strpos($controller, 'SUM(balance)') !== false,

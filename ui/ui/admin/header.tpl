@@ -690,6 +690,7 @@
                                     <a href="#"><i class="fa fa-handshake-o"></i> Reseller Settings <i class="fa fa-angle-left pull-right"></i></a>
                                     <ul class="treeview-menu">
                                         <li class="{if $_routes[1] eq 'reseller-permissions'}active{/if}"><a href="{Text::url('settings/reseller-permissions')}"><i class="fa fa-sliders"></i> Global Reseller Settings</a></li>
+                                        <li class="{if $_routes[1] eq 'sms-gateway'}active{/if}"><a href="{Text::url('settings/sms-gateway')}"><i class="fa fa-mobile"></i> JM SMS Gateway</a></li>
                                     </ul>
                                 </li>
                                 <li {if $_routes[0] eq 'customfield' }class="active" {/if}><a
