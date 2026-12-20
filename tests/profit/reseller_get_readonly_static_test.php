@@ -12,10 +12,10 @@ $getOnlyRanges = [
     'whatsapp-log' => [170, 183],
     'reseller live-status/traffic/SMS queue view' => [186, 218],
     'reseller templates GET rendering' => [453, 455],
-    'reseller settings GET rendering' => [478, 482],
-    'reseller wallet GET rendering' => [520, 538],
+    'reseller settings GET rendering' => [486, 490],
+    'reseller wallet GET rendering' => [528, 545],
     'customer-add form' => [542, 545],
-    'customer list GET rendering' => [703, 715],
+    'customer list GET rendering' => [711, 723],
     'admin templates GET rendering' => [852, 854],
 ];
 

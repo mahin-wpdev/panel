@@ -764,7 +764,7 @@ switch ($action) {
                 $d = ORM::for_table('tbl_users')->where('id', $id)->find_array()[0];
             } else if ($admin['user_type'] == 'Agent') {
                 // Agent can see Sales
-                $d = ORM::for_table('tbl_users')->where_any_is([['root' => $admin['id']], ['id' => $id]])->find_array()[0];
+                $d = ORM::for_table('tbl_users')->where('root', $admin['id'])->where('user_type', 'Sales')->find_one($id);
             }
         }
         if ($d) {
@@ -806,7 +806,7 @@ switch ($action) {
             } else {
                 // Agent cannot move Sales to other Agent
                 $ui->assign('agents', ORM::for_table('tbl_users')->where('id', $admin['id'])->find_many());
-                $d = ORM::for_table('tbl_users')->where('root', $admin['id'])->find_one($id);
+                $d = ORM::for_table('tbl_users')->where('root', $admin['id'])->where('user_type', 'Sales')->find_one($id);
             }
         }
         if ($d) {
@@ -874,6 +874,12 @@ switch ($action) {
         $fullname = _post('fullname');
         $password = _post('password');
         $user_type = _post('user_type');
+        $allowedUserTypes = $admin['user_type'] === 'SuperAdmin'
+            ? ['Report', 'Agent', 'Sales', 'Admin', 'SuperAdmin']
+            : ($admin['user_type'] === 'Admin' ? ['Report', 'Agent', 'Sales'] : ['Sales']);
+        if (!in_array($user_type, $allowedUserTypes, true)) {
+            r2(getUrl('settings/users-add'), 'e', 'You are not allowed to create this user role.');
+        }
         $phone = _post('phone');
         $email = _post('email');
         $city = _post('city');
@@ -970,6 +976,14 @@ switch ($action) {
         }
 
         $id = _post('id');
+        if ((int)$id !== (int)$admin['id']) {
+            $allowedUserTypes = $admin['user_type'] === 'SuperAdmin'
+                ? ['Report', 'Agent', 'Sales', 'Admin', 'SuperAdmin']
+                : ($admin['user_type'] === 'Admin' ? ['Report', 'Agent', 'Sales'] : ['Sales']);
+            if (!in_array($user_type, $allowedUserTypes, true)) {
+                r2(getUrl('settings/users-edit/') . $id, 'e', 'You are not allowed to assign this user role.');
+            }
+        }
         if ($admin['id'] == $id) {
             $d = ORM::for_table('tbl_users')->find_one($id);
         } else {
@@ -982,7 +996,7 @@ switch ($action) {
                     ['user_type' => 'Sales']
                 ])->find_one($id);
             } else {
-                $d = ORM::for_table('tbl_users')->where('root', $admin['id'])->find_one($id);
+                $d = ORM::for_table('tbl_users')->where('root', $admin['id'])->where('user_type', 'Sales')->find_one($id);
             }
         }
         if (!$d) {
