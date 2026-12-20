@@ -18,13 +18,14 @@ require_once $rootPath . 'system/mobile/panel-app.php';
 require_once $rootPath . 'system/mobile/push.php';
 
 $db = ORM::get_db();
-$secureDir = trim((string)getenv('JM_OLT_SECURE_DIR'));
-if ($secureDir === '') $secureDir = $rootPath . 'system/secure';
-if (!is_dir($secureDir) && !@mkdir($secureDir, 0700, true) && !is_dir($secureDir)) {
-    error_log('OLT secure storage is unavailable');
+// The sync lock is runtime state, not secret material. Keep it in the
+// writable cache directory; never make the credential/key directory writable.
+$lockDir = $rootPath . 'system/cache';
+if (!is_dir($lockDir) && !@mkdir($lockDir, 0750, true) && !is_dir($lockDir)) {
+    error_log('OLT sync lock storage is unavailable');
     exit(1);
 }
-$lockPath = rtrim($secureDir, '/') . '/olt-sync.lock';
+$lockPath = rtrim($lockDir, '/') . '/olt-sync.lock';
 $lock = fopen($lockPath, 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
     exit(0);
