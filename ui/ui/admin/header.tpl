@@ -154,6 +154,26 @@
                 {/if}
                 <script>{literal}
                 document.addEventListener('DOMContentLoaded', function () {
+                    // Connect visible form labels to their controls for assistive technology.
+                    var formControls = document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea');
+                    formControls.forEach(function (control, index) {
+                        if ((control.labels && control.labels.length) || control.getAttribute('aria-label') || control.getAttribute('aria-labelledby')) return;
+                        var group = control.closest('.form-group');
+                        var labels = group ? group.querySelectorAll('label') : [];
+                        var groupControls = group ? group.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea') : [];
+                        if (labels.length === 1 && groupControls.length === 1) {
+                            if (!control.id) control.id = 'jm-a11y-field-' + index;
+                            labels[0].htmlFor = control.id;
+                        }
+                        if (!control.labels || !control.labels.length) {
+                            var fallbackName = control.getAttribute('placeholder') || control.getAttribute('name') || control.id || 'Form control';
+                            fallbackName = fallbackName === 'reseller_id' ? 'Reseller' : fallbackName.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+                            control.setAttribute('aria-label', fallbackName);
+                        }
+                    });
+                    var openSearchButton = document.getElementById('openSearch');
+                    if (openSearchButton && !openSearchButton.getAttribute('aria-label')) openSearchButton.setAttribute('aria-label', 'Open search');
+
                     var role = document.body.classList.contains('reseller-ui') ? 'agent' : 'admin';
                     var menu = document.querySelector('.sidebar-menu');
                     if (!menu) return;

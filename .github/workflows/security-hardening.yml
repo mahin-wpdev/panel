@@ -23,4 +23,5 @@ jobs:
           php -r '$x=json_decode(file_get_contents("version.json"),true,512,JSON_THROW_ON_ERROR);'
           php tests/security/security_hardening_test.php
           php tests/security/agent_user_management_isolation_test.php
+          php tests/accessibility/admin_form_labels_test.php
           php tests/mobile/presence_test.php
