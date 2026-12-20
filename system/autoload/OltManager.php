@@ -91,7 +91,7 @@ class OltManager {
             $socket=self::cdataConnect($olt);$rows=[];
             // This site currently provisions only PON 1; avoid timeouts on unused PONs.
             for($port=1;$port<=1;$port++){
-                $output=self::cdataCommand($socket,'show olt '.$port.' online-onu',18);
+                $output=self::cdataCommand($socket,'show olt '.$port.' online-onu',35);
                 $rows=array_merge($rows,self::parseCdataOnlineOnus($output,$port));
             }
             fclose($socket);$socket=null;

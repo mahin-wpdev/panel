@@ -86,7 +86,7 @@ foreach (ORM::for_table('tbl_olts')->where_not_equal('status', 'Disabled')->find
         $olt->last_sync_error = substr($e->getMessage(), 0, 255);
         $olt->updated_at = date('Y-m-d H:i:s');
         $olt->save();
-        echo 'OLT ' . $olt->id . ' failed' . PHP_EOL;
+        echo 'OLT ' . $olt->id . ' failed: ' . $e->getMessage() . PHP_EOL;
     }
 }
 
