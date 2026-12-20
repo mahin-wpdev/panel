@@ -304,7 +304,7 @@
                             if (r === 'reseller/payment-review') return 'payments';
                             if (matches(page, ['routers','pool/list','pool/port','odp','olts','olts/add','onus','onus/unassigned','onus/los','maps/customer','maps/routers','maps/odp'])) return 'network';
                             if (matches(page, ['message/send','message/send_bulk','appnotifications/send','reseller/templates','reseller/queue-monitor','reseller/sms-history'])) return 'communication';
-                            if (matches(page, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/phpnuxbill','logs/message'])) return 'reports';
+                            if (matches(page, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/list','logs/message','logs/sms-audit'])) return 'reports';
                             if (r.indexOf('settings/') === 0 || matches(page, ['customfield','widgets','paymentgateway','pluginmanager','plugin/reseller_wallets']) || r.indexOf('pages/') === 0) return 'settings';
                             if (r === 'community') return 'more';
                             return 'more';
@@ -329,7 +329,7 @@
                         orderPages(groups.wallet, ['reseller/wallets/overview','reseller/wallets/resellers','reseller/payment-review','reseller/wallets/topups','reseller/wallets/transactions','reseller/wallets/commission-settings','reseller/wallets/commission-reports','reseller/wallets/payment-gateways']);
                         orderPages(groups.payments, ['reseller/payment-review','reseller/wallets']);
                         orderPages(groups.communication, ['message/send','message/send_bulk','appnotifications/send','reseller/templates','reseller/queue-monitor','reseller/sms-history']);
-                        orderPages(groups.reports, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/phpnuxbill','logs/message']);
+                        orderPages(groups.reports, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/list','logs/message','logs/sms-audit']);
                         function makeGroup(title, icon, list, extraClass) {
                             var li = document.createElement('li');
                             li.className = 'treeview menu-new-category' + (extraClass ? ' ' + extraClass : '');
@@ -738,7 +738,7 @@
                             </a>
                             <ul class="treeview-menu">
                                 <li {if $_routes[1] eq 'list' }class="active" {/if}><a
-                                        href="{Text::url('logs/phpnuxbill')}">PhpNuxBill</a></li>
+                                        href="{Text::url('logs/list')}">System Activity</a></li>
                                 {if $_c['radius_enable']}
                                     <li {if $_routes[1] eq 'radius' }class="active" {/if}><a
                                             href="{Text::url('logs/radius')}">Radius</a>
@@ -746,6 +746,8 @@
                                 {/if}
                                 <li {if $_routes[1] eq 'message' }class="active" {/if}><a
                                     href="{Text::url('logs/message')}">Message</a></li>
+                                <li {if $_routes[1] eq 'sms-audit' }class="active" {/if}><a
+                                    href="{Text::url('logs/sms-audit')}">SMS Audit Log</a></li>
                                 {$_MENU_LOGS}
                             </ul>
                         </li>
