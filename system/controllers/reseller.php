@@ -1258,7 +1258,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $record=ORM::for_table('tbl_resellers')->where('user_id',$user['id'])->find_one();
             $isNewProfile=!$record;
             $before=[];
-            if($record){foreach(['name','reseller_code','customer_prefix','mobile','email','status','topup_bonus_percent','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','notes'] as $field)$before[$field]=$record[$field];}
+            if($record){foreach(['name','reseller_code','customer_prefix','mobile','email','status','topup_bonus_percent','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','daily_report_enabled','notes'] as $field)$before[$field]=$record[$field];}
             if(!$record){$record=ORM::for_table('tbl_resellers')->create();$record->user_id=$user['id'];$record->created_at=date('Y-m-d H:i:s');}
             $record->reseller_code=$resellerCode;$record->customer_prefix=$customerPrefix;$record->name=$profileName!==''?$profileName:$user['fullname'];
             $record->mobile=$profileMobile!==''?$profileMobile:$user['phone'];$record->email=$profileEmail!==''?$profileEmail:$user['email'];
@@ -1267,7 +1267,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if(isset($_POST['topup_bonus_percent']))$record->topup_bonus_percent=round((float)$bonusRate,2);
             if($isNewProfile)$record->status='active';
             $record->auto_approve_customers=isset($_POST['auto_approve_customers'])?1:0;
-            $record->allow_sms=isset($_POST['allow_sms'])?1:0;$record->allow_whatsapp=isset($_POST['allow_whatsapp'])?1:0;$record->allow_email=isset($_POST['allow_email'])?1:0;
+            $record->allow_sms=isset($_POST['allow_sms'])?1:0;$record->allow_whatsapp=isset($_POST['allow_whatsapp'])?1:0;$record->allow_email=isset($_POST['allow_email'])?1:0;$record->daily_report_enabled=isset($_POST['daily_report_enabled'])?1:0;
             $record->notes=$notes;$record->updated_at=date('Y-m-d H:i:s');$record->save();
             if($isNewProfile){
                 foreach(array_unique(array_filter(array_map('intval',(array)($_POST['package_ids']??[])))) as $packageId){
@@ -1275,7 +1275,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     if($package){$allow=ORM::for_table('tbl_reseller_packages')->create();$allow->reseller_id=$record->id;$allow->plan_id=$package->id;$allow->customer_price=(float)$package['price'];$allow->base_cost=(float)$package['price'];$allow->profit_type='percentage';$allow->profit_value=0;$allow->status=1;$allow->created_at=date('Y-m-d H:i:s');$allow->updated_at=date('Y-m-d H:i:s');$allow->save();}
                 }
             }
-            $after=[];foreach(['name','reseller_code','customer_prefix','mobile','email','status','topup_bonus_percent','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','notes'] as $field)$after[$field]=$record[$field];
+            $after=[];foreach(['name','reseller_code','customer_prefix','mobile','email','status','topup_bonus_percent','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','daily_report_enabled','notes'] as $field)$after[$field]=$record[$field];
             $changed=[];foreach($after as $field=>$value){if(!array_key_exists($field,$before)|| (string)$before[$field] !== (string)$value)$changed[]=$field;}
             foreach(['username','fullname','email','phone'] as $field){if(!array_key_exists($field,$userBefore)||(string)$userBefore[$field] !== (string)$user[$field])$changed[]='account_'.$field;}
             $changed=array_values(array_unique($changed));
