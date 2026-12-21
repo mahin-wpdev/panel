@@ -129,6 +129,13 @@
                 <div class="panel-heading"></div>
                 <div class="panel-body">
                     <div class="form-group">
+                        <label class="col-md-3 control-label">Auto Renewal</label>
+                        <div class="col-md-9">
+                            <label class="checkbox-inline"><input type="checkbox" name="auto_renewal" value="1" checked> Enable automatic package renewal</label>
+                            <p class="help-block">When the customer wallet has enough balance, the active package can renew automatically. Untick to disable for this customer.</p>
+                        </div>
+                    </div>
+                    <div class="form-group">
                         <label class="col-md-3 control-label">{Lang::T('Send welcome message')}</label>
                         <div class="col-md-9">
                             <label class="switch">

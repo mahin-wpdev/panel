@@ -1,4 +1,4 @@
-{include file="sections/header.tpl"}
+{include file="sections/header.tpl"}{literal}<style>@media(max-width:767px){body.sidebar-mini .content-wrapper,body.sidebar-mini .right-side,body.sidebar-mini .main-footer{margin-left:0!important;width:100%!important}body.sidebar-mini section.content{padding:10px!important}.box-body{padding:12px!important}}</style>{/literal}
 
 <div class="row">
     <div class="col-sm-4 col-md-4">
@@ -91,11 +91,6 @@
                         <b>{Lang::T('Balance')}</b> <span class="pull-right">{Lang::moneyFormat($d['balance'])}</span>
                     </li>
                     <li class="list-group-item">
-                        <b>{Lang::T('Auto Renewal')}</b> <span class="pull-right">{if
-                            $d['auto_renewal']}yes{else}no
-                            {/if}</span>
-                    </li>
-                    <li class="list-group-item">
                         <b>{Lang::T('Created On')}</b> <span
                             class="pull-right">{Lang::dateTimeFormat($d['created_at'])}</span>
                     </li>
@@ -129,6 +124,38 @@
         </div>
     </div>
     <div class="col-sm-8 col-md-8">
+        <div class="box box-warning">
+            <div class="box-header with-border"><h3 class="box-title"><i class="fa fa-credit-card"></i> Customer Wallet Management</h3></div>
+            <div class="box-body">
+                <p class="text-muted">Admin-only wallet adjustment. Add or remove balance with a required reason; each operation is audited.</p>
+                <div class="row">
+                    <div class="col-md-6">
+                        <form method="post" action="{Text::url('customers/wallet-adjust/', $d['id'])}">
+                            <input type="hidden" name="csrf_token" value="{$csrf_token}">
+                            <input type="hidden" name="operation_key" value="{$customer_wallet_credit_key}">
+                            <input type="hidden" name="operation" value="credit">
+                            <div class="form-group"><label>Add balance</label><input class="form-control" type="number" name="amount" min="0.01" step="0.01" required></div>
+                            <div class="form-group"><label>Reason</label><input class="form-control" name="note" maxlength="255" required></div>
+                            <button class="btn btn-success"><i class="fa fa-plus"></i> Add Balance</button>
+                        </form>
+                    </div>
+                    <div class="col-md-6">
+                        <form method="post" action="{Text::url('customers/wallet-adjust/', $d['id'])}">
+                            <input type="hidden" name="csrf_token" value="{$csrf_token}">
+                            <input type="hidden" name="operation_key" value="{$customer_wallet_debit_key}">
+                            <input type="hidden" name="operation" value="debit">
+                            <div class="form-group"><label>Remove balance</label><input class="form-control" type="number" name="amount" min="0.01" step="0.01" required></div>
+                            <div class="form-group"><label>Reason</label><input class="form-control" name="note" maxlength="255" required></div>
+                            <button class="btn btn-warning" onclick="return confirm('Remove this amount from customer wallet?')"><i class="fa fa-minus"></i> Remove Balance</button>
+                        </form>
+                    </div>
+                </div>
+                <hr><h4>Recent Admin Adjustments</h4>
+                <div class="table-responsive"><table class="table table-condensed table-bordered"><thead><tr><th>Date</th><th>Operation</th><th>Amount</th><th>Before</th><th>After</th><th>Reason</th></tr></thead><tbody>
+                {foreach $customer_wallet_adjustments as $entry}<tr><td>{$entry['created_at']|escape}</td><td>{$entry['operation']|escape}</td><td>{Lang::moneyFormat($entry['amount'])}</td><td>{Lang::moneyFormat($entry['balance_before'])}</td><td>{Lang::moneyFormat($entry['balance_after'])}</td><td>{$entry['note']|escape}</td></tr>{foreachelse}<tr><td colspan="6">No Admin adjustments yet.</td></tr>{/foreach}
+                </tbody></table></div>
+            </div>
+        </div>
         {if isset($arivoUsage)}
         <div class="box box-info">
             <div class="box-header with-border">
@@ -259,6 +286,26 @@
                                 {Lang::T('Expires On')} <span class="pull-right">{Lang::dateAndTimeFormat($package['expiration'],
                         $package['time'])}</span>
                             </li>
+                            {if in_array($_admin['user_type'],['SuperAdmin','Admin'])}
+                            <li class="list-group-item">
+                                <form method="post" action="{Text::url('customers/update-expiry/', $d['id'])}" class="form">
+                                    <input type="hidden" name="csrf_token" value="{$csrf_token}">
+                                    <input type="hidden" name="recharge_id" value="{$package['id']}">
+                                    <label>Change Expiry Date &amp; Time</label>
+                                    <div class="row">
+                                        <div class="col-xs-7">
+                                            <input type="date" name="expiration" class="form-control input-sm" value="{$package['expiration']|escape}" required>
+                                        </div>
+                                        <div class="col-xs-5">
+                                            <input type="time" name="expiry_time" class="form-control input-sm" value="{substr($package['time'],0,5)|escape}" required>
+                                        </div>
+                                    </div>
+                                    <button type="submit" class="btn btn-warning btn-sm btn-block" style="margin-top:8px" onclick="return confirm('Update this package expiry date and time?')">
+                                        <i class="fa fa-calendar"></i> Update Expiry
+                                    </button>
+                                </form>
+                            </li>
+                            {/if}
                             <li class="list-group-item">
                                 {$package['routers']} <span class="pull-right">{$package['method']}</span>
                             </li>
@@ -325,5 +372,44 @@
 {/if}
 <div class="row"><div class="col-md-12"><div class="box box-info"><div class="box-header"><h3 class="box-title"><i class="fa fa-plug"></i> ONU / Fiber Network</h3></div><div class="box-body">{if $customerOnu}<table class="table table-bordered"><tr><th>OLT</th><th>PON / ONU</th><th>MAC</th><th>Status</th><th>RX / TX</th><th>Last Seen</th></tr><tr><td>{$customerOnu['olt_id']}</td><td>{$customerOnu['slot_number']}/{$customerOnu['pon_port']} / {$customerOnu['onu_id']}</td><td>{$customerOnu['mac_address']}</td><td>{$customerOnu['status']}</td><td>{$customerOnu['rx_power']} / {$customerOnu['tx_power']} dBm</td><td>{$customerOnu['last_seen']}</td></tr></table>{else}<form class="form-inline" method="post" action="{Text::url('customers/assign-onu/', $d['id'])}"><input type="hidden" name="csrf_token" value="{$csrf_token}"><label>Assign discovered ONU: </label> <select class="form-control" name="onu_id" required><option value="">Select ONU</option>{foreach $unassignedOnus as $onu}<option value="{$onu['id']}">{$onu['name']} — PON {$onu['slot_number']}/{$onu['pon_port']}, ONU {$onu['onu_id']} — {$onu['mac_address']}</option>{/foreach}</select> <button class="btn btn-primary">Assign ONU</button></form>{/if}</div></div></div></div>
 <div class="row"><div class="col-md-12"><div class="box box-primary"><div class="box-header"><h3 class="box-title"><i class="fa fa-area-chart"></i> Traffic Monitor & Total Data Usage</h3><span class="pull-right text-muted">Auto refresh: 1 second</span></div><div class="box-body"><div id="traffic-state" class="text-muted">Connecting to MikroTik monitor…</div><div id="traffic-data" class="row" style="display:none"><div class="col-md-3"><b>Accounting Download</b><div id="total-download">—</div></div><div class="col-md-3"><b>Accounting Upload</b><div id="total-upload">—</div></div><div class="col-md-3"><b>Accounting Total</b><div id="total-usage">—</div></div><div class="col-md-3"><b>Live Status</b><div id="traffic-status">—</div></div><div class="col-md-3"><b>Current Download</b><div id="download-speed">—</div></div><div class="col-md-3"><b>Current Upload</b><div id="upload-speed">—</div></div><div class="col-md-3"><b>Interface Total Usage</b><div id="session-total">—</div></div><div class="col-md-3"><b>Connection Uptime</b><div id="session-uptime">—</div></div></div></div></div></div></div>
-<div class="box box-default"><div class="box-header"><h3 class="box-title">Live Bandwidth Graph</h3></div><div class="box-body"><canvas id="traffic-chart" height="100"></canvas></div></div><script src="https://cdn.jsdelivr.net/npm/chart.js"></script><script>{literal}(function(){var chart;function byId(id){return document.getElementById(id);}function graph(x){if(!window.Chart)return;if(!chart){chart=new Chart(byId('traffic-chart').getContext('2d'),{type:'line',data:{labels:[],datasets:[{label:'Download Mbps',borderColor:'#00a65a',fill:false,data:[]},{label:'Upload Mbps',borderColor:'#00c0ef',fill:false,data:[]}]},options:{animation:false,responsive:true}});}var d=chart.data;d.labels.push(new Date().toLocaleTimeString());d.datasets[0].data.push((x.download_bps||0)/1000000);d.datasets[1].data.push((x.upload_bps||0)/1000000);if(d.labels.length>60){d.labels.shift();d.datasets[0].data.shift();d.datasets[1].data.shift();}chart.update();}function text(id,value){byId(id).textContent=value||'—';}function loadTraffic(){fetch('{/literal}{Text::url('customers/traffic/')}{$d['id']}{literal}',{credentials:'same-origin'}).then(function(r){if(!r.ok)throw new Error('request failed');return r.json();}).then(function(x){text('total-download',x.total_download);text('total-upload',x.total_upload);text('total-usage',x.total_usage);text('traffic-status',x.connected===true?'Online':(x.connected===false?'Offline':'Unavailable'));text('download-speed',x.download_speed);text('upload-speed',x.upload_speed);text('session-total',x.session_total);text('session-uptime',x.uptime);byId('traffic-data').style.display='block';graph(x);byId('traffic-state').textContent=x.accounting_available?'Live monitor + accounting total updated.':'Live monitor updated; accounting record unavailable.';}).catch(function(){byId('traffic-state').textContent='Traffic monitor is unavailable.';});}loadTraffic();setInterval(loadTraffic,1000);})();{/literal}</script>
+<div class="box box-default"><div class="box-header"><h3 class="box-title">Live Bandwidth Graph</h3></div><div class="box-body"><canvas id="traffic-chart" height="100"></canvas></div></div><script src="https://cdn.jsdelivr.net/npm/chart.js"></script><script>{literal}(function () {
+    var chart = null, busy = false, timer = null, points = 60;
+    var endpoint = '{/literal}{Text::url('customers/traffic/')}{$d['id']}{literal}';
+    function byId(id) { return document.getElementById(id); }
+    function text(id, value) { var n = byId(id); if (n) n.textContent = value == null || value === '' ? '—' : String(value); }
+    function draw(data) {
+        if (!window.Chart || !byId('traffic-chart')) return;
+        if (!chart) chart = new Chart(byId('traffic-chart').getContext('2d'), {
+            type: 'line', data: { labels: [], datasets: [
+                { label: 'Download Mbps', data: [], borderColor: '#16a36a', backgroundColor: 'rgba(22,163,106,.08)', fill: true, tension: .32, pointRadius: 0, borderWidth: 2 },
+                { label: 'Upload Mbps', data: [], borderColor: '#3286d8', backgroundColor: 'rgba(50,134,216,.06)', fill: true, tension: .32, pointRadius: 0, borderWidth: 2 }
+            ] }, options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { intersect: false, mode: 'index' },
+                plugins: { legend: { position: 'bottom' } }, scales: { x: { display: true, grid: { display: false } }, y: { beginAtZero: true, title: { display: true, text: 'Mbps' } } } }
+        });
+        var d = chart.data; d.labels.push(new Date().toLocaleTimeString());
+        d.datasets[0].data.push((Number(data.download_bps) || 0) / 1000000);
+        d.datasets[1].data.push((Number(data.upload_bps) || 0) / 1000000);
+        while (d.labels.length > points) { d.labels.shift(); d.datasets.forEach(function (set) { set.data.shift(); }); }
+        chart.update('none');
+    }
+    function schedule() { if (timer) clearTimeout(timer); timer = setTimeout(loadTraffic, document.hidden ? 3000 : 1000); }
+    function loadTraffic() {
+        if (busy || document.hidden) { schedule(); return; }
+        busy = true;
+        fetch(endpoint, { credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'application/json' } })
+            .then(function (r) { if (!r.ok) throw new Error('Traffic request failed'); return r.json(); })
+            .then(function (x) {
+                text('total-download', x.total_download); text('total-upload', x.total_upload); text('total-usage', x.total_usage);
+                text('traffic-status', x.connected === true ? 'Online' : (x.connected === false ? 'Offline' : 'Unavailable'));
+                text('download-speed', x.download_speed); text('upload-speed', x.upload_speed); text('session-total', x.session_total); text('session-uptime', x.uptime);
+                if (byId('traffic-data')) byId('traffic-data').style.display = 'block';
+                if (byId('traffic-state')) byId('traffic-state').textContent = x.accounting_available ? 'Live monitor and accounting updated.' : 'Live monitor updated; accounting data unavailable.';
+                draw(x);
+            })
+            .catch(function () { if (byId('traffic-state')) byId('traffic-state').textContent = 'Traffic monitor temporarily unavailable; retrying automatically.'; })
+            .finally(function () { busy = false; schedule(); });
+    }
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && !busy) loadTraffic(); });
+    loadTraffic();
+}());{/literal}</script>
 {include file="sections/footer.tpl"}

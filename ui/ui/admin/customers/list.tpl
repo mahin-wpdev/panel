@@ -24,10 +24,10 @@
                 </div>
                 {/if}
                 {$customer_list_title|default:'Main ISP Customers'|escape}
-                {if $reseller_customer_view}<a class="btn btn-default btn-xs pull-right" style="margin-right:8px" href="{Text::url('reseller/resellers')}"><i class="fa fa-arrow-left"></i> Reseller List</a>{/if}
+                {if $reseller_customer_view && !$reseller_own_customer_list}<a class="btn btn-default btn-xs pull-right" style="margin-right:8px" href="{Text::url('reseller/resellers')}"><i class="fa fa-arrow-left"></i> Reseller List</a>{/if}
             </div>
             <div class="panel-body">
-                {if $reseller_customer_view}<div class="alert alert-info"><b>Approval:</b> <a href="{$customer_list_url}">All</a> | <a href="{$customer_list_url}&approval=pending">Pending</a> | <a href="{$customer_list_url}&approval=approved">Approved</a></div>{/if}
+                {if $reseller_customer_view && !$reseller_own_customer_list}<div class="alert alert-info"><b>Approval:</b> <a href="{$customer_list_url}">All</a> | <a href="{$customer_list_url}&approval=pending">Pending</a> | <a href="{$customer_list_url}&approval=approved">Approved</a></div>{/if}
                 <form id="site-search" method="post" action="{$customer_list_url}">
                     <input type="hidden" name="csrf_token" value="{$csrf_token}">
                     <div class="md-whiteframe-z1 mb20 text-center" style="padding: 15px">
@@ -81,17 +81,17 @@
                                 <div class="input-group-btn">
                                     <button class="btn btn-primary" type="submit"><span class="fa fa-search"></span>
                                         {Lang::T('Search')}</button>
-                                    <button class="btn btn-info" type="submit" name="export" value="csv">
+                                    {if !$reseller_customer_view}<button class="btn btn-info" type="submit" name="export" value="csv">
                                         <span class="glyphicon glyphicon-download" aria-hidden="true"></span> CSV
-                                    </button>
+                                    </button>{/if}
                                 </div>
                             </div>
                         </div>
                         <div class="col-lg-1">
-                            <a href="{Text::url('customers/add')}" class="btn btn-success text-black btn-block"
+                            {if !$reseller_customer_view || $reseller_can_customer_create}<a href="{if $reseller_customer_view}{Text::url('reseller/customer-add')}{else}{Text::url('customers/add')}{/if}" class="btn btn-success text-black btn-block"
                                 title="{Lang::T('Add')}">
                                 <i class="ion ion-android-add"></i><i class="glyphicon glyphicon-user"></i>
-                            </a>
+                            </a>{/if}
                         </div>
                     </div>
                 </form>
@@ -110,6 +110,7 @@
                                 <th>{Lang::T('Package')}</th>
                                 <th>{Lang::T('Service Type')}</th>
                                 <th>PPPOE</th>
+                                <th>Online Status</th>
                                 <th>{Lang::T('Status')}</th>
                                 {if $reseller_customer_view}<th>Approval</th>{/if}
                                 <th>{Lang::T('Created On')}</th>
@@ -120,7 +121,7 @@
                             {foreach $d as $ds}
                             <tr {if $ds['status'] !='Active' }class="danger" {/if}>
                                 <td><input type="checkbox" name="customer_ids[]" value="{$ds['id']}"></td>
-                                <td onclick="window.location.href = '{Text::url('customers/view/', $ds['id'])}'"
+                                <td onclick="window.location.href = '{if $reseller_customer_view}{Text::url('reseller/customer-view/', $ds['id'])}{else}{Text::url('customers/view/', $ds['id'])}{/if}'"
                                     style="cursor:pointer;">{$ds['username']}</td>
                                 <td>
                                     <a href="{$app_url}/{$UPLOAD_PATH}{$ds['photo']}" target="photo">
@@ -128,7 +129,7 @@
                                     </a>
                                 </td>
                                 <td>{$ds['account_type']}</td>
-                                <td onclick="window.location.href = '{Text::url('customers/view/', $ds['id'])}'"
+                                <td onclick="window.location.href = '{if $reseller_customer_view}{Text::url('reseller/customer-view/', $ds['id'])}{else}{Text::url('customers/view/', $ds['id'])}{/if}'"
                                     style="cursor: pointer;">{$ds['fullname']}</td>
                                 <td>{Lang::moneyFormat($ds['balance'])}</td>
                                 <td align="center">
@@ -146,23 +147,23 @@
                                             class="glyphicon glyphicon-map-marker"></i></a>
                                     {/if}
                                 </td>
-                                <td align="center" api-get-text="{Text::url('autoload/plan_is_active/')}{$ds['id']}">
-                                    <span class="label label-default">&bull;</span>
-                                </td>
+                                <td align="center">{if $ds->package_name}<span class="label label-primary">{$ds->package_name|escape}</span><br><small class="text-muted">মেয়াদ: {$ds->package_expiry|escape}</small>{else}<span class="text-muted">প্যাকেজ নেই</span>{/if}</td>
                                 <td>{$ds['service_type']}</td>
                                 <td>
                                     {$ds['pppoe_username']}
                                     {if !empty($ds['pppoe_username']) && !empty($ds['pppoe_ip'])}:{/if}
                                     {$ds['pppoe_ip']}
                                 </td>
-                                <td>{Lang::T($ds['status'])}</td>
+                                <td>{if $ds->live_status=='Online'}<span class="label label-success">Online</span>{elseif $ds->live_status=='Offline'}<span class="label label-danger">Offline</span>{else}<span class="label label-default">Unknown</span>{/if}</td>
+                                <td><span class="label label-{$ds->service_status_class|default:'default'|escape}" title="অ্যাকাউন্ট: {$ds['status']|escape}">{$ds->service_status|default:$ds['status']|escape}</span></td>
                                 {if $reseller_customer_view}<td>{if $ds['approval_status']=='pending'}<span class="label label-warning">Pending</span>{else}<span class="label label-success">Approved</span>{/if}</td>{/if}
                                 <td>{Lang::dateTimeFormat($ds['created_at'])}</td>
                                 <td align="center">
-                                    {if $reseller_customer_view && $ds['approval_status']=='pending'}<form method="post" action="{Text::url('reseller/approve-customer')}" style="display:inline"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="customer_id" value="{$ds['id']}"><button class="btn btn-warning btn-xs" onclick="return confirm('Approve this customer?')"><i class="fa fa-check"></i> Approve</button></form>{/if} <a href="{Text::url('customers/view/')}{$ds['id']}" id="{$ds['id']}"
+                                    {if $reseller_customer_view && $ds['approval_status']=='pending'}<form method="post" action="{Text::url('reseller/approve-customer')}" style="display:inline"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="customer_id" value="{$ds['id']}"><button class="btn btn-warning btn-xs" onclick="return confirm('Approve this customer?')"><i class="fa fa-check"></i> Approve</button></form>{/if} <a href="{if $reseller_customer_view}{Text::url('reseller/customer-view/')}{else}{Text::url('customers/view/')}{/if}{$ds['id']}" id="{$ds['id']}"
                                         style="margin: 0px; color:black"
                                         class="btn btn-success btn-xs">&nbsp;&nbsp;{Lang::T('View')}&nbsp;&nbsp;</a>
-                                    <a href="{Text::url('customers/edit/', $ds['id'], '&token=', $csrf_token)}"
+                                    {if $reseller_customer_view && $reseller_can_customer_recharge && $reseller_can_package_change && $ds->current_plan_id>0 && $ds->current_package_price!=''}<form method="post" action="{Text::url('reseller/customer-recharge')}" style="display:inline" onsubmit="return confirm('Recharge {$ds->package_name|escape:'javascript'} for customer {$ds['username']|escape:'javascript'}?\nAmount: {$ds->current_package_price|escape:'javascript'} plus applicable tax.\nThis will renew the CURRENT package and deduct the amount from your reseller wallet. Continue?')"><input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="customer_id" value="{$ds['id']}"><input type="hidden" name="plan_id" value="{$ds->current_plan_id}"><input type="hidden" name="operation_key" value="{$ds->recharge_operation_key}"><button type="submit" class="btn btn-primary btn-xs" title="Recharge current package"><i class="fa fa-bolt"></i> Recharge</button></form>{/if}
+                                    {if !$reseller_customer_view}<a href="{Text::url('customers/edit/', $ds['id'], '&token=', $csrf_token)}"
                                         id="{$ds['id']}" style="margin: 0px; color:black"
                                         class="btn btn-info btn-xs">&nbsp;&nbsp;{Lang::T('Edit')}&nbsp;&nbsp;</a>
                                     <a href="{Text::url('customers/sync/', $ds['id'], '&token=', $csrf_token)}"
@@ -170,13 +171,13 @@
                                         class="btn btn-success btn-xs">&nbsp;&nbsp;{Lang::T('Sync')}&nbsp;&nbsp;</a>
                                     <a href="{Text::url('plan/recharge/', $ds['id'], '&token=', $csrf_token)}"
                                         id="{$ds['id']}" style="margin: 0px;"
-                                        class="btn btn-primary btn-xs">{Lang::T('Recharge')}</a>
+                                        class="btn btn-primary btn-xs">{Lang::T('Recharge')}</a>{else}{if $reseller_can_customer_edit}<a href="{Text::url('reseller/customer-edit/', $ds['id'])}" class="btn btn-info btn-xs">Edit</a>{/if}<a href="{Text::url('reseller/customer-sync/', $ds['id'], '&token=', $csrf_token)}" class="btn btn-success btn-xs" onclick="return confirm('এই গ্রাহকের সক্রিয় প্যাকেজ রাউটারে Sync করবেন?')" title="Router sync"><i class="fa fa-refresh"></i> Sync</a>{/if}
                                 </td>
                             </tr>
                             {/foreach}
                         </tbody>
                     </table>
-                    <div class="row" style="padding: 5px">
+                    {if !$reseller_customer_view}<div class="row" style="padding: 5px">
                         <div class="col-lg-3 col-lg-offset-9">
                             <div class="btn-group btn-group-justified" role="group">
                                 <!-- <div class="btn-group" role="group">
@@ -192,8 +193,8 @@
                             </div>
                         </div>
                     </div>
-                </div>
-                {include file="pagination.tpl"}
+                </div>{/if}
+                {if $reseller_customer_view}<div class="text-muted">Showing {$d|@count} of {$reseller_list_total} customers</div>{else}{include file="pagination.tpl"}{/if}
             </div>
         </div>
     </div>

@@ -61,21 +61,61 @@ class ResellerWallet
             if($balance+$amount>$max+0.0001)throw new RuntimeException('Maximum wallet balance would be exceeded. Contact Admin.');}
     }
 
-    public static function createTopup($reseller,$amount,$gateway)
+    /** Enforce the same daily and maximum-balance limits for customer-transfer credits. */
+    public static function assertCanCredit(int $resellerId,$amount): void
     {
-        $amount=round((float)$amount,2);$gateway=strtolower(trim((string)$gateway));
-        if($amount<=0||$amount>1000000)throw new RuntimeException('Enter a valid top-up amount.');
-        if(!isset(self::gateways()[$gateway]))throw new RuntimeException('Unsupported payment gateway.');
-        $setting=ORM::for_table('tbl_autopayment_gateway_settings')->where('gateway',$gateway)->find_one();
-        if(!$setting||(int)$setting['is_enabled']!==1||trim((string)$setting['receiver_number'])==='')throw new RuntimeException('This Admin gateway is not configured or enabled.');
-        $quote=ResellerCommission::quote($amount,(float)$reseller['topup_bonus_percent'],ResellerCommission::enabled());$rate=$quote['rate'];$bonus=$quote['commission'];self::assertCreditLimits((int)$reseller['id'],$amount+$bonus);$ref=self::makeRef();
-        $q=self::db()->prepare("INSERT INTO tbl_reseller_topup_requests(reseller_id,amount,bonus_percent,bonus_amount,total_credit,gateway,ref_code,status,expires_at)
-            VALUES(?,?,?,?,?,?,?,'pending',DATE_ADD(NOW(),INTERVAL 30 MINUTE))");
-        $q->execute([(int)$reseller['id'],$amount,$rate,$bonus,$amount+$bonus,$gateway,$ref]);
-        return ['id'=>(int)self::db()->lastInsertId(),'amount'=>$amount,'bonus_percent'=>$rate,'bonus'=>$bonus,'total'=>$amount+$bonus,
-            'gateway'=>$gateway,'gateway_name'=>self::gateways()[$gateway],'receiver'=>$setting['receiver_number'],'ref'=>$ref,'expires'=>date('Y-m-d H:i:s',time()+1800)];
+        self::assertCreditLimits($resellerId,$amount);
     }
 
+    /** Credit an Admin-receiver SMS wallet top-up exactly once after strict reference matching. */
+    public static function processSmsWalletTopup(PDO $pdo,string $gateway,array $payment,string $sms,string $deviceId,int $localId): string
+    {
+        $amount=round((float)($payment['amount']??0),2);
+        $trxid=trim((string)($payment['trxid']??''));
+        $reference=strtolower(trim((string)($payment['username']??$payment['ref']??'')));
+        if($amount<=0||$amount>1000000||!preg_match('/^[A-Za-z0-9]{6,40}$/D',$trxid)||!preg_match('/^[a-z0-9_-]{2,64}\.reseller$/D',$reference))return 'unverified';
+        $gatewayKey=self::gatewayEventKey($gateway);
+        if(!jm_sms_reserve_payment_receipt($pdo,$gateway,$trxid,$deviceId,$localId))return 'duplicate';
+        $db=self::db();
+        $lockName='jm_reseller_topup_sms_'.substr(hash('sha256',$gatewayKey.':'.$trxid),0,32);
+        $lock=$db->prepare('SELECT GET_LOCK(?,0)');$lock->execute([$lockName]);
+        if((int)$lock->fetchColumn()!==1){$db->prepare("UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message='Wallet top-up processor is busy; resend SMS processing will retry safely.',completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=? AND status='processing'")->execute([$gatewayKey,$trxid,$deviceId,$localId]);return 'failed';}
+        try{
+            $db->beginTransaction();
+            $events=$db->prepare('SELECT id,event_type,reference_code,status FROM tbl_reseller_wallet_payment_events WHERE gateway=? AND gateway_trxid=? FOR UPDATE');
+            $events->execute([$gatewayKey,$trxid]);$existing=$events->fetch(PDO::FETCH_ASSOC);
+            if($existing){$db->rollBack();$db->prepare("UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message='Duplicate provider TrxID',completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute([$gatewayKey,$trxid,$deviceId,$localId]);return 'duplicate';}
+            $rows=$db->query("SELECT id,name FROM tbl_resellers WHERE status='active'")->fetchAll(PDO::FETCH_ASSOC);
+            $matches=[];
+            foreach($rows as $row){
+                $slug=strtolower((string)preg_replace('/[^a-z0-9]/i','',(string)$row['name']));
+                if($slug!=='' && hash_equals($slug.'.reseller',$reference))$matches[]=$row;
+            }
+            if(count($matches)!==1)throw new RuntimeException(count($matches)===0?'No active reseller matches the payment reference.':'Payment reference matches multiple reseller accounts.');
+            $rid=(int)$matches[0]['id'];
+            self::ensureWallet($rid);
+            $q=$db->prepare('SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE');$q->execute([$rid]);$wallet=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$wallet||$wallet['status']!=='active')throw new RuntimeException('Reseller wallet is locked or unavailable.');
+            self::assertCreditLimits($rid,$amount);
+            $before=round((float)$wallet['balance'],2);$reserved=round((float)$wallet['reserved_balance'],2);$after=round($before+$amount,2);
+            $u=$db->prepare('UPDATE tbl_reseller_wallets SET balance=? WHERE id=? AND balance=?');$u->execute([$after,(int)$wallet['id'],$before]);
+            if($u->rowCount()!==1)throw new RuntimeException('Wallet balance changed; retry required.');
+            $idempotency='sms-wallet-topup:'.hash('sha256',$gatewayKey.':'.$trxid);
+            self::ledger($db,['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved],'sms_wallet_topup','credit',$amount,$after,$reserved,$idempotency,'payment_sms',null,'Automatic SMS wallet top-up; TrxID '.$trxid,0,null);
+            $event=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'reseller_wallet_topup',?,?, 'credited','Automatic Admin SMS verified wallet top-up')");
+            $event->execute([$gatewayKey,$trxid,$rid,substr($reference,0,32),hash('sha256',$sms)]);
+            $db->prepare("UPDATE tbl_mobile_payment_receipts SET status='credited',outcome_message=?,completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute(['Reseller wallet credited: '.number_format($amount,2),$gatewayKey,$trxid,$deviceId,$localId]);
+            $audit=$db->prepare("INSERT INTO tbl_reseller_activity_logs(reseller_id,user_id,action,details,created_at) VALUES(?,NULL,'reseller.wallet.sms_topup',?,NOW())");
+            $audit->execute([$rid,json_encode(['gateway'=>$gateway,'trxid'=>$trxid,'reference'=>$reference,'amount'=>$amount,'balance_before'=>$before,'balance_after'=>$after],JSON_UNESCAPED_SLASHES)]);
+            $db->commit();
+            try{if(!class_exists('ResellerNotificationCenter'))require_once __DIR__.'/ResellerNotificationCenter.php';ResellerNotificationCenter::notifyEvent($rid,'wallet_topup',['amount'=>number_format($amount,2,'.',''),'balance'=>number_format($after,2,'.','')]);}catch(Throwable $notifyError){error_log('[ResellerNotification] '.$notifyError->getMessage());}
+            return 'credited';
+        }catch(Throwable $e){
+            if($db->inTransaction())$db->rollBack();
+            try{$db->prepare("UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message=?,completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute([substr($e->getMessage(),0,500),$gatewayKey,$trxid,$deviceId,$localId]);}catch(Throwable $ignored){}
+            error_log('[Reseller SMS wallet top-up] '.$e->getMessage());return 'failed';
+        }finally{$release=$db->prepare('SELECT RELEASE_LOCK(?)');$release->execute([$lockName]);}
+    }
     public static function saveGateway($rid,$gateway,$receiver)
     {
         $gateway=strtolower(trim((string)$gateway));$receiver=trim((string)$receiver);
@@ -84,33 +124,6 @@ class ResellerWallet
         $q=self::db()->prepare("INSERT INTO tbl_reseller_gateway_configs(reseller_id,gateway,receiver_number,is_enabled) VALUES(?,?,?,1)
             ON DUPLICATE KEY UPDATE receiver_number=VALUES(receiver_number),is_enabled=1");
         $q->execute([(int)$rid,$gateway,$receiver]);
-    }
-
-    public static function createCustomerIntent($rid,$customerId,$planId,$gateway)
-    {
-        $gateway=strtolower(trim((string)$gateway));
-        if(!isset(self::gateways()[$gateway]))throw new RuntimeException('Unsupported gateway.');
-        $customer=ORM::for_table('tbl_customers')->where('id',(int)$customerId)->where('reseller_id',(int)$rid)->find_one();
-        if(!$customer)throw new RuntimeException('Customer is not assigned to this reseller.');
-        if($customer['status']!=='Active')throw new RuntimeException('Customer service must be Active before a paid package recharge can be created.');
-        if(($customer['approval_status']??'approved')!=='approved')throw new RuntimeException('Customer requires Admin approval.');
-        $pkg=ORM::for_table('tbl_reseller_packages')->where('reseller_id',(int)$rid)->where('plan_id',(int)$planId)->where('status',1)->find_one();
-        if(!$pkg)throw new RuntimeException('This package is not assigned to your reseller account.');
-        $plan=ORM::for_table('tbl_plans')->where('id',(int)$planId)->where('enabled',1)->find_one();
-        if(!$plan)throw new RuntimeException('Package is disabled.');
-        $active=ORM::for_table('tbl_user_recharges')->where('customer_id',(int)$customerId)->where('status','on')->order_by_desc('id')->find_one();
-        $currentAssignment=$active?ORM::for_table('tbl_reseller_packages')->where('reseller_id',(int)$rid)->where('plan_id',(int)$active['plan_id'])->find_one():null;
-        ResellerPackageManager::assertRechargeAllowed($pkg->as_array(),$active?$active->as_array():null,(int)$planId,$currentAssignment?$currentAssignment->as_array():null);
-        $cfg=ORM::for_table('tbl_reseller_gateway_configs')->where('reseller_id',(int)$rid)->where('gateway',$gateway)->where('is_enabled',1)->find_one();
-        if(!$cfg||trim((string)$cfg['receiver_number'])==='')throw new RuntimeException('Configure your merchant receiver first.');
-        // The Admin-set reseller customer price is authoritative; request data cannot override it.
-        $price=(float)ResellerPackageManager::validatePrice($pkg['customer_price']);
-        $ref=self::makeRef();
-        $q=self::db()->prepare("INSERT INTO tbl_reseller_customer_payments(reseller_id,customer_id,plan_id,expected_amount,gateway,ref_code,status,expires_at)
-            VALUES(?,?,?,?,?,?,'pending',DATE_ADD(NOW(),INTERVAL 30 MINUTE))");
-        $q->execute([(int)$rid,(int)$customerId,(int)$planId,$price,$gateway,$ref]);
-        return ['id'=>(int)self::db()->lastInsertId(),'customer'=>$customer['username'],'plan'=>$plan['name_plan'],'amount'=>$price,
-            'gateway'=>$gateway,'gateway_name'=>self::gateways()[$gateway],'receiver'=>$cfg['receiver_number'],'ref'=>$ref];
     }
 
     private static function validateAdminOperationKey($key)
@@ -139,6 +152,54 @@ class ResellerWallet
         $q->execute([$rid,$adminId,$action,json_encode($details,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)]);
     }
 
+    /** Reserve reseller funds, activate the package, then settle the debit exactly once. */
+    public static function purchaseCustomer(int $rid,int $customerId,$amount,string $operationKey,callable $purchase): string
+    {
+        $amount=round((float)$amount,2);
+        if($rid<1||$customerId<1||!is_finite($amount)||$amount<=0||!preg_match('/^[a-f0-9]{32}$/i',$operationKey))throw new InvalidArgumentException('Invalid reseller recharge request.');
+        $db=self::db();$lockName='jm_reseller_wallet_'.$rid;$lock=$db->prepare('SELECT GET_LOCK(?,0)');$lock->execute([$lockName]);
+        if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Reseller wallet is busy; retry shortly.');
+        $debitKey='reseller-recharge:'.$operationKey.':debit';$reserved=false;$reserveKey='';$releaseKey='';
+        try{
+            $db->beginTransaction();$q=$db->prepare('SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE');$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$w||$w['status']!=='active')throw new RuntimeException('Reseller wallet is unavailable or locked.');
+            $q=$db->prepare('SELECT id FROM tbl_reseller_wallet_transactions WHERE idempotency_key=? LIMIT 1');$q->execute([$debitKey]);
+            if($q->fetchColumn()){
+                $db->commit();$q=$db->prepare('SELECT invoice FROM tbl_transactions WHERE user_id=? AND recharge_operation_key=? ORDER BY id DESC LIMIT 1');$q->execute([$customerId,$operationKey]);$invoice=$q->fetchColumn();
+                if($invoice)return (string)$invoice;throw new RuntimeException('This recharge was already charged; Admin reconciliation is required.');
+            }
+            $invoiceQuery=$db->prepare('SELECT invoice FROM tbl_transactions WHERE user_id=? AND recharge_operation_key=? ORDER BY id DESC LIMIT 1');$invoiceQuery->execute([$customerId,$operationKey]);$existingInvoice=$invoiceQuery->fetchColumn();
+            $reservePrefix='reseller-recharge:'.$operationKey.':reserve:';$reserveQuery=$db->prepare('SELECT idempotency_key FROM tbl_reseller_wallet_transactions WHERE reseller_id=? AND reference_type=? AND reference_id=? AND idempotency_key LIKE ? ORDER BY id DESC LIMIT 20');
+            $reserveQuery->execute([$rid,'customer_recharge',$customerId,$reservePrefix.'%']);$pendingReserve=null;
+            foreach($reserveQuery->fetchAll(PDO::FETCH_COLUMN) as $candidate){$token=substr((string)$candidate,strlen($reservePrefix));if($token==='')continue;$candidateRelease='reseller-recharge:'.$operationKey.':release:'.$token;$check=$db->prepare('SELECT id FROM tbl_reseller_wallet_transactions WHERE idempotency_key=? LIMIT 1');$check->execute([$candidateRelease]);if(!$check->fetchColumn()){$pendingReserve=(string)$candidate;$reserveKey=$pendingReserve;$releaseKey=$candidateRelease;break;}}
+            $before=round((float)$w['balance'],2);$reservedBefore=round((float)$w['reserved_balance'],2);
+            if($pendingReserve!==null){
+                if($reservedBefore+0.0001<$amount)throw new RuntimeException('A previous recharge reservation needs Admin reconciliation.');
+                $reserved=true;
+            }else{
+                if($before-$reservedBefore+self::dueLimit($rid)+0.0001<$amount)throw new RuntimeException('Insufficient reseller wallet balance and approved due limit. Top up first.');
+                $token=bin2hex(random_bytes(8));$reserveKey=$reservePrefix.$token;$releaseKey='reseller-recharge:'.$operationKey.':release:'.$token;
+                $reservedAfter=round($reservedBefore+$amount,2);$u=$db->prepare('UPDATE tbl_reseller_wallets SET reserved_balance=? WHERE id=? AND balance-reserved_balance>=?');$u->execute([$reservedAfter,(int)$w['id'],$amount]);if($u->rowCount()!==1)throw new RuntimeException('Unable to reserve reseller wallet funds.');
+                self::ledger($db,$w,'customer_package_recharge','reserve',$amount,$before,$reservedAfter,$reserveKey,'customer_recharge',$customerId,'Reserved for package recharge');$reserved=true;
+            }
+            $db->commit();
+            $invoice=$existingInvoice?(string)$existingInvoice:$purchase();
+            if(!is_string($invoice)||$invoice==='')throw new RuntimeException('Package activation did not complete.');
+            $db->beginTransaction();$q=$db->prepare('SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE');$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$w||(float)$w['reserved_balance']+0.0001<$amount||(float)$w['balance']-(float)$w['reserved_balance']+self::dueLimit($rid)<-0.0001)throw new RuntimeException('Package activated but wallet settlement failed; reserved funds are held for Admin reconciliation.');
+            $after=round((float)$w['balance']-$amount,2);$reservedAfter=round((float)$w['reserved_balance']-$amount,2);
+            $u=$db->prepare('UPDATE tbl_reseller_wallets SET balance=?,reserved_balance=? WHERE id=? AND balance>=? AND reserved_balance>=?');$u->execute([$after,$reservedAfter,(int)$w['id'],$amount,$amount]);if($u->rowCount()!==1)throw new RuntimeException('Package activated but wallet settlement failed; reserved funds are held for Admin reconciliation.');
+            self::ledger($db,$w,'customer_package_recharge','debit',$amount,$after,$reservedAfter,$debitKey,'customer_recharge',$customerId,'Customer #'.$customerId.' recharge; invoice '.$invoice);$db->commit();$reserved=false;return $invoice;
+        }catch(Throwable $e){
+            if($db->inTransaction())$db->rollBack();
+            if($reserved){
+                $hasInvoice=false;try{$q=$db->prepare('SELECT invoice FROM tbl_transactions WHERE user_id=? AND recharge_operation_key=? ORDER BY id DESC LIMIT 1');$q->execute([$customerId,$operationKey]);$hasInvoice=(bool)$q->fetchColumn();}catch(Throwable $lookupError){}
+                if($hasInvoice){_log('Reseller recharge invoice exists but wallet debit is pending; reservation retained for Admin reconciliation. Customer #'.$customerId.' reseller #'.$rid);}
+                else{try{$db->beginTransaction();$q=$db->prepare('SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE');$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);if($w&&(float)$w['reserved_balance']+0.0001>=$amount){$after=round((float)$w['reserved_balance']-$amount,2);$u=$db->prepare('UPDATE tbl_reseller_wallets SET reserved_balance=? WHERE id=?');$u->execute([$after,(int)$w['id']]);self::ledger($db,$w,'customer_package_recharge','release',$amount,(float)$w['balance'],$after,$releaseKey,'customer_recharge',$customerId,'Released after unsuccessful recharge');}$db->commit();}catch(Throwable $releaseError){if($db->inTransaction())$db->rollBack();_log('Reseller recharge reservation release failed: '.$releaseError->getMessage());}}
+            }
+            throw $e;
+        }finally{$releaseLock=$db->prepare('SELECT RELEASE_LOCK(?)');$releaseLock->execute([$lockName]);}
+    }
     public static function adminCredit($rid,$amount,$adminId,$note,$operationKey)
     {
         $rid=(int)$rid;$adminId=(int)$adminId;$amountText=trim((string)$amount);
@@ -166,7 +227,7 @@ class ResellerWallet
             if($bonus>0){$row['balance']=round($before+$amount,2);self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$operationRef.':credit:bonus','manual',null,'Deposit bonus '.number_format($rate,2).'%', $rate,$adminId);}
             ResellerCommission::recordAdminWalletCredit($db,$rid,$amount,$bonus,$rate,$adminId,$operationRef);
             self::auditAdminWallet($db,$rid,$adminId,'reseller.wallet.credited',['amount'=>$amount,'bonus'=>$bonus,'total'=>$total,'balance_before'=>$before,'balance_after'=>$after,'reference'=>$operationRef,'note'=>(string)$note]);
-            $db->commit();return ['duplicate'=>false,'deposit'=>$amount,'bonus'=>$bonus,'total'=>$total,'balance'=>$after];
+            $db->commit();try{if(!class_exists('ResellerNotificationCenter'))require_once __DIR__.'/ResellerNotificationCenter.php';ResellerNotificationCenter::notifyEvent($rid,'wallet_topup',['amount'=>number_format($total,2,'.',''),'balance'=>number_format($after,2,'.','')]);ResellerNotificationCenter::notifyEvent($rid,'wallet_low',['balance'=>number_format($after,2,'.','')]);}catch(Throwable $notifyError){error_log('[ResellerNotification] '.$notifyError->getMessage());}return ['duplicate'=>false,'deposit'=>$amount,'bonus'=>$bonus,'total'=>$total,'balance'=>$after];
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 
@@ -193,7 +254,7 @@ class ResellerWallet
             self::ledger($db,['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved],'manual_deduction','debit',$amount,$after,$reserved,
                 $operationRef.':debit','manual',null,$note,0,$adminId);
             self::auditAdminWallet($db,$rid,$adminId,'reseller.wallet.debited',['amount'=>$amount,'balance_before'=>$before,'balance_after'=>$after,'reference'=>$operationRef,'note'=>(string)$note]);
-            $db->commit();return ['duplicate'=>false,'balance'=>$after];
+            $db->commit();try{if(!class_exists('ResellerNotificationCenter'))require_once __DIR__.'/ResellerNotificationCenter.php';ResellerNotificationCenter::notifyEvent($rid,'wallet_debit',['amount'=>number_format($amount,2,'.',''),'balance'=>number_format($after,2,'.','')]);ResellerNotificationCenter::notifyEvent($rid,'wallet_low',['balance'=>number_format($after,2,'.','')]);if($after<0)ResellerNotificationCenter::notifyEvent($rid,'due_limit',['balance'=>number_format($after,2,'.',''),'due_limit'=>number_format(self::dueLimit($rid),2,'.','')]);}catch(Throwable $notifyError){error_log('[ResellerNotification] '.$notifyError->getMessage());}return ['duplicate'=>false,'balance'=>$after];
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 
@@ -223,7 +284,7 @@ class ResellerWallet
             self::ledger($db,['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved],'manual_adjustment',$direction,$amount,$after,$reserved,
                 $operationRef.':adjustment','manual',null,$note,0,$adminId);
             self::auditAdminWallet($db,$rid,$adminId,'reseller.wallet.adjusted',['signed_amount'=>$delta,'balance_before'=>$before,'balance_after'=>$after,'reference'=>$operationRef,'note'=>(string)$note]);
-            $db->commit();return ['duplicate'=>false,'adjustment'=>$delta,'balance'=>$after];
+            $db->commit();try{if(!class_exists('ResellerNotificationCenter'))require_once __DIR__.'/ResellerNotificationCenter.php';ResellerNotificationCenter::notifyEvent($rid,'wallet_adjustment',['amount'=>number_format($delta,2,'.',''),'balance'=>number_format($after,2,'.','')]);ResellerNotificationCenter::notifyEvent($rid,'wallet_low',['balance'=>number_format($after,2,'.','')]);if($after<0)ResellerNotificationCenter::notifyEvent($rid,'due_limit',['balance'=>number_format($after,2,'.',''),'due_limit'=>number_format(self::dueLimit($rid),2,'.','')]);}catch(Throwable $notifyError){error_log('[ResellerNotification] '.$notifyError->getMessage());}return ['duplicate'=>false,'adjustment'=>$delta,'balance'=>$after];
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 
@@ -248,94 +309,53 @@ class ResellerWallet
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 
-    public static function creditTopupFromSms($gateway,array $payment,$sms,int $adminId=0,bool $adminOverride=false)
+
+    /** Direct SMS flow: username in bKash Ref; amount selects one active reseller package. */
+    public static function processDirectSmsCustomerPayment(PDO $pdo,array $customer,string $gateway,array $payment,string $sms,string $deviceId,int $localId,array $device=[]): string
     {
-        if(empty($payment['ref'])||empty($payment['trxid']))throw new RuntimeException('Payment SMS has no reference or TrxID.');
-        $db=self::db();$db->beginTransaction();
+        $rid=(int)($customer['reseller_id']??0);$customerId=(int)($customer['customer_id']??0);$username=trim((string)($payment['username']??$payment['ref']??''));
+        $amount=round((float)($payment['amount']??0),2);$trxid=trim((string)($payment['trxid']??''));$sender=trim((string)($payment['sender']??''));
+        if($rid<1||$customerId<1||!preg_match('/^[A-Za-z0-9_.-]{2,64}$/D',$username)||$amount<=0||$amount>1000000||!preg_match('/^[A-Za-z0-9]{6,40}$/D',$trxid))return 'unverified';
+        if(($device['owner_type']??'admin')==='reseller' && (int)($device['reseller_id']??0)!==$rid)return 'unverified';
+        $db=self::db();$lockName='jm_reseller_sms_'.substr(hash('sha256',$gateway.':'.$trxid),0,32);$lock=$db->prepare('SELECT GET_LOCK(?,0)');$lock->execute([$lockName]);if((int)$lock->fetchColumn()!==1)return 'failed';
         try{
-            $q=$db->prepare("SELECT * FROM tbl_reseller_topup_requests WHERE ref_code=? AND gateway=? FOR UPDATE");$q->execute([$payment['ref'],$gateway]);$req=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$req)throw new RuntimeException('Top-up reference not found.');
-            if($req['status']==='credited'){if(empty($req['gateway_trxid'])||!hash_equals((string)$req['gateway_trxid'],(string)$payment['trxid']))throw new RuntimeException('This top-up was already credited using a different gateway TrxID.');$db->commit();return ['status'=>'success','message'=>'Top-up already credited','duplicate'=>true,'ref'=>$req['ref_code']];}
-            if(!empty($req['gateway_trxid'])&&!hash_equals((string)$req['gateway_trxid'],(string)$payment['trxid']))throw new RuntimeException('A different gateway TrxID is already attached to this top-up request.');
-            if($adminOverride ? !in_array($req['status'],['pending','review','expired'],true) : $req['status']!=='pending')throw new RuntimeException('Top-up request is not pending or reviewable.');
-            if(!$adminOverride && strtotime($req['expires_at'])<time()){$u=$db->prepare("UPDATE tbl_reseller_topup_requests SET status='expired' WHERE id=?");$u->execute([$req['id']]);$db->commit();throw new RuntimeException('Top-up request has expired.');}
-            if(abs((float)$req['amount']-(float)$payment['amount'])>0.009)throw new RuntimeException('Received amount does not match top-up request.');
-            $dup=$db->prepare("SELECT id FROM tbl_reseller_topup_requests WHERE gateway=? AND gateway_trxid=? LIMIT 1");$dup->execute([$gateway,$payment['trxid']]);if($dup->fetch())throw new RuntimeException('Duplicate gateway TrxID.');
-            $dup=$db->prepare("SELECT id FROM tbl_reseller_customer_payments WHERE gateway=? AND gateway_trxid=? LIMIT 1");$dup->execute([$gateway,$payment['trxid']]);if($dup->fetch())throw new RuntimeException('Duplicate gateway TrxID already used by a customer payment.');
-            $dup=$db->prepare("SELECT id,gateway FROM tbl_reseller_wallet_payment_events WHERE gateway_trxid=? FOR UPDATE");$dup->execute([$payment['trxid']]);foreach($dup->fetchAll(PDO::FETCH_ASSOC) as $eventRow)if(self::gatewayEventKey((string)$eventRow['gateway'])===self::gatewayEventKey((string)$gateway))throw new RuntimeException('Duplicate gateway TrxID already used by another payment.');
-            self::ensureWallet($req['reseller_id']);$q=$db->prepare("SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE");$q->execute([$req['reseller_id']]);$w=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$w||$w['status']!=='active')throw new RuntimeException('Reseller wallet is locked.');
-            $before=(float)$w['balance'];$reserved=(float)$w['reserved_balance'];$deposit=(float)$req['amount'];$quote=ResellerCommission::quote($deposit,(float)$req['bonus_percent'],ResellerCommission::enabled());$rate=$quote['rate'];$bonus=$quote['commission'];self::assertCreditLimits((int)$req['reseller_id'],$deposit+$bonus);$after=round($before+$deposit+$bonus,2);
-            $u=$db->prepare("UPDATE tbl_reseller_wallets SET balance=? WHERE id=?");$u->execute([$after,$w['id']]);
-            $row=['reseller_id'=>(int)$req['reseller_id'],'balance'=>$before,'reserved_balance'=>$reserved];$prefix='sms-topup:'.$gateway.':'.$payment['trxid'];
-            self::ledger($db,$row,'topup_deposit','credit',$deposit,$before+$deposit,$reserved,$prefix.':principal','topup',$req['id'],'Gateway TrxID '.$payment['trxid'],$rate,$adminOverride?($adminId?:null):null);
-            $row['balance']=$before+$deposit;
-            if($bonus>0)self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$prefix.':bonus','topup',$req['id'],'Top-up bonus '.number_format($rate,2).'%', $rate,$adminOverride?($adminId?:null):null);
-            ResellerCommission::recordWalletTopup($db,$req,$bonus,$rate,$payment['ref']);
-            $u=$db->prepare("UPDATE tbl_reseller_topup_requests SET status='credited',bonus_percent=?,bonus_amount=?,total_credit=?,gateway_trxid=?,sender_phone=?,sms_hash=?,paid_at=NOW(),credited_at=NOW() WHERE id=?");
-            $u->execute([$rate,$bonus,$deposit+$bonus,$payment['trxid'],$payment['sender'],hash('sha256',$sms),$req['id']]);
-            $event=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'admin_topup',?,?,'credited','Top-up credited')");
-            $event->execute([self::gatewayEventKey((string)$gateway),$payment['trxid'],$req['reseller_id'],$payment['ref'],hash('sha256',$sms)]);
-            if($adminOverride){$audit=$db->prepare("INSERT INTO tbl_reseller_activity_logs(reseller_id,user_id,action,details,created_at) VALUES(?,?,'payment.admin_verified',?,NOW())");$audit->execute([(int)$req['reseller_id'],$adminId,json_encode(['source'=>'reseller_topup','topup_id'=>(int)$req['id'],'gateway_trxid'=>$payment['trxid'],'amount'=>$deposit,'reason'=>(string)$sms],JSON_UNESCAPED_SLASHES)]);}
-            $db->commit();return ['status'=>'success','message'=>'Reseller wallet top-up credited','reseller_id'=>(int)$req['reseller_id'],
-                'deposit'=>$deposit,'bonus'=>$bonus,'total_credit'=>$deposit+$bonus,'balance'=>$after,'ref'=>$req['ref_code']];
-        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+            $db->beginTransaction();
+            $q=$db->prepare("SELECT c.id,c.username,c.status,c.reseller_id,r.user_id,r.status reseller_status FROM tbl_customers c JOIN tbl_resellers r ON r.id=c.reseller_id WHERE c.id=? AND c.username=? AND c.reseller_id=? AND c.archived_at IS NULL AND c.approval_status='approved' FOR UPDATE");
+            $q->execute([$customerId,$username,$rid]);$c=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$c||$c['status']!=='Active'||$c['reseller_status']!=='active')throw new RuntimeException('Customer or reseller is not active.');
+            $q=$db->prepare("SELECT rp.plan_id,rp.customer_price FROM tbl_reseller_packages rp JOIN tbl_plans p ON p.id=rp.plan_id WHERE rp.reseller_id=? AND rp.status=1 AND p.enabled=1 AND ABS(rp.customer_price-?)<0.005 ORDER BY rp.plan_id LIMIT 2");
+            $q->execute([$rid,$amount]);$plans=$q->fetchAll(PDO::FETCH_ASSOC);
+            if(count($plans)!==1)throw new RuntimeException(count($plans)===0?'Payment amount does not match an active package price.':'Multiple active packages have this price; Admin must make prices unique.');
+            $dup=$db->prepare("SELECT id FROM tbl_mobile_payment_receipts WHERE gateway_key='bkash' AND transaction_id=? LIMIT 1");$dup->execute([$trxid]);if($dup->fetchColumn()){$db->rollBack();return 'duplicate';}
+            $dup=$db->prepare("SELECT id FROM tbl_reseller_wallet_payment_events WHERE gateway='bkash' AND gateway_trxid=? LIMIT 1");$dup->execute([$trxid]);if($dup->fetchColumn()){$db->rollBack();return 'duplicate';}
+            $dup=$db->prepare("SELECT id FROM tbl_reseller_topup_requests WHERE gateway_trxid=? LIMIT 1");$dup->execute([$trxid]);if($dup->fetchColumn()){$db->rollBack();return 'duplicate';}
+            $dup=$db->prepare("SELECT id,gateway FROM tbl_payment_gateway WHERE gateway_trx_id=? LIMIT 1");$dup->execute([$trxid]);$coreDup=$dup->fetch(PDO::FETCH_ASSOC);if($coreDup && self::gatewayEventKey((string)$coreDup['gateway'])==='bkash'){$db->rollBack();return 'duplicate';}
+            $dup=$db->prepare("SELECT id FROM tbl_reseller_customer_payments WHERE gateway_trxid=? LIMIT 1");$dup->execute([$trxid]);if($dup->fetchColumn()){$db->rollBack();return 'duplicate';}
+            $q=$db->prepare("INSERT INTO tbl_mobile_payment_receipts(payment_method,gateway_key,transaction_id,device_id,local_id,status,outcome_message,created_at) VALUES(?, 'bkash', ?, ?, ?, 'processing', 'Direct reseller customer package payment', NOW())");
+            $q->execute([$gateway,$trxid,$deviceId,$localId]);
+            $syntheticRef='SMS'.strtoupper(substr(hash('sha256',$gateway.':'.$trxid),0,16));
+            $q=$db->prepare("INSERT INTO tbl_reseller_customer_payments(reseller_id,customer_id,plan_id,expected_amount,gateway,ref_code,gateway_trxid,sender_phone,paid_amount,status,sms_hash,result_message,created_at,expires_at,paid_at) VALUES(?,?,?,?,?,?,?,?,?,'paid',?,'Direct username-reference SMS payment',NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY),NOW())");
+            $q->execute([$rid,$customerId,(int)$plans[0]['plan_id'],$amount,$gateway,$syntheticRef,$trxid,$sender,$amount,hash('sha256',$sms)]);
+            $paymentId=(int)$db->lastInsertId();
+            $q=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES('bkash',?,?, 'customer_payment',?,?, 'paid',CONCAT('Direct customer package payment; Ref username: ',?))");
+            $q->execute([$trxid,$rid,$syntheticRef,hash('sha256',$sms),$username]);
+            $q=$db->prepare('SELECT * FROM tbl_reseller_customer_payments WHERE id=?');$q->execute([$paymentId]);$intent=$q->fetch(PDO::FETCH_ASSOC);
+            $reseller=['id'=>$rid,'user_id'=>(int)$c['user_id']];
+            $db->commit();
+            $result=self::rechargeFromIntent($reseller,$intent,$payment);
+            $q=$db->prepare("UPDATE tbl_mobile_payment_receipts SET status='credited',outcome_message=?,completed_at=NOW() WHERE gateway_key='bkash' AND transaction_id=? AND device_id=? AND local_id=?");
+            $q->execute([substr((string)($result['message']??'Package recharge completed'),0,500),$trxid,$deviceId,$localId]);
+            return 'credited';
+        }catch(Throwable $e){
+            if($db->inTransaction())$db->rollBack();
+            try{$q=$db->prepare("UPDATE tbl_mobile_payment_receipts SET status='review',outcome_message=?,completed_at=NOW() WHERE gateway_key='bkash' AND transaction_id=? AND device_id=? AND local_id=?");$q->execute([substr($e->getMessage(),0,500),$trxid,$deviceId,$localId]);}catch(Throwable $ignored){}
+            error_log('[Reseller direct SMS recharge] '.$e->getMessage());return 'review';
+        }finally{$q=$db->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lockName]);}
     }
 
-    public static function creditTopupByResellerReference($gateway, array $payment, $sms, ?int $expectedResellerId = null, int $adminId = 0)
+    private static function dueLimit(int $resellerId): float
     {
-        $incomingRef = strtolower(trim((string)($payment['ref'] ?? '')));
-        if (!preg_match('/^([a-z0-9_-]{2,64})\.reseller$/', $incomingRef, $match)) {
-            return null;
-        }
-        $code = $match[1];
-        $resellers = ORM::for_table('tbl_resellers')->table_alias('r')->select_many('r.*','u.username')
-            ->join('tbl_users',['r.user_id','=','u.id'],'u')->where('r.status','active')
-            ->where_raw('(LOWER(r.reseller_code)=? OR LOWER(r.customer_prefix)=? OR LOWER(u.username)=?)',[$code,$code,$code])
-            ->find_many();
-        if (count($resellers) !== 1) {
-            throw new RuntimeException(count($resellers) ? 'Reseller reference is ambiguous; Admin review required.' : 'No active reseller matches Ref '.$incomingRef);
-        }
-        $reseller=$resellers[0];
-        if ($expectedResellerId !== null && (int)$reseller['id'] !== $expectedResellerId) {
-            throw new RuntimeException('SMS gateway device is not assigned to the reseller in this payment reference.');
-        }
-        $amount=round((float)($payment['amount']??0),2);$trxid=trim((string)($payment['trxid']??''));
-        if($amount<=0||$trxid==='')throw new RuntimeException('Invalid amount or missing gateway TrxID.');
-        $db=self::db();$db->beginTransaction();
-        try{
-            $dup=$db->prepare("SELECT id,reseller_id,payment_reference FROM tbl_reseller_topup_requests WHERE gateway=? AND gateway_trxid=? FOR UPDATE");
-            $dup->execute([$gateway,$trxid]);
-            $existingTopup=$dup->fetch(PDO::FETCH_ASSOC);if($existingTopup){if((int)$existingTopup['reseller_id']!==(int)$reseller['id']||(string)$existingTopup['payment_reference']!==$incomingRef)throw new RuntimeException('This gateway TrxID has already been used for another reseller payment.');$db->commit();return ['status'=>'success','message'=>'Reseller top-up already processed','duplicate'=>true,'trxid'=>$trxid];}
-            $dup=$db->prepare("SELECT id,event_type,gateway FROM tbl_reseller_wallet_payment_events WHERE gateway_trxid=? FOR UPDATE");
-            $dup->execute([$trxid]);
-            foreach($dup->fetchAll(PDO::FETCH_ASSOC) as $eventRow)if(self::gatewayEventKey((string)$eventRow['gateway'])===self::gatewayEventKey((string)$gateway))throw new RuntimeException('This gateway TrxID has already been used by another wallet payment.');
-            self::ensureWallet((int)$reseller['id']);
-            $q=$db->prepare("SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE");$q->execute([(int)$reseller['id']]);$w=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$w||$w['status']!=='active')throw new RuntimeException('Reseller wallet is locked.');
-            $quote=ResellerCommission::quote($amount,(float)$reseller['topup_bonus_percent'],ResellerCommission::enabled());$rate=$quote['rate'];$bonus=$quote['commission'];self::assertCreditLimits((int)$reseller['id'],$amount+$bonus);
-            $before=(float)$w['balance'];$reserved=(float)$w['reserved_balance'];$after=round($before+$amount+$bonus,2);
-            $internalRef='AUTO'.strtoupper(substr(hash('sha256',$gateway.':'.$trxid),0,20));
-            $q=$db->prepare("INSERT INTO tbl_reseller_topup_requests
-              (reseller_id,amount,bonus_percent,bonus_amount,total_credit,gateway,ref_code,payment_reference,gateway_trxid,sender_phone,status,sms_hash,paid_at,credited_at,expires_at)
-              VALUES(?,?,?,?,?,?,?,?,?,?,'credited',?,NOW(),NOW(),NOW())");
-            $q->execute([(int)$reseller['id'],$amount,$rate,$bonus,$amount+$bonus,$gateway,$internalRef,$incomingRef,$trxid,
-              (string)($payment['sender']??''),hash('sha256',(string)$sms)]);
-            $topupId=(int)$db->lastInsertId();
-            $u=$db->prepare("UPDATE tbl_reseller_wallets SET balance=? WHERE id=?");$u->execute([$after,(int)$w['id']]);
-            $row=['reseller_id'=>(int)$reseller['id'],'balance'=>$before,'reserved_balance'=>$reserved];$prefix='sms-topup:'.$gateway.':'.$trxid;
-            self::ledger($db,$row,'topup_deposit','credit',$amount,$before+$amount,$reserved,$prefix.':principal','topup',$topupId,'Automatic reseller top-up Ref '.$incomingRef,$rate,$adminId?:null);
-            $row['balance']=$before+$amount;
-            if($bonus>0)self::ledger($db,$row,'topup_bonus','credit',$bonus,$after,$reserved,$prefix.':bonus','topup',$topupId,'Automatic top-up bonus '.number_format($rate,2).'%', $rate,$adminId?:null);
-            ResellerCommission::recordWalletTopup($db,['id'=>$topupId,'reseller_id'=>(int)$reseller['id'],'amount'=>$amount],$bonus,$rate,$incomingRef);
-            $event=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message)
-              VALUES(?,?,?,'admin_topup',?,?,'credited','Automatic reseller reference top-up')");
-            $event->execute([self::gatewayEventKey((string)$gateway),$trxid,(int)$reseller['id'],$incomingRef,hash('sha256',(string)$sms)]);
-            if($adminId>0){$audit=$db->prepare("INSERT INTO tbl_reseller_activity_logs(reseller_id,user_id,action,details,created_at) VALUES(?,?,'payment.admin_verified',?,NOW())");$audit->execute([(int)$reseller['id'],$adminId,json_encode(['source'=>'sms_reseller_reference','reference'=>$incomingRef,'gateway_trxid'=>$trxid,'amount'=>$amount],JSON_UNESCAPED_SLASHES)]);}
-            $db->commit();
-            return ['status'=>'success','message'=>'Reseller wallet auto top-up credited','reseller'=>$reseller['username'],
-              'reference'=>$incomingRef,'deposit'=>$amount,'bonus_percent'=>$rate,'bonus'=>$bonus,'total_credit'=>$amount+$bonus,'wallet_balance'=>$after,'trxid'=>$trxid];
-        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+        $q=self::db()->prepare('SELECT COALESCE(due_limit,0) FROM tbl_resellers WHERE id=? LIMIT 1');$q->execute([$resellerId]);return max(0.0,round((float)$q->fetchColumn(),2));
     }
 
     public static function processCustomerPayment($reseller,$gateway,array $payment,$sms,bool $adminOverride=false,int $adminId=0)
@@ -372,7 +392,7 @@ class ResellerWallet
             self::ensureWallet($rid);$q=$db->prepare("SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE");$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
             if(!$w||$w['status']!=='active')throw new RuntimeException('Reseller wallet is locked.');
             $before=(float)$w['balance'];$reserved=(float)$w['reserved_balance'];
-            if($before-$reserved+0.0001<$amount)throw new RuntimeException('Customer has paid, but reseller wallet has insufficient available balance; Admin review required.');
+            $due=self::dueLimit($rid);if($before-$reserved+$due+0.0001<$amount)throw new RuntimeException('Customer has paid, but reseller wallet balance plus Admin-approved due limit is insufficient; Admin review required.');
             $afterReserved=round($reserved+$amount,2);$u=$db->prepare("UPDATE tbl_reseller_wallets SET reserved_balance=? WHERE id=?");$u->execute([$afterReserved,$w['id']]);
             self::ledger($db,['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved],'package_reserve','reserve',$amount,$before,$afterReserved,
                 'payment-intent:'.$intent['id'].':reserve','customer_payment',$intent['id'],'Reserved pending package recharge',0,$adminId?:null);
@@ -403,13 +423,14 @@ class ResellerWallet
             try{ResellerPackageManager::auditCustomerChange($rid,(int)$customer['id'],$adminId?:0,$previous?$previous->as_array():null,$plan->as_array(),number_format($amount,2,'.',''),(string)$invoice,$expiryOverride);}catch(Throwable $auditError){error_log('Reseller package audit write failed: '.$auditError->getMessage());}
             $db->beginTransaction();
             $q=$db->prepare("SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE");$q->execute([$rid]);$w=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$w||(float)$w['balance']+0.0001<$amount||(float)$w['reserved_balance']+0.0001<$amount)throw new RuntimeException('Wallet reserve reconciliation required.');
+            if(!$w||(float)$w['balance']-(float)$w['reserved_balance']+self::dueLimit($rid)<-0.0001||(float)$w['reserved_balance']+0.0001<$amount)throw new RuntimeException('Wallet reserve reconciliation required.');
             $before=(float)$w['balance'];$reserved=(float)$w['reserved_balance'];$after=round($before-$amount,2);$afterReserved=round($reserved-$amount,2);
             $u=$db->prepare("UPDATE tbl_reseller_wallets SET balance=?,reserved_balance=? WHERE id=?");$u->execute([$after,$afterReserved,$w['id']]);
             self::ledger($db,['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved],'package_debit','debit',$amount,$after,$afterReserved,
                 'payment-intent:'.$intent['id'].':debit','customer_payment',$intent['id'],'Recharge invoice '.$invoice,0,$adminId?:null);
             $u=$db->prepare("UPDATE tbl_reseller_customer_payments SET status='recharged',phpnuxbill_transaction_id=?,invoice=?,result_message='Recharge completed',recharged_at=NOW() WHERE id=? AND status='processing'");
             $u->execute([(int)$txn['id'],(string)$invoice,$intent['id']]);$db->commit();
+            try{if(!class_exists('ResellerNotificationCenter'))require_once __DIR__.'/ResellerNotificationCenter.php';ResellerNotificationCenter::notifyEvent($rid,'customer_recharge',['customer'=>(string)$customer['username'],'amount'=>number_format($amount,2,'.',''),'balance'=>number_format($after,2,'.',''),'reference'=>(string)$intent['ref_code']]);ResellerNotificationCenter::notifyEvent($rid,'wallet_low',['balance'=>number_format($after,2,'.','')]);if($after<0)ResellerNotificationCenter::notifyEvent($rid,'due_limit',['balance'=>number_format($after,2,'.',''),'due_limit'=>number_format(self::dueLimit($rid),2,'.','')]);}catch(Throwable $notifyError){error_log('[ResellerNotification] '.$notifyError->getMessage());}
             return ['status'=>'success','message'=>'Customer payment received and package recharge completed','ref'=>$intent['ref_code'],'invoice'=>$invoice,
                 'username'=>$customer['username'],'debited'=>$amount,'wallet_balance'=>$after];
         }catch(Throwable $e){

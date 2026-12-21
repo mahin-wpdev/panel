@@ -132,6 +132,8 @@ class Message
 
                 $now=date('Y-m-d H:i:s');
                 $outbox = ORM::for_table('tbl_sms_gateway_outbox')->create();
+                // Outbox IDs are VARCHAR(64), not AUTO_INCREMENT. Assign an ID before saving.
+                $outbox->id = bin2hex(random_bytes(16));
                 $outbox->device_id = (string) $device['device_id'];
                 $outbox->recipient = Lang::phoneFormat($phone);
                 $outbox->message_content = $txt;

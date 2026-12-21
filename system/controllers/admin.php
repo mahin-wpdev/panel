@@ -80,7 +80,29 @@ switch ($do) {
                     _alert(Lang::T('Invalid Username or Password') . ".", 'danger', "admin");
                 }
             } else {
-                _alert(Lang::T('Invalid Username or Password') . "..", 'danger', "admin");
+                // Unified login: if this username is not an Admin/Reseller account,
+                // try the customer account table using the customer password verifier.
+                $customer = ORM::for_table('tbl_customers')->where('username', $username)->find_one();
+                $portalHash = $customer ? (string)($customer['portal_password_hash'] ?? '') : '';
+                if ($customer && $customer['status'] !== 'Banned' && Password::customerVerify($password, $portalHash, $customer['password'])) {
+                    if ($portalHash === '') $customer->portal_password_hash = Password::customerHash($password);
+                    session_regenerate_id(true);
+                    $_SESSION['uid'] = (int)$customer['id'];
+                    $token = User::setCookie($customer['id']);
+                    $customer->last_login = date('Y-m-d H:i:s');
+                    $customer->save();
+                    _log($username . ' ' . Lang::T('Login Successful'), 'User', $customer['id']);
+                    if ($isApi) {
+                        if ($token) showResult(true, Lang::T('Login Successful'), ['token' => 'u.' . $token]);
+                        showResult(false, Lang::T('Invalid Username or Password'));
+                    }
+                    _alert(Lang::T('Login Successful'), 'success', 'home');
+                }
+                if ($customer && $customer['status'] === 'Banned') {
+                    _alert(Lang::T('This account status') . ' : ' . Lang::T($customer['status']), 'danger', 'login');
+                }
+                _log($username . ' ' . Lang::T('Failed Login'), 'User');
+                _alert(Lang::T('Invalid Username or Password') . ".", 'danger', "admin");
             }
         } else {
             _alert(Lang::T('Invalid Username or Password') . "...", 'danger', "admin");
@@ -108,6 +130,6 @@ switch ($do) {
         if(!empty($_SESSION['pending_2fa_uid'])){$ui->assign('csrf_token',Csrf::generateAndStoreToken());$ui->display('admin/admin/login-2fa.tpl');break;}
         $csrf_token = Csrf::generateAndStoreToken();
         $ui->assign('csrf_token', $csrf_token);
-        $ui->display('admin/admin/login.tpl');
+        $ui->display('shared/unified-login.tpl');
         break;
 }

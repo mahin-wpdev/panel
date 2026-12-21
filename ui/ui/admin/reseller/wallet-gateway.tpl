@@ -69,17 +69,4 @@
         </table>
     </div>
 </div>
-<div class="box box-info">
-    <div class="box-header with-border"><h3 class="box-title"><i class="fa fa-wallet"></i> Reseller Wallet Top-ups</h3></div>
-    <div class="box-body table-responsive">
-        <table class="table table-bordered table-hover">
-            <thead><tr><th>Date</th>{if !$is_reseller_view}<th>Reseller</th>{/if}<th>Gateway</th><th>Deposit</th><th>Bonus</th><th>Total Credit</th><th>Reference</th><th>Status</th></tr></thead>
-            <tbody>
-            {foreach $gateway_topups as $topup}
-                <tr><td>{$topup['created_at']|escape}</td>{if !$is_reseller_view}<td>{$topup['reseller_name']|escape} ({$topup['username']|escape})</td>{/if}<td>{$gateway_labels[$topup['gateway']]|default:$topup['gateway']|escape}</td><td>{$topup['amount']}</td><td>{$topup['bonus_amount']|default:0}</td><td>{$topup['total_credit']|default:0}</td><td>{if $topup['payment_reference']}{$topup['payment_reference']|escape}{else}{$topup['ref_code']|escape}{/if}</td><td><span class="label label-default">{$topup['status']|escape}</span></td></tr>
-            {foreachelse}<tr><td colspan="8" class="text-center text-muted">No reseller top-ups found for this gateway.</td></tr>{/foreach}
-            </tbody>
-        </table>
-    </div>
-</div>
 {include file="sections/footer.tpl"}

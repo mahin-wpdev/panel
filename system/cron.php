@@ -1,6 +1,7 @@
 <?php
 
 include "../init.php";
+if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__.'/autoload/ResellerNotificationTemplates.php';
 $lockFile = "$CACHE_PATH/router_monitor.lock";
 
 if (!is_dir($CACHE_PATH)) {
@@ -71,7 +72,8 @@ foreach ($d as $ds) {
             if (!$c) {
                 $c = $u;
             }
-            $textExpired = Lang::getNotifText('expired',(int)($c['reseller_id']??0),$config['user_notification_expired']==='wa'?'whatsapp':'sms');
+            $expiryChannel=ResellerNotificationTemplates::preferredChannel((int)($c['reseller_id']??0),'expired');
+            $textExpired = $expiryChannel!==null ? Lang::getNotifText('expired',(int)($c['reseller_id']??0),$expiryChannel) : '';
 
             // Fetch plan details
             $p = ORM::for_table('tbl_plans')->where('id', $u['plan_id'])->find_one();
@@ -98,7 +100,7 @@ foreach ($d as $ds) {
                     $u['namebp'],
                     $p['price'],
                     Message::getMessageType($p['type'], $textExpired),
-                    $config['user_notification_expired']
+                    $expiryChannel==='whatsapp'?'wa':'sms'
                 ) . "\n";
             } catch (Throwable $e) {
                 _log($e->getMessage());
@@ -106,33 +108,7 @@ foreach ($d as $ds) {
                 echo "Error: " . $e->getMessage() . "\n";
             }
 
-            // Auto-renewal from deposit
-            if ($config['enable_balance'] == 'yes' && $c['auto_renewal']) {
-                [$bills, $add_cost] = User::getBills($ds['customer_id']);
-                if ($add_cost != 0) {
-                    $p['price'] += $add_cost;
-                }
-
-                if ($p) {
-                    $renewed = Balance::purchase($ds['customer_id'], $p['price'], function () use ($ds, $p) {
-                        return Package::rechargeUser($ds['customer_id'], $ds['routers'], $p['id'], 'Customer', 'Balance');
-                    });
-                    if ($renewed) {
-                        echo "plan enabled: " . (string) $p['enabled'] . " | User balance: " . (string) $c['balance'] . " | price " . (string) $p['price'] . "\n";
-                        echo "auto renewal Success\n";
-                    } else {
-                        echo "plan enabled: " . $p['enabled'] . " | User balance: " . $c['balance'] . " | price " . $p['price'] . "\n";
-                        echo "auto renewal Failed\n";
-                        Message::sendTelegram("FAILED RENEWAL #cron\n\n#u." . $c['username'] . " #buy #Hotspot \n" . $p['name_plan'] .
-                            "\nRouter: " . $p['routers'] .
-                            "\nPrice: " . $p['price']);
-                    }
-                } else {
-                    echo "no renewal | plan enabled: " . (string) $p['enabled'] . " | User balance: " . (string) $c['balance'] . " | price " . (string) $p['price'] . "\n";
-                }
-            } else {
-                echo "no renewal | balance" . $config['enable_balance'] . " auto_renewal " . $c['auto_renewal'] . "\n";
-            }
+            // Auto renewal is handled once per customer by the cron worker below.
         } else {
             echo " : ACTIVE \r\n";
         }
@@ -142,6 +118,17 @@ foreach ($d as $ds) {
         sendTelegram($e->getMessage());
         echo "Unexpected Error: " . $e->getMessage() . "\n";
     }
+}
+
+// One wallet check and at most one active-package renewal per customer per cron run.
+try {
+    require_once __DIR__.'/autoload/CustomerAutoRenewal.php';
+    $renewalStats = CustomerAutoRenewal::processCronRenewals(1000);
+    echo 'Auto-renew cron: checked '.$renewalStats['checked'].', renewed '.$renewalStats['renewed']
+        .', insufficient '.$renewalStats['insufficient'].', skipped '.$renewalStats['skipped']
+        .', errors '.$renewalStats['errors']."\n";
+} catch (Throwable $error) {
+    _log('Auto-renew cron worker warning: ' . $error->getMessage());
 }
 
 //Cek interim-update radiusrest

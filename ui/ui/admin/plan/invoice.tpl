@@ -52,7 +52,7 @@
     var text = document.getElementById("formcontent").innerHTML;
     var lines = text.split(/\r\n|\r|\n/).length;
     var meas = ctx.measureText("A");
-    let width = Math.round({$_c['printer_cols']} * 9.6);
+    let width = Math.round(({$_c['printer_cols']|default:30}) * 9.6);
     var height = Math.round((14 * lines));
     console.log(width, height, lines);
     var paid = new Image();
@@ -77,11 +77,11 @@
         } catch (err) {}
         doc.setFont("Courier");
         doc.setFontSize(16);
-        doc.text($('#formcontent').html(), width / 2, new_height + 30, 'center');
+        doc.text(document.getElementById('formcontent').value, width / 2, new_height + 30, 'center');
         doc.save('{$in['invoice']}.pdf');
     }
 
     var s5_taf_parent = window.location;
-    document.getElementById('content').innerHTML = document.getElementById('formcontent').innerHTML;
+    document.getElementById('content').textContent = document.getElementById('formcontent').value;
 </script>
 {include file="sections/footer.tpl"}

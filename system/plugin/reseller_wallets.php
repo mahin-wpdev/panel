@@ -1,6 +1,6 @@
 <?php
 if (function_exists('register_menu')) {
-    register_menu('Reseller Wallet', true, 'reseller_wallets', 'AFTER_PAYMENTGATEWAY', 'ion-cash', '', 'success', ['Admin', 'SuperAdmin', 'Agent']);
+    register_menu('Reseller Wallet', true, 'reseller_wallets', 'AFTER_PAYMENTGATEWAY', 'ion-cash', '', 'success', ['Admin', 'SuperAdmin']);
 }
 
 /**

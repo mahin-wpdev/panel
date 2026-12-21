@@ -37,7 +37,11 @@ class Package
                     throw new RuntimeException('A previous recharge for this customer needs reconciliation before another recharge can run.');
                 }
             }
-            return self::rechargeUserLocked($id_customer, $router_name, $plan_id, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $skipProvisioning, $invoiceOverride, $expiryOverride);
+            $result = self::rechargeUserLocked($id_customer, $router_name, $plan_id, $gateway, $channel, $note, $taxAmount, $priceOverride, $operationKey, $skipProvisioning, $invoiceOverride, $expiryOverride);
+            if ($id > 0 && is_string($result) && $result !== '' && stripos((string)$channel, 'Expiry Date Update') === false) {
+                try { $customer=ORM::for_table('tbl_customers')->find_one($id); $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$id)->where('status','on')->order_by_desc('id')->find_one(); if($customer && $active) { if(!class_exists('CustomerEventNotifications')) require_once __DIR__.'/CustomerEventNotifications.php'; $paid=0.0; try { $tx=ORM::for_table('tbl_transactions')->where('invoice',(string)$result)->find_one(); if($tx)$paid=(float)$tx['price']; } catch(Throwable $ignored) {} if($paid<=0 && $priceOverride!==null)$paid=(float)$priceOverride; if($paid<=0){$planRow=ORM::for_table('tbl_plans')->find_one((int)$active['plan_id']);if($planRow)$paid=(float)$planRow['price'];} CustomerEventNotifications::notify($id,'customer_recharge_done',['package'=>(string)$active['namebp'],'price'=>number_format($paid,2,'.',''),'balance'=>number_format((float)$customer['balance'],2,'.',''),'expiry'=>trim((string)$active['expiration'].' '.(string)$active['time'])],(string)$operationKey); } } catch(Throwable $notifyError) { error_log('[Customer notification] recharge: '.$notifyError->getMessage()); }
+            }
+            return $result;
         } finally {
             $release = $db->prepare('SELECT RELEASE_LOCK(?)');
             $release->execute([$lockName]);

@@ -165,8 +165,9 @@ switch ($action) {
         break;
     case 'customer_select2':
 
-        $s = addslashes(_get('s'));
-        if (empty($s)) {
+        $s = trim((string) _get('s'));
+        $json = [];
+        if ($s === '') {
             $c = ORM::for_table('tbl_customers')->limit(30)->find_many();
         } else {
             $like = '%' . $s . '%';

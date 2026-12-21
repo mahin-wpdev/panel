@@ -115,6 +115,13 @@
                         </div>
                     </div>
                     <div class="form-group">
+                        <label class="col-md-3 control-label">Auto Renewal</label>
+                        <div class="col-md-9">
+                            <label><input type="checkbox" name="auto_renewal" value="1" {if $d['auto_renewal']}checked{/if}> Enable automatic package renewal</label>
+                            <span class="help-block">When enabled, the active package renews automatically when the customer wallet has enough balance.</span>
+                        </div>
+                    </div>
+                    <div class="form-group">
                         <label class="col-md-3 control-label">{Lang::T('Status')}</label>
                         <div class="col-md-9">
                             <select class="form-control" id="status" name="status">

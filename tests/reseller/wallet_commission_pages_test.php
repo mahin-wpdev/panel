@@ -3,7 +3,7 @@ $root = dirname(__DIR__, 2);
 $controller = file_get_contents($root . '/system/controllers/reseller.php');
 $template = file_get_contents($root . '/ui/ui/admin/reseller/wallets.tpl');
 $header = file_get_contents($root . '/ui/ui/admin/header.tpl');
-$pages = ['overview','resellers','topups','transactions','commission-settings','commission-reports','payment-gateways'];
+$pages = ['overview','resellers','transactions','commission-settings','commission-reports','payment-gateways'];
 $checks = [
     'Wallet routes accept an explicit page segment' => strpos($controller, '$routes[2]??') !== false,
     'Wallet page title is assigned' => strpos($controller, "wallet_page_title") !== false,

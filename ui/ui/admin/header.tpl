@@ -47,6 +47,11 @@
         body.reseller-ui .content .table{margin-bottom:0}
         body.reseller-ui .content .table>thead>tr>th{background:#f5f8fc;color:#43536a;border-bottom:1px solid #e4ebf3}
         body.reseller-ui .content .table>tbody>tr:hover{background:#f8fbff}
+        body.reseller-ui .reseller-wallet-topbar>a{display:flex!important;align-items:center;gap:7px;padding:0 13px!important;margin:8px 6px;border:1px solid rgba(255,255,255,.2);border-radius:9px;background:rgba(255,255,255,.1);color:#fff!important;min-height:34px}
+        body.reseller-ui .reseller-wallet-topbar>a:hover{background:rgba(255,255,255,.18)}
+        body.reseller-ui .reseller-wallet-topbar .wallet-amount{font-weight:700;font-variant-numeric:tabular-nums}
+        body.reseller-ui .reseller-wallet-topbar .wallet-caption{font-size:11px;opacity:.8}
+        @media(max-width:767px){body.reseller-ui .reseller-wallet-topbar>a{padding:0 8px!important;margin:8px 2px;gap:4px}body.reseller-ui .reseller-wallet-topbar .wallet-caption{display:none}}
         body.reseller-ui .main-sidebar .sidebar-menu>li>a{padding-top:12px;padding-bottom:12px}
         body.reseller-ui .main-sidebar .treeview-menu>li>a{padding-top:9px;padding-bottom:9px}
         body.reseller-ui .sidebar-menu>li:not(.reseller-nav-item){display:none!important}
@@ -56,7 +61,7 @@
         @media(max-width:767px){body.reseller-ui .content{padding:8px 10px 18px}body.reseller-ui .content .box-body{padding:13px}body.reseller-ui .content-header{padding:12px 12px 4px}}
         {/literal}
     </style>
-    <link rel="stylesheet" href="{$app_url}/ui/ui/styles/jm-premium-ui.css?2026.12.20-v4" />
+    <link rel="stylesheet" href="{$app_url}/ui/ui/styles/jm-premium-ui.css?2026.12.21-apple-font-v5" />
     {if isset($xheader)}
         {$xheader}
     {/if}
@@ -76,6 +81,9 @@
                 </a>
                 <div class="navbar-custom-menu">
                     <ul class="nav navbar-nav">
+                        {if $_admin['user_type'] eq 'Agent' && isset($reseller_topbar_available)}
+                        <li class="reseller-wallet-topbar"><a href="{Text::url('reseller/wallet/overview')}" title="Available wallet balance. Reserved: {Lang::moneyFormat($reseller_topbar_reserved|default:0)}"><i class="fa fa-money"></i><span class="wallet-caption">Wallet</span><span class="wallet-amount">{Lang::moneyFormat($reseller_topbar_available)}</span></a></li>
+                        {/if}
                         <li class="search-menu-item">
                             <div class="wrap">
                                 <button type="button" id="openSearch" class="search" aria-label="Open search" title="Open search"><i class="fa fa-search x2" aria-hidden="true"></i></button>
@@ -197,7 +205,7 @@
                     if (role === 'agent') {
                         Array.prototype.forEach.call(menu.querySelectorAll('a[href*="_route=plugin/"]'), function (link) {
                             var item = link.closest('li');
-                            if (link.href.indexOf('_route=plugin/reseller_wallets') === -1) {
+                            if (link.href.indexOf('_route=plugin/reseller_wallets') === -1 && link.href.indexOf('_route=plugin/jm_expired_portal_reseller') === -1) {
                                 if (item) item.remove();
                             } else if (item) {
                                 item.classList.add('reseller-nav-item');
@@ -300,12 +308,11 @@
                             if (matches(page, ['reseller/packages','coupons','plan/voucher','plan/deposit','services/balance','services/hotspot','services/pppoe','services/vpn','bandwidth/list'])) return 'plans';
                             if (r === 'reseller/dashboard' || r.indexOf('reseller/resellers') === 0) return 'resellers';
                             if (r === 'reseller/wallets' && page.hash === '#payment-defaults') return 'payments';
-                            if (r.indexOf('reseller/wallets') === 0 || (r === 'reseller/payment-review' && /payment_type=reseller_wallet_topup/.test(page.href))) return 'wallet';
                             if (r === 'reseller/payment-review') return 'payments';
                             if (matches(page, ['routers','pool/list','pool/port','odp','olts','olts/add','onus','onus/unassigned','onus/los','maps/customer','maps/routers','maps/odp'])) return 'network';
-                            if (matches(page, ['message/send','message/send_bulk','appnotifications/send','reseller/templates','reseller/queue-monitor','reseller/sms-history'])) return 'communication';
+                            if (matches(page, ['message/send','message/send_bulk','appnotifications/send','reseller/templates','reseller/queue-monitor','reseller/sms-history','reseller/notifications'])) return 'communication';
                             if (matches(page, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/list','logs/message','logs/sms-audit'])) return 'reports';
-                            if (r.indexOf('settings/') === 0 || matches(page, ['customfield','widgets','paymentgateway','pluginmanager','plugin/reseller_wallets']) || r.indexOf('pages/') === 0) return 'settings';
+                            if (r.indexOf('settings/') === 0 || matches(page, ['customfield','widgets','paymentgateway','pluginmanager','plugin/reseller_wallets','plugin/jm_expired_portal_admin']) || r.indexOf('pages/') === 0) return 'settings';
                             if (r === 'community') return 'more';
                             return 'more';
                         }
@@ -326,9 +333,9 @@
                         orderPages(groups.customers, ['customers','reseller/ownership','plan/list','plan/refill','plan/recharge']);
                         orderPages(groups.plans, ['reseller/packages','services/balance','services/hotspot','services/pppoe','services/vpn','bandwidth/list','coupons','plan/voucher','plan/deposit']);
                         orderPages(groups.resellers, ['reseller/dashboard','reseller/resellers','reseller/resellers/add']);
-                        orderPages(groups.wallet, ['reseller/wallets/overview','reseller/wallets/resellers','reseller/payment-review','reseller/wallets/topups','reseller/wallets/transactions','reseller/wallets/commission-settings','reseller/wallets/commission-reports','reseller/wallets/payment-gateways']);
+                        orderPages(groups.wallet, ['reseller/wallets/overview','reseller/wallets/resellers','reseller/payment-review','reseller/wallets/transactions','reseller/wallets/commission-settings','reseller/wallets/commission-reports','reseller/wallets/payment-gateways']);
                         orderPages(groups.payments, ['reseller/payment-review','reseller/wallets']);
-                        orderPages(groups.communication, ['message/send','message/send_bulk','appnotifications/send','reseller/templates','reseller/queue-monitor','reseller/sms-history']);
+                        orderPages(groups.communication, ['message/send','message/send_bulk','appnotifications/send','reseller/notifications','reseller/templates','reseller/queue-monitor','reseller/sms-history']);
                         orderPages(groups.reports, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/list','logs/message','logs/sms-audit']);
                         function makeGroup(title, icon, list, extraClass) {
                             var li = document.createElement('li');
@@ -399,13 +406,21 @@
                     {$_MENU_AFTER_DASHBOARD}
                     {if $_admin['user_type'] eq 'Agent'}
 
-                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallet-bkash','wallet-nagad','wallet-rocket']) || $_routes[1] eq 'wallet')}active{/if}">
+                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['customers','customer-add','customer-save','customer-view','customer-edit','customer-update','customer-suspend','customer-activate','customer-archive','customer-recharge','customer-extend-expiry','customer-wallet','live-status','traffic','invoice'])}active{/if}">
+                        <a href="#"><i class="fa fa-users"></i><span>Customer Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                        <ul class="treeview-menu">
+                            <li class="{if $_routes[0] eq 'reseller' && in_array($_routes[1],['customers','customer-view','customer-edit','customer-update','customer-suspend','customer-activate','customer-archive','customer-recharge','customer-extend-expiry','customer-wallet','live-status','traffic','invoice'])}active{/if}"><a href="{Text::url('reseller/customers')}"><i class="fa fa-address-book"></i> My Customers</a></li>
+                            {if $reseller_can_customer_create}<li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'customer-add'}active{/if}"><a href="{Text::url('reseller/customer-add')}"><i class="fa fa-user-plus"></i> Add Customer</a></li>{/if}
+                        </ul>
+                    </li>
+
+                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && (in_array($_routes[1],['wallet-bkash','wallet-nagad','wallet-rocket']) || in_array($_routes[1],['wallet','report']))}active{/if}">
                         <a href="#"><i class="fa fa-credit-card"></i><span>Wallet &amp; Payments</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet' && (!isset($_routes[2]) || $_routes[2] eq 'overview')}active{/if}"><a href="{Text::url('reseller/wallet/overview')}"><i class="fa fa-dashboard"></i> Wallet Overview</a></li>
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet' && $_routes[2] eq 'add-funds'}active{/if}"><a href="{Text::url('reseller/wallet/add-funds')}"><i class="fa fa-plus-circle"></i> Add Funds</a></li>
-                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet' && $_routes[2] eq 'topups'}active{/if}"><a href="{Text::url('reseller/wallet/topups')}"><i class="fa fa-history"></i> Top-up History</a></li>
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet' && $_routes[2] eq 'transactions'}active{/if}"><a href="{Text::url('reseller/wallet/transactions')}"><i class="fa fa-list"></i> Wallet Transactions</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'report'}active{/if}"><a href="{Text::url('reseller/report')}"><i class="fa fa-line-chart"></i> Top-up Bonus Report</a></li>
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet-bkash'}active{/if}"><a href="{Text::url('reseller/wallet-bkash')}"><i class="fa fa-credit-card"></i> bKash</a></li>
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet-nagad'}active{/if}"><a href="{Text::url('reseller/wallet-nagad')}"><i class="fa fa-credit-card"></i> Nagad</a></li>
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallet-rocket'}active{/if}"><a href="{Text::url('reseller/wallet-rocket')}"><i class="fa fa-credit-card"></i> Rocket</a></li>
@@ -413,33 +428,36 @@
                         </ul>
                     </li>
 
-                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['whatsapp-log','templates','sms-history','sms-queue'])}active{/if}">
+                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['whatsapp-log','templates','sms-history','sms-queue','notifications','notification-approvals','notification-logs'])}active{/if}">
                         <a href="#"><i class="fa fa-comments"></i><span>Communication</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'notifications'}active{/if}"><a href="{Text::url('reseller/notifications')}"><i class="fa fa-bell"></i> Notifications</a></li>
+                            {if in_array($admin.user_type,['SuperAdmin','Admin'])}<li class="{if $_routes[0] eq 'reseller' && in_array($_routes[1],['notification-approvals','notification-logs'])}active{/if}"><a href="{Text::url('reseller/notification-approvals')}"><i class="fa fa-check-circle"></i> Notification Approval & Logs</a></li>{/if}
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'whatsapp-log'}active{/if}"><a href="{Text::url('reseller/whatsapp-log')}"><i class="fa fa-whatsapp"></i> WhatsApp History</a></li>
 
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'sms-queue'}active{/if}"><a href="{Text::url('reseller/sms-queue')}"><i class="fa fa-tasks"></i> JM SMS Gateway Queue</a></li>
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'sms-history'}active{/if}"><a href="{Text::url('reseller/sms-history')}"><i class="fa fa-history"></i> Message History</a></li>
                         </ul>
                     </li>
-                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['settings','security'])}active{/if}">
+                    <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['settings','security','templates'])}active{/if}{if $_routes[0] eq 'plugin' && $_routes[1] eq 'jm_expired_portal_reseller'}active{/if}">
                         <a href="#"><i class="fa fa-cog"></i><span>Account Settings</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                         <ul class="treeview-menu">
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'settings'}active{/if}"><a href="{Text::url('reseller/settings')}"><i class="fa fa-credit-card"></i> Payment Receiver Accounts</a></li>
                             <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'security'}active{/if}"><a href="{Text::url('reseller/security')}"><i class="fa fa-shield"></i> Security &amp; Password</a></li>
+                            <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'templates'}active{/if}"><a href="{Text::url('reseller/templates')}"><i class="fa fa-comments"></i> Notification Templates</a></li>
+                            {$_MENU_SETTINGS}
                         </ul>
                     </li>
                     {/if}
                     {if in_array($_admin['user_type'],['SuperAdmin','Admin'])}
                         <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'dashboard'}active{/if}"><a href="{Text::url('reseller/dashboard')}"><i class="fa fa-dashboard"></i><span>Reseller Overview</span></a></li>
+                        <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'notifications'}active{/if}"><a href="{Text::url('reseller/notifications')}"><i class="fa fa-bell"></i><span>Reseller Notifications</span></a></li>
 
-                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['wallets','payment-review'])}active{/if}">
+                        <li class="treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['wallets'])}active{/if}">
                             <a href="#"><i class="fa fa-money"></i><span>Wallet &amp; Commission</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
                             <ul class="treeview-menu">
                                 <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'overview'}active{/if}"><a href="{Text::url('reseller/wallets/overview')}"><i class="fa fa-dashboard"></i> Wallet Overview</a></li>
                                 <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'resellers'}active{/if}"><a href="{Text::url('reseller/wallets/resellers')}"><i class="fa fa-users"></i> Reseller Wallets</a></li>
-                                <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'topups'}active{/if}"><a href="{Text::url('reseller/wallets/topups')}"><i class="fa fa-history"></i> Top-up History</a></li>
-                                <li><a href="{Text::url('reseller/payment-review')}&amp;payment_type=reseller_wallet_topup"><i class="fa fa-plus-circle"></i> Top-up Requests</a></li>
                                 <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'transactions'}active{/if}"><a href="{Text::url('reseller/wallets/transactions')}"><i class="fa fa-list"></i> All Transactions</a></li>
                                 <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'commission-settings'}active{/if}"><a href="{Text::url('reseller/wallets/commission-settings')}"><i class="fa fa-percent"></i> Commission Settings</a></li>
                                 <li class="{if $_routes[0] eq 'reseller' && $_routes[1] eq 'wallets' && $_routes[2] eq 'commission-reports'}active{/if}"><a href="{Text::url('reseller/wallets/commission-reports')}"><i class="fa fa-bar-chart"></i> Commission Reports</a></li>

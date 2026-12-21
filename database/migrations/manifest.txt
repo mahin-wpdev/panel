@@ -13,3 +13,5 @@
 2026101402|database/migrations/2026101402_transaction_tax.sql
 2026101403|database/migrations/2026101403_transaction_reseller_owner.sql
 2026101404|database/migrations/2026101404_recharge_provisioning_outbox.sql
+20261220|database/migrations/20261220_reseller_due_limit.sql
+20261221|database/migrations/20261221_reseller_notifications.sql

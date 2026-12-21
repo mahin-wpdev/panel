@@ -320,7 +320,7 @@
     </script>
 {/literal}
 
-<script src="{$app_url}/ui/ui/scripts/reseller-traffic.js?v=20261001-mobile1"></script>
+<script src="{$app_url}/ui/ui/scripts/reseller-traffic.js?v=20261220-singlegraph1"></script>
 <script>
 /* JM AJAX sidebar navigation + deterministic accordion animation */
 (function () {

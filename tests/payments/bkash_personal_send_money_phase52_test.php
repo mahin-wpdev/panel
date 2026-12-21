@@ -8,6 +8,7 @@ $checks = [
     'amount extracted as 500.00' => is_array($parsed) && $parsed['amount'] === 500.0,
     'sender extracted exactly' => is_array($parsed) && $parsed['sender'] === '01628502000',
     'Ref extracted as customer username' => is_array($parsed) && $parsed['username'] === 'babu',
+    'dotted reseller-customer username parses exactly' => (jm_sms_parse_send_money_bkash_personal(str_replace('Ref babu. ','Ref babu.liku. ',$sample))['username'] ?? '') === 'babu.liku',
     'TrxID extracted exactly' => is_array($parsed) && $parsed['trxid'] === 'DLD9S0QGG3',
     'gateway fixed to bKash Personal' => is_array($parsed) && $parsed['gateway'] === 'bkash_personal',
     'confirmed bKash sender is the safe server default' => jm_sms_sender_is_expected('bKash', jm_sms_expected_sender('bkash_personal')),
@@ -24,17 +25,22 @@ $start = strpos($wallet, 'public static function creditFromSms');
 $end = strpos($wallet, 'public static function adjust', $start ?: 0);
 $method = $start !== false && $end !== false ? substr($wallet, $start, $end - $start) : '';
 $ingest = file_get_contents(__DIR__ . '/../../system/mobile/sms-payment-ingest.php');
-$checks['wallet SMS path does not call package recharge'] = $method !== '' && strpos($method, 'Package::') === false && strpos($method, 'rechargeUser') === false;
-$checks['wallet SMS path does not call autorecharge'] = $method !== '' && strpos($method, 'autoRechargeUser') === false;
+$checks['legacy Customer Wallet helper remains isolated from direct package recharge'] = $method !== '' && strpos($method, 'Package::') === false && strpos($method, 'rechargeUser') === false;
+$checks['legacy Customer Wallet helper does not call autorecharge'] = $method !== '' && strpos($method, 'autoRechargeUser') === false;
 $checks['wallet SMS path claims unique gateway receipt'] = strpos($method, 'tbl_mobile_payment_receipts') !== false && strpos($method, 'bkash_personal') !== false;
 $checks['wallet SMS path writes customer credit ledger'] = strpos($method, "'credit'") !== false && strpos($method, 'tbl_reseller_customer_wallet_ledger') !== false;
-$checks['wallet SMS path writes reseller debit ledger'] = strpos($method, "'customer_wallet_credit','debit'") !== false && strpos($method, 'tbl_reseller_wallet_transactions') !== false;
-$checks['wallet SMS path commits receipt and both ledgers atomically'] = strpos($method, '$db->commit()') !== false && strpos($method, 'tbl_sms_gateway_payment_audit') !== false;
+$checks['new SMS wallet path does not debit reseller wallet'] = strpos($ingest, 'jm_sms_credit_customer_wallet_and_renew') !== false && strpos(substr($ingest, strpos($ingest, 'function jm_sms_credit_customer_wallet_and_renew'), strpos($ingest, 'function jm_sms_credit_payment') - strpos($ingest, 'function jm_sms_credit_customer_wallet_and_renew')), 'UPDATE tbl_reseller_wallets SET balance') === false;
+$checks['SMS wallet credit is idempotent and recorded in transaction history'] = strpos($ingest, 'ResellerCustomerWallet::adminAdjust') !== false && strpos($ingest, 'recharge_operation_key') !== false && strpos($ingest, 'tbl_mobile_payment_receipts SET status=') !== false;
 $branchAt = strpos($ingest, "if (\$method === 'bkash_personal')");
-$walletAt = strpos($ingest, 'ResellerCustomerWallet::creditFromSms', $branchAt ?: 0);
+$walletAt = strpos($ingest, 'ResellerWallet::processDirectSmsCustomerPayment', $branchAt ?: 0);
 $legacyAt = strpos($ingest, '$payment = jm_sms_parse_payment($message, $method);');
-$checks['matching customer username is wallet-credited before legacy payment flow'] = $branchAt !== false && $walletAt !== false && $legacyAt !== false && $branchAt < $walletAt && $walletAt < $legacyAt;
-$checks['non-customer references retain legacy gateway flow'] = $legacyAt !== false && strpos($ingest, 'autoRechargeUser($payment)', $legacyAt) !== false;
+$walletClass = file_get_contents(__DIR__ . '/../../system/autoload/ResellerWallet.php');
+$checks['SMS payment credits the full amount to the customer wallet'] = strpos($ingest, "adminAdjust(\$customerId,'credit',\$amount") !== false;
+$autoRenew = file_get_contents(__DIR__ . '/../../system/autoload/CustomerAutoRenewal.php');
+$checks['active package renewal uses wallet purchase and the core recharge engine'] = strpos($autoRenew, 'Balance::purchase($customerId,$price') !== false && strpos($autoRenew, 'Package::rechargeUser($customerId') !== false && strpos($autoRenew, 'processCronRenewals') !== false;
+$checks['reseller customer renewal uses the assigned customer price'] = strpos($autoRenew, "where('reseller_id',\$rid)->where('plan_id',(int)\$active['plan_id'])") !== false && strpos($autoRenew, "['customer_price']") !== false;
+$checks['matching customer username enters wallet-first flow before any legacy path'] = strpos($ingest, 'jm_sms_credit_customer_wallet_and_renew($pdo') !== false && strpos($ingest, 'return $walletResult;') !== false;
+$checks['unknown references are rejected instead of direct-recharging a package'] = strpos($ingest, "return 'unverified';") !== false && strpos($ingest, 'autoRechargeUser($payment)') === false && strpos($ingest, 'processCustomerPayment($reseller') === false;
 $failed = 0;
 foreach ($checks as $label => $ok) { echo ($ok ? 'PASS' : 'FAIL') . ' - ' . $label . PHP_EOL; if (!$ok) $failed++; }
 echo count($checks) . ' checks; ' . $failed . ' failures.' . PHP_EOL;

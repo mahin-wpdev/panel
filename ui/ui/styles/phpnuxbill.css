@@ -1880,3 +1880,71 @@ body.dark-mode.modern-skin-dark .main-header .navbar .sidebar-toggle:hover {
 
 /* AJAX page transition: keep the persistent sidebar mounted while content changes. */
 .ajax-page-loading .content-wrapper { opacity: .58; pointer-events: none; transition: opacity .12s ease; }
+
+/* JM Broadband: fix header search positioning inside the top navigation. */
+
+/* JM Broadband: fix header search positioning inside the top navigation. */
+.main-header .navbar-custom-menu > .navbar-nav > li.search-menu-item {
+    position: relative !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 50px !important;
+    height: 50px !important;
+    overflow: visible !important;
+}
+.main-header .navbar-custom-menu > .navbar-nav > li.search-menu-item > .wrap {
+    position: static !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: auto !important;
+    height: auto !important;
+    top: auto !important;
+    left: auto !important;
+    transform: none !important;
+    z-index: auto !important;
+    margin: 0 !important;
+    text-align: center !important;
+}
+.main-header .navbar-custom-menu > .navbar-nav > li.search-menu-item > .wrap > #openSearch {
+    position: relative !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex: 0 0 40px !important;
+    width: 40px !important;
+    min-width: 40px !important;
+    max-width: 40px !important;
+    height: 40px !important;
+    min-height: 40px !important;
+    margin: 0 8px !important;
+    padding: 0 !important;
+    line-height: 1 !important;
+    cursor: pointer !important;
+}
+.main-header .navbar-custom-menu > .navbar-nav > li.search-menu-item > .wrap > #openSearch .fa {
+    margin: 0 !important;
+    line-height: 1 !important;
+}
+#searchOverlay {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 20000 !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 16px !important;
+}
+#searchOverlay[style*="display: flex"] { display: flex !important; }
+#searchOverlay .search-container {
+    width: min(600px, 100%) !important;
+    max-width: 600px !important;
+    max-height: min(82vh, 720px) !important;
+    overflow: hidden !important;
+}
+@media (max-width: 767px) {
+    .main-header .navbar-custom-menu > .navbar-nav > li.search-menu-item { min-height: 50px !important; }
+    .main-header .navbar-custom-menu > .navbar-nav > li.search-menu-item > .wrap > #openSearch { margin: 0 4px !important; }
+    #searchOverlay { padding: 12px !important; }
+    #searchOverlay .search-container { padding: 16px !important; }
+}

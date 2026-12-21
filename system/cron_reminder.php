@@ -8,6 +8,7 @@
  **/
 
 include "../init.php";
+if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__.'/autoload/ResellerNotificationTemplates.php';
 
 $isCli = true;
 if (php_sapi_name() !== 'cli') {
@@ -55,8 +56,8 @@ foreach ($d as $ds) {
                     $c,
                     $p['name_plan'],
                     $price,
-                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_7_day',(int)($c['reseller_id']??0),$config['user_notification_reminder']==='wa'?'whatsapp':'sms')),
-                    $config['user_notification_reminder']
+                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_7_day',(int)($c['reseller_id']??0),ResellerNotificationTemplates::preferredChannel((int)($c['reseller_id']??0),'reminder_7_day')??'sms')),
+                    (ResellerNotificationTemplates::preferredChannel((int)($c['reseller_id']??0),'reminder_7_day')==='whatsapp'?'wa':'sms')
                 ) . "\n";
             } catch (Exception $e) {
                 sendTelegram("Cron Reminder failed to send 7-day reminder to " . $ds['username'] . " Error: " . $e->getMessage());
@@ -67,8 +68,8 @@ foreach ($d as $ds) {
                     $c,
                     $p['name_plan'],
                     $price,
-                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_3_day',(int)($c['reseller_id']??0),$config['user_notification_reminder']==='wa'?'whatsapp':'sms')),
-                    $config['user_notification_reminder']
+                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_3_day',(int)($c['reseller_id']??0),ResellerNotificationTemplates::preferredChannel((int)($c['reseller_id']??0),'reminder_3_day')??'sms')),
+                    (ResellerNotificationTemplates::preferredChannel((int)($c['reseller_id']??0),'reminder_3_day')==='whatsapp'?'wa':'sms')
                 ) . "\n";
             } catch (Exception $e) {
                 sendTelegram("Cron Reminder failed to send 3-day reminder to " . $ds['username'] . " Error: " . $e->getMessage());
@@ -79,8 +80,8 @@ foreach ($d as $ds) {
                     $c,
                     $p['name_plan'],
                     $price,
-                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_1_day',(int)($c['reseller_id']??0),$config['user_notification_reminder']==='wa'?'whatsapp':'sms')),
-                    $config['user_notification_reminder']
+                    Message::getMessageType($p['type'], Lang::getNotifText('reminder_1_day',(int)($c['reseller_id']??0),ResellerNotificationTemplates::preferredChannel((int)($c['reseller_id']??0),'reminder_1_day')??'sms')),
+                    (ResellerNotificationTemplates::preferredChannel((int)($c['reseller_id']??0),'reminder_1_day')==='whatsapp'?'wa':'sms')
                 ) . "\n";
             } catch (Exception $e) {
                 sendTelegram("Cron Reminder failed to send 1-day reminder to " . $ds['username'] . " Error: " . $e->getMessage());

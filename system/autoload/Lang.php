@@ -169,6 +169,7 @@ class Lang
             if($allowResellerTemplates)$templateOwner=(int)$resellerId;
         }
         if(isset(ResellerNotificationTemplates::keys()[$key])){
+            if(!ResellerNotificationTemplates::channelEnabled($templateOwner,(string)$key,(string)$channel))return '';
             $custom=ResellerNotificationTemplates::get($templateOwner,(string)$key,(string)$channel);
             if($custom!==null)return $custom;
         }

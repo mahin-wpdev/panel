@@ -318,3 +318,21 @@ body.dark-mode .content .coupon-code { color: #e2eaf5; background: #22334b; bord
 html, body { min-height: 100%; }
 .wrapper { min-height: 100vh; }
 .wrapper > .content-wrapper { min-height: calc(100vh - 106px) !important; }
+
+/* Apple-inspired system typography across Admin, Reseller and Customer panels.
+   Uses the native San Francisco system face on Apple devices; no external font download. */
+:root {
+    --jm-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+}
+html, body, button, input, select, textarea, .btn, .dropdown-menu, .tooltip, .popover, .modal, .swal2-container {
+    font-family: var(--jm-font) !important;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "kern" 1, "liga" 1;
+}
+body { letter-spacing: -0.01em; }
+h1, h2, h3, h4, h5, h6, .content-header > h1, .box-title, .panel-title, .modal-title {
+    font-family: var(--jm-font) !important;
+    letter-spacing: -0.025em;
+}
+input, textarea, select, button { font-size: inherit; }

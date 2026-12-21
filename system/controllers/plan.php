@@ -12,23 +12,26 @@ $ui->assign('_system_menu', 'plan');
 $action = $routes['1'];
 $ui->assign('_admin', $admin);
 
-$appUrl = APP_URL;
+$appUrl = rtrim(APP_URL, '/');
 
 $select2_customer = <<<EOT
 <script>
 document.addEventListener("DOMContentLoaded", function(event) {
-    $('#personSelect').select2({
-        theme: "bootstrap",
-        ajax: {
-            url: function(params) {
-                if(params.term != undefined){
-                    return '{$appUrl}/?_route=autoload/customer_select2&s='+params.term;
-                }else{
-                    return '{$appUrl}/?_route=autoload/customer_select2';
-                }
+    if ($('#personSelect').length && !$('#personSelect').hasClass('select2-hidden-accessible')) {
+        $('#personSelect').select2({
+            theme: "bootstrap",
+            width: '100%',
+            minimumInputLength: 1,
+            ajax: {
+                url: '{$appUrl}/?_route=autoload/customer_select2',
+                dataType: 'json',
+                delay: 250,
+                data: function (params) { return { s: params.term || '' }; },
+                processResults: function (data) { return data; },
+                cache: true
             }
-        }
-    });
+        });
+    }
 });
 </script>
 EOT;
@@ -73,10 +76,66 @@ switch ($action) {
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin', 'Agent', 'Sales'])) {
             _alert(Lang::T('You do not have permission to access this page'), 'danger', "dashboard");
         }
-        $ui->assign('xfooter', $select2_customer);
-        if (isset($routes['2']) && !empty($routes['2'])) {
-            $ui->assign('cust', ORM::for_table('tbl_customers')->find_one($routes['2']));
+        // AJAX Select2 is initialized once by recharge.tpl after shared footer setup.
+        $ui->assign('customer_search_url', $appUrl . '/?_route=autoload/customer_select2');
+        $prefillCustomer = null;
+        $prefillType = 'PPPOE';
+        $prefillServer = '';
+        $prefillPlanId = '';
+        $requestedCustomerId = (int)($routes['2'] ?? _get('customer_id') ?? 0);
+        if ($requestedCustomerId > 0) {
+            $prefillCustomer = ORM::for_table('tbl_customers')->find_one($requestedCustomerId);
+            if (!$prefillCustomer) {
+                r2(getUrl('customers/list'), 'e', Lang::T('Customer not found'));
+            }
+            $serviceType = strtoupper((string) $prefillCustomer['service_type']);
+            $prefillType = (strpos($serviceType, 'HOT') !== false) ? 'Hotspot' : ((strpos($serviceType, 'VPN') !== false) ? 'VPN' : 'PPPOE');
+
+            // Prefer the latest active package so the admin can renew it with one click.
+            $activeRecharge = ORM::for_table('tbl_user_recharges')
+                ->where('customer_id', (int) $prefillCustomer['id'])
+                ->where('status', 'on')
+                ->order_by_desc('id')
+                ->find_one();
+            if ($activeRecharge) {
+                $activePlan = ORM::for_table('tbl_plans')->find_one((int) $activeRecharge['plan_id']);
+                if ($activePlan) {
+                    $prefillPlanId = (string) $activePlan['id'];
+                    $prefillType = (string) $activePlan['type'];
+                    $prefillServer = !empty($activePlan['is_radius']) ? 'radius' : (string) $activePlan['routers'];
+                }
+            }
+
+            // If there is no active package, try the customer's provisioned service router.
+            if ($prefillServer === '') {
+                $serviceTable = $prefillType === 'Hotspot' ? 'tbl_hotspot' : ($prefillType === 'VPN' ? 'tbl_vpn' : 'tbl_pppoe');
+                try {
+                    $serviceRow = ORM::for_table($serviceTable)->where('username', $prefillCustomer['username'])->find_one();
+                    if ($serviceRow && !empty($serviceRow['routers'])) {
+                        $prefillServer = (string) $serviceRow['routers'];
+                    }
+                } catch (Throwable $e) {
+                    // Keep router selection manual if the service table is unavailable.
+                }
+            }
+            if ($prefillServer === '' && !empty($prefillCustomer['routers'])) {
+                $prefillServer = (string) $prefillCustomer['routers'];
+            }
+            $ui->assign('cust', $prefillCustomer);
         }
+        // Render router and package options server-side; no AJAX needed for dropdown data.
+        $rechargeRouters = ORM::for_table('tbl_routers')->where('enabled', '1')->order_by_asc('name')->find_array();
+        if ($prefillServer === '' && count($rechargeRouters) === 1) {
+            $prefillServer = (string) $rechargeRouters[0]['name'];
+        }
+        $rechargePlans = ORM::for_table('tbl_plans')->order_by_asc('name_plan')->find_array();
+        $ui->assign('recharge_routers', $rechargeRouters);
+        $ui->assign('recharge_plans', $rechargePlans);
+        $ui->assign('radius_enabled', (($config['radius_enable'] ?? 'no') === 'yes'));
+        $ui->assign('prefill_type', $prefillType);
+        $ui->assign('prefill_server', $prefillServer);
+        $ui->assign('prefill_plan_id', $prefillPlanId);
+        $ui->assign('csrf_token', Csrf::generateAndStoreToken());
         $usings = explode(',', $config['payment_usings']);
         $usings = array_filter(array_unique($usings));
         if (count($usings) == 0) {
@@ -87,178 +146,164 @@ switch ($action) {
         $ui->display('admin/plan/recharge.tpl');
         break;
 
+
     case 'recharge-confirm':
-        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin', 'Agent', 'Sales'])) {
+        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin', 'Agent', 'Sales'], true)) {
             _alert(Lang::T('You do not have permission to access this page'), 'danger', "dashboard");
         }
-        $id_customer = _post('id_customer');
-        $server = _post('server');
-        $planId = _post('plan');
-        $using = _post('using');
-
-        $msg = '';
-        if ($id_customer == '' or $server == '' or $planId == '' or $using == '') {
-            $msg .= Lang::T('All field is required') . '<br>';
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) {
+            r2(getUrl('plan/recharge'), 'e', Lang::T('Invalid or expired request token'));
         }
+        $id_customer = (int)_post('id_customer');
+        $server = trim((string)_post('server'));
+        $planId = (int)_post('plan');
+        $using = trim((string)_post('using'));
+        $jenis = trim((string)_post('type'));
+        $cust = ORM::for_table('tbl_customers')->find_one($id_customer);
+        $plan = ORM::for_table('tbl_plans')->find_one($planId);
 
-        if ($msg == '') {
-            $gateway = 'Recharge';
-            $channel = $admin['fullname'];
-            $cust = User::_info($id_customer);
-            $plan = ORM::for_table('tbl_plans')->find_one($planId);
-            list($bills, $add_cost) = User::getBills($id_customer);
-            $add_inv = User::getAttribute("Invoice", $id_customer);
-            if (!empty($add_inv)) {
-                $plan['price'] = $add_inv;
+        if (!$cust) r2(getUrl('plan/recharge'), 'e', Lang::T('Customer not found'));
+        if (!$plan) r2(getUrl('plan/recharge/').$id_customer, 'e', Lang::T('Plan not found'));
+        if ((string)$cust['status'] !== 'Active') r2(getUrl('plan/recharge/').$id_customer, 'e', 'Customer account is not active.');
+        if (!in_array($jenis, ['Hotspot', 'PPPOE', 'VPN'], true) || (string)$plan['type'] !== $jenis) {
+            r2(getUrl('plan/recharge/').$id_customer, 'e', 'Selected package does not match the service type.');
+        }
+        if ((int)$plan['is_radius'] === 1) {
+            if ($server !== 'radius' || (($config['radius_enable'] ?? 'no') !== 'yes')) {
+                r2(getUrl('plan/recharge/').$id_customer, 'e', 'RADIUS is not enabled or selected correctly.');
             }
-
-            // Tax calculation start
-            $tax_enable = isset($config['enable_tax']) ? $config['enable_tax'] : 'no';
-            $tax_rate_setting = isset($config['tax_rate']) ? $config['tax_rate'] : null;
-            $custom_tax_rate = isset($config['custom_tax_rate']) ? (float) $config['custom_tax_rate'] : null;
-
-            if ($tax_rate_setting === 'custom') {
-                $tax_rate = $custom_tax_rate;
-            } else {
-                $tax_rate = $tax_rate_setting;
-            }
-
-            if ($tax_enable === 'yes') {
-                $tax = Package::tax($plan['price'], $tax_rate);
-            } else {
-                $tax = 0;
-            }
-            // Tax calculation stop
-            $total_cost = $plan['price'] + $add_cost + $tax;
-
-            if ($using == 'balance' && $config['enable_balance'] == 'yes') {
-                if (!$cust) {
-                    r2(getUrl('plan/recharge'), 'e', Lang::T('Customer not found'));
-                }
-                if (!$plan) {
-                    r2(getUrl('plan/recharge'), 'e', Lang::T('Plan not found'));
-                }
-                if ($cust['balance'] < $total_cost) {
-                    r2(getUrl('plan/recharge'), 'e', Lang::T('insufficient balance'));
-                }
-                $gateway = 'Recharge Balance';
-            }
-            if ($using == 'zero') {
-                $zero = 1;
-                $gateway = 'Recharge Zero';
-            }
-            $usings = explode(',', $config['payment_usings']);
-            $usings = array_filter(array_unique($usings));
-            if (count($usings) == 0) {
-                $usings[] = Lang::T('Cash');
-            }
-            if ($tax_enable === 'yes') {
-                $ui->assign('tax', $tax);
-            }
-            $ui->assign('usings', $usings);
-            $ui->assign('bills', $bills);
-            $ui->assign('add_cost', $add_cost);
-            $ui->assign('cust', $cust);
-            $ui->assign('gateway', $gateway);
-            $ui->assign('channel', $channel);
-            $ui->assign('server', $server);
-            $ui->assign('using', $using);
-            $ui->assign('plan', $plan);
-            $ui->assign('add_inv', $add_inv);
-            $ui->display('admin/plan/recharge-confirm.tpl');
         } else {
-            r2(getUrl('plan/recharge'), 'e', $msg);
+            $router = ORM::for_table('tbl_routers')->where('name', $server)->where('enabled', '1')->find_one();
+            if (!$router || (string)$plan['routers'] !== $server) {
+                r2(getUrl('plan/recharge/').$id_customer, 'e', 'Selected package does not belong to the selected active router.');
+            }
         }
+        if (empty($plan['enabled']) && !in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) {
+            r2(getUrl('plan/recharge/').$id_customer, 'e', 'Only Admin can recharge a disabled package.');
+        }
+
+        $configuredUsings = array_values(array_filter(array_unique(array_map('trim', explode(',', (string)($config['payment_usings'] ?? ''))))));
+        if (!$configuredUsings) $configuredUsings = [Lang::T('Cash')];
+        $isBalance = $using === 'balance' && ($config['enable_balance'] ?? 'no') === 'yes';
+        $isZero = $using === 'zero' && in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true);
+        if (!$isBalance && !$isZero && !in_array($using, $configuredUsings, true)) {
+            r2(getUrl('plan/recharge/').$id_customer, 'e', 'Please choose a valid payment method.');
+        }
+
+        list($bills, $add_cost) = User::getBills($id_customer);
+        $add_inv = User::getAttribute('Invoice', $id_customer);
+        $priceOverride = ($add_inv !== null && $add_inv !== '' && is_numeric($add_inv)) ? (float)$add_inv : null;
+        if ($priceOverride !== null) $plan['price'] = $priceOverride;
+        $taxEnable = ($config['enable_tax'] ?? 'no') === 'yes';
+        $taxRateSetting = $config['tax_rate'] ?? null;
+        $taxRate = $taxRateSetting === 'custom' ? (float)($config['custom_tax_rate'] ?? 0) : $taxRateSetting;
+        $tax = ($taxEnable && !$isZero) ? Package::tax($plan['price'], $taxRate) : 0;
+        if ($isZero) { $add_cost = 0; $tax = 0; }
+
+        $nonce = bin2hex(random_bytes(16));
+        if (!isset($_SESSION['admin_recharge_nonces']) || !is_array($_SESSION['admin_recharge_nonces'])) $_SESSION['admin_recharge_nonces'] = [];
+        $_SESSION['admin_recharge_nonces'][$nonce] = time();
+        // Keep the one-time token store bounded.
+        foreach ($_SESSION['admin_recharge_nonces'] as $key => $created) {
+            if ((time() - (int)$created) > 1800) unset($_SESSION['admin_recharge_nonces'][$key]);
+        }
+
+        $ui->assign('usings', $configuredUsings);
+        $ui->assign('bills', $bills);
+        $ui->assign('abills', User::getAttributes('Bill'));
+        $ui->assign('add_cost', $add_cost);
+        $ui->assign('tax', $tax);
+        $ui->assign('cust', $cust);
+        $ui->assign('gateway', $isBalance ? 'Recharge Balance' : ($isZero ? 'Recharge Zero' : 'Recharge'));
+        $ui->assign('channel', $admin['fullname']);
+        $ui->assign('server', $server);
+        $ui->assign('type', $jenis);
+        $ui->assign('using', $using);
+        $ui->assign('plan', $plan);
+        $ui->assign('add_inv', $add_inv);
+        $ui->assign('csrf_token', Csrf::generateAndStoreToken());
+        $ui->assign('recharge_nonce', $nonce);
+        $ui->display('admin/plan/recharge-confirm.tpl');
         break;
 
     case 'recharge-post':
-        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin', 'Agent', 'Sales'])) {
+        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin', 'Agent', 'Sales'], true)) {
             _alert(Lang::T('You do not have permission to access this page'), 'danger', "dashboard");
         }
-        $id_customer = _post('id_customer');
-        $server = _post('server');
-        $planId = _post('plan');
-        $using = _post('using');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) {
+            r2(getUrl('plan/recharge'), 'e', Lang::T('Invalid or expired request token'));
+        }
+        $id_customer = (int)_post('id_customer');
+        $server = trim((string)_post('server'));
+        $planId = (int)_post('plan');
+        $using = trim((string)_post('using'));
+        $jenis = trim((string)_post('type'));
+        $nonce = trim((string)_post('recharge_nonce'));
         $svoucher = _post('svoucher');
 
-        $plan = ORM::for_table('tbl_plans')->find_one($planId);
+        if ($nonce === '' || empty($_SESSION['admin_recharge_nonces'][$nonce])) {
+            r2(getUrl('plan/recharge/'.$id_customer), 'e', 'This recharge request was already used or expired. Please review it again.');
+        }
+        unset($_SESSION['admin_recharge_nonces'][$nonce]);
 
         if (!empty(App::getVoucherValue($svoucher))) {
             $username = App::getVoucherValue($svoucher);
             $in = ORM::for_table('tbl_transactions')->where('username', $username)->order_by_desc('id')->find_one();
-            Package::createInvoice($in);
-            $ui->display('admin/plan/invoice.tpl');
-            die();
+            if ($in) { Package::createInvoice($in); $ui->display('admin/plan/invoice.tpl'); die(); }
+            r2(getUrl('plan/recharge'), 'e', 'Voucher transaction not found.');
         }
 
-        $msg = '';
-        if ($id_customer == '' or $server == '' or $planId == '' or $using == '') {
-            $msg .= Lang::T('All field is required') . '<br>';
-        }
+        try {
+            $cust = ORM::for_table('tbl_customers')->find_one($id_customer);
+            $plan = ORM::for_table('tbl_plans')->find_one($planId);
+            if (!$cust || !$plan) throw new RuntimeException('Customer or package not found.');
+            if ((string)$cust['status'] !== 'Active') throw new RuntimeException('Customer account is not active.');
+            if (!in_array($jenis, ['Hotspot', 'PPPOE', 'VPN'], true) || (string)$plan['type'] !== $jenis) throw new RuntimeException('Selected package does not match the service type.');
+            if ((int)$plan['is_radius'] === 1) {
+                if ($server !== 'radius' || (($config['radius_enable'] ?? 'no') !== 'yes')) throw new RuntimeException('RADIUS is not enabled or selected correctly.');
+            } else {
+                $router = ORM::for_table('tbl_routers')->where('name', $server)->where('enabled', '1')->find_one();
+                if (!$router || (string)$plan['routers'] !== $server) throw new RuntimeException('Selected package does not belong to the selected active router.');
+            }
+            if (empty($plan['enabled']) && !in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) throw new RuntimeException('Only Admin can recharge a disabled package.');
 
-        if ($msg == '') {
-            $gateway = ucwords($using);
-            $channel = $admin['fullname'];
-            $cust = User::_info($id_customer);
+            $configuredUsings = array_values(array_filter(array_unique(array_map('trim', explode(',', (string)($config['payment_usings'] ?? ''))))));
+            if (!$configuredUsings) $configuredUsings = [Lang::T('Cash')];
+            $isBalance = $using === 'balance' && ($config['enable_balance'] ?? 'no') === 'yes';
+            $isZero = $using === 'zero' && in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true);
+            if (!$isBalance && !$isZero && !in_array($using, $configuredUsings, true)) throw new RuntimeException('Please choose a valid payment method.');
+
             list($bills, $add_cost) = User::getBills($id_customer);
-            $add_inv = User::getAttribute("Invoice", $id_customer);
-            if (!empty($add_inv)) $plan['price'] = (float)$add_inv;
+            $add_inv = User::getAttribute('Invoice', $id_customer);
+            $priceOverride = ($add_inv !== null && $add_inv !== '' && is_numeric($add_inv)) ? (float)$add_inv : null;
+            $effectivePrice = $priceOverride !== null ? $priceOverride : (float)$plan['price'];
+            $taxEnable = ($config['enable_tax'] ?? 'no') === 'yes';
+            $taxRateSetting = $config['tax_rate'] ?? null;
+            $taxRate = $taxRateSetting === 'custom' ? (float)($config['custom_tax_rate'] ?? 0) : $taxRateSetting;
+            $tax = ($taxEnable && !$isZero) ? Package::tax($effectivePrice, $taxRate) : 0;
+            if ($isZero) { $add_cost = 0; $tax = 0; $priceOverride = null; }
+            $totalCost = $effectivePrice + (float)$add_cost + (float)$tax;
 
-            // Tax calculation start
-            $tax_enable = isset($config['enable_tax']) ? $config['enable_tax'] : 'no';
-            $tax_rate_setting = isset($config['tax_rate']) ? $config['tax_rate'] : null;
-            $custom_tax_rate = isset($config['custom_tax_rate']) ? (float) $config['custom_tax_rate'] : null;
-
-            if ($tax_rate_setting === 'custom') {
-                $tax_rate = $custom_tax_rate;
-            } else {
-                $tax_rate = $tax_rate_setting;
-            }
-
-            if ($tax_enable === 'yes') {
-                $tax = Package::tax($plan['price'], $tax_rate);
-            } else {
-                $tax = 0;
-            }
-            // Tax calculation stop
-            $total_cost = $plan['price'] + $add_cost + $tax;
-
-            if ($using == 'balance' && $config['enable_balance'] == 'yes') {
-                //$plan = ORM::for_table('tbl_plans')->find_one($planId);
-                if (!$cust) {
-                    r2(getUrl('plan/recharge'), 'e', Lang::T('Customer not found'));
-                }
-                if (!$plan) {
-                    r2(getUrl('plan/recharge'), 'e', Lang::T('Plan not found'));
-                }
-                if ($cust['balance'] < $total_cost) {
-                    r2(getUrl('plan/recharge'), 'e', Lang::T('insufficient balance'));
-                }
-                $gateway = 'Recharge Balance';
-            }
-            if ($using == 'zero') {
-                $add_cost = 0;
-                $zero = 1;
-                $gateway = 'Recharge Zero';
-            }
-            $recordedTax = $using === 'zero' ? 0 : $tax;
-            $performRecharge = function () use ($id_customer, $server, $planId, $gateway, $channel, $recordedTax) {
-                return Package::rechargeUser($id_customer, $server, $planId, $gateway, $channel, '', $recordedTax);
+            if ($isBalance && (float)$cust['balance'] + 0.0001 < $totalCost) throw new RuntimeException(Lang::T('insufficient balance'));
+            $gateway = $isBalance ? 'Recharge Balance' : ($isZero ? 'Recharge Zero' : ucwords($using));
+            $recordedTax = $isZero ? 0 : $tax;
+            if ($isZero) $zero = 1; else unset($zero);
+            $performRecharge = function () use ($id_customer, $server, $planId, $gateway, $admin, $recordedTax, $priceOverride, $nonce) {
+                return Package::rechargeUser($id_customer, $server, $planId, $gateway, $admin['fullname'], '', $recordedTax, $priceOverride, $nonce);
             };
-            $rechargeResult = $using === 'balance'
-                ? Balance::purchase($cust['id'], $total_cost, $performRecharge)
-                : $performRecharge();
-            if ($rechargeResult) {
-                $in = ORM::for_table('tbl_transactions')->where('invoice', $rechargeResult)->find_one();
-                Package::createInvoice($in);
-                App::setVoucher($svoucher, $cust['username']);
-                $ui->display('admin/plan/invoice.tpl');
-                _log('[' . $admin['username'] . ']: ' . 'Recharge ' . $cust['username'] . ' [' . $in['plan_name'] . '][' . Lang::moneyFormat($in['price']) . ']', $admin['user_type'], $admin['id']);
-            } else {
-                r2(getUrl('plan/recharge'), 'e', "Failed to recharge account");
-            }
-        } else {
-            r2(getUrl('plan/recharge'), 'e', $msg);
+            $result = $isBalance ? Balance::purchase($id_customer, $totalCost, $performRecharge) : $performRecharge();
+            unset($zero);
+            if (!$result) throw new RuntimeException('Recharge could not be completed. Check provisioning status before retrying.');
+            $in = ORM::for_table('tbl_transactions')->where('invoice', $result)->find_one();
+            if (!$in) throw new RuntimeException('Recharge was submitted but its invoice could not be loaded. Check the transaction list before retrying.');
+            Package::createInvoice($in);
+            App::setVoucher($svoucher, $cust['username']);
+            _log('[' . $admin['username'] . ']: Recharge ' . $cust['username'] . ' [' . $in['plan_name'] . '][' . Lang::moneyFormat($in['price']) . ']', $admin['user_type'], $admin['id']);
+            $ui->display('admin/plan/invoice.tpl');
+        } catch (Throwable $e) {
+            unset($zero);
+            error_log('[Admin recharge] '.$e->getMessage());
+            r2(getUrl('plan/recharge/'.$id_customer), 'e', $e->getMessage());
         }
         break;
 
@@ -1076,6 +1121,7 @@ switch ($action) {
                     $tur->expiration = $expiration;
                     $tur->status = "on";
                     $tur->save();
+                    try { if(!class_exists('CustomerEventNotifications')) require_once __DIR__.'/../autoload/CustomerEventNotifications.php'; CustomerEventNotifications::notify((int)$c['id'],'customer_expiry_updated',['expiry'=>$expiration.' '.(string)$tur['time'],'balance'=>number_format((float)$c['balance'],2,'.',''),'amount'=>number_format(0,2,'.',''),'note'=>'Admin manually extended expiry','approval_required'=>true], 'admin-expiry:'.$id.':'.$expiration); } catch(Throwable $notifyError) { error_log('[Customer notification] admin expiry: '.$notifyError->getMessage()); }
                 } else {
                     r2(getUrl('plan'), 's', "Plan not found");
                 }

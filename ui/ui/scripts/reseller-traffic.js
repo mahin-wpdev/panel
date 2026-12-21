@@ -1,7 +1,7 @@
 (function () {
     'use strict';
     var state = document.getElementById('reseller-traffic-state');
-    if (!state) return;
+    if (!state || document.getElementById('reseller-traffic-chart')) return;
     var route = '';
     try {
         var query = window.location.search.slice(1).split('&');

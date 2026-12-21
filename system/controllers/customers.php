@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../autoload/ResellerAudit.php';
+require_once __DIR__ . '/../autoload/ResellerCustomerWallet.php';
 
 /**
  *  PHP Mikrotik Billing (https://github.com/hotspotbilling/phpnuxbill/)
@@ -186,76 +187,16 @@ switch ($action) {
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin', 'Agent', 'Sales'])) {
             _alert(Lang::T('You do not have permission to access this page'), 'danger', "dashboard");
         }
-        $id_customer = $routes['2'];
-        $plan_id = $routes['3'];
+        $id_customer = (int)($routes['2'] ?? 0);
         $csrf_token = _req('token');
         if (!Csrf::check($csrf_token)) {
             r2(getUrl('customers/view/') . $id_customer, 'e', Lang::T('Invalid or Expired CSRF Token') . ".");
         }
-        $b = ORM::for_table('tbl_user_recharges')->where('customer_id', $id_customer)->where('plan_id', $plan_id)->find_one();
-        if ($b) {
-            $gateway = 'Recharge';
-            $channel = $admin['fullname'];
-            $cust = User::_info($id_customer);
-            $plan = ORM::for_table('tbl_plans')->find_one($b['plan_id']);
-			$add_inv = User::getAttribute("Invoice", $id_customer);
-			if (!empty($add_inv)) {
-				$plan['price'] = $add_inv;
-			}
-            $tax_enable = isset($config['enable_tax']) ? $config['enable_tax'] : 'no';
-            $tax_rate_setting = isset($config['tax_rate']) ? $config['tax_rate'] : null;
-            $custom_tax_rate = isset($config['custom_tax_rate']) ? (float)$config['custom_tax_rate'] : null;
-            if ($tax_rate_setting === 'custom') {
-                $tax_rate = $custom_tax_rate;
-            } else {
-                $tax_rate = $tax_rate_setting;
-            }
-            if ($tax_enable === 'yes') {
-                $tax = Package::tax($plan['price'], $tax_rate);
-            } else {
-                $tax = 0;
-            }
-            list($bills, $add_cost) = User::getBills($id_customer);
-            if ($using == 'balance' && $config['enable_balance'] == 'yes') {
-                if (!$cust) {
-                    r2(getUrl('plan/recharge'), 'e', Lang::T('Customer not found'));
-                }
-                if (!$plan) {
-                    r2(getUrl('plan/recharge'), 'e', Lang::T('Plan not found'));
-                }
-                if ($cust['balance'] < ($plan['price'] + $add_cost + $tax)) {
-                    r2(getUrl('plan/recharge'), 'e', Lang::T('insufficient balance'));
-                }
-                $gateway = 'Recharge Balance';
-            }
-            if ($using == 'zero') {
-                $zero = 1;
-                $gateway = 'Recharge Zero';
-            }
-            $usings = explode(',', $config['payment_usings']);
-            $usings = array_filter(array_unique($usings));
-            if (count($usings) == 0) {
-                $usings[] = Lang::T('Cash');
-            }
-            $abills = User::getAttributes("Bill");
-            if ($tax_enable === 'yes') {
-                $ui->assign('tax', $tax);
-            }
-            $ui->assign('usings', $usings);
-            $ui->assign('abills', $abills);
-            $ui->assign('bills', $bills);
-            $ui->assign('add_cost', $add_cost);
-            $ui->assign('cust', $cust);
-            $ui->assign('gateway', $gateway);
-            $ui->assign('channel', $channel);
-            $ui->assign('server', $b['routers']);
-            $ui->assign('plan', $plan);
-			$ui->assign('add_inv', $add_inv);
-            $ui->assign('csrf_token',  Csrf::generateAndStoreToken());
-            $ui->display('admin/plan/recharge-confirm.tpl');
-        } else {
-            r2(getUrl('customers/view/') . $id_customer, 'e', 'Cannot find active plan');
+        if ($id_customer < 1 || !ORM::for_table('tbl_customers')->find_one($id_customer)) {
+            r2(getUrl('customers/list'), 'e', Lang::T('Customer not found'));
         }
+        // All Admin recharge entry points now use the single validated recharge workflow.
+        r2(getUrl('plan/recharge/') . $id_customer, 's', 'Select the package and payment method to continue.');
         break;
     case 'deactivate':
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'])) {
@@ -359,6 +300,126 @@ switch ($action) {
         _log('ONU assigned #'.$onu->id.' customer #'.$customerId);
         r2(getUrl('customers/view/') . $customerId, 's', 'ONU assigned to customer');
         break;
+    case 'auto-renewal':
+        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) {
+            _alert(Lang::T('You do not have permission to change auto renewal'), 'danger', 'dashboard');
+        }
+        $customerId = (int)($routes['2'] ?? 0);
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) {
+            r2(getUrl('customers/view/') . $customerId, 'e', 'Invalid or expired request token.');
+        }
+        $renewal = (string)_post('auto_renewal');
+        if (!in_array($renewal, ['0', '1'], true)) {
+            r2(getUrl('customers/view/') . $customerId, 'e', 'Invalid auto renewal setting.');
+        }
+        $customer = ORM::for_table('tbl_customers')->find_one($customerId);
+        if (!$customer) r2(getUrl('customers/list'), 'e', 'Customer not found.');
+        $customer->auto_renewal = (int)$renewal;
+        $customer->save();
+        _log('Admin #' . (int)$admin['id'] . ' set auto renewal=' . $renewal . ' for customer #' . $customerId);
+        r2(getUrl('customers/view/') . $customerId, 's', $renewal === '1' ? 'Auto Renewal enabled.' : 'Auto Renewal disabled.');
+        break;
+    case 'wallet-adjust':
+        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) {
+            _alert(Lang::T('You do not have permission to adjust customer wallets'), 'danger', 'dashboard');
+        }
+        $customerId = (int)$routes['2'];
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) {
+            r2(getUrl('customers/view/') . $customerId, 'e', 'Invalid or expired request token.');
+        }
+        try {
+            $result = ResellerCustomerWallet::adminAdjust(
+                $customerId, (string)_post('operation'), (string)_post('amount'),
+                (int)$admin['id'], (string)_post('note'), (string)_post('operation_key')
+            );
+            _log('Admin #' . (int)$admin['id'] . ' adjusted customer wallet #' . $customerId . ' operation ' . (string)_post('operation'));
+            r2(getUrl('customers/view/') . $customerId, 's',
+                $result['duplicate'] ? 'This wallet adjustment was already applied.' : 'Customer wallet updated. New balance: ' . number_format($result['balance'], 2));
+        } catch (Throwable $e) {
+            r2(getUrl('customers/view/') . $customerId, 'e', $e->getMessage());
+        }
+        break;
+    case 'update-expiry':
+        if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) {
+            _alert(Lang::T('You do not have permission to edit customer expiry'), 'danger', 'dashboard');
+        }
+        $customerId = (int)$routes['2'];
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) {
+            r2(getUrl('customers/view/') . $customerId, 'e', 'Invalid or expired request token.');
+        }
+        try {
+            $customer = ORM::for_table('tbl_customers')->find_one($customerId);
+            $rechargeId = (int)_post('recharge_id');
+            $recharge = ORM::for_table('tbl_user_recharges')
+                ->where('id', $rechargeId)->where('customer_id', $customerId)->find_one();
+            if (!$customer || !$recharge) throw new RuntimeException('Customer package not found.');
+
+            $dateInput = trim((string)_post('expiration'));
+            $timeInput = trim((string)_post('expiry_time'));
+            $dateObj = DateTimeImmutable::createFromFormat('!Y-m-d', $dateInput);
+            $dateErrors = DateTimeImmutable::getLastErrors();
+            if (!$dateObj || ($dateErrors && ($dateErrors['warning_count'] || $dateErrors['error_count'])) || $dateObj->format('Y-m-d') !== $dateInput) {
+                throw new InvalidArgumentException('Please enter a valid expiry date.');
+            }
+            if (!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/', $timeInput)) {
+                throw new InvalidArgumentException('Please enter a valid expiry time.');
+            }
+            if (strlen($timeInput) === 5) $timeInput .= ':00';
+            $newExpiry = $dateInput . ' ' . $timeInput;
+            if (strtotime($newExpiry) === false || strtotime($newExpiry) <= time()) {
+                throw new InvalidArgumentException('New expiry must be in the future.');
+            }
+
+            $plan = ORM::for_table('tbl_plans')->find_one((int)$recharge['plan_id']);
+            if (!$plan) throw new RuntimeException('Package plan not found.');
+            $oldDate = (string)$recharge['expiration'];
+            $oldTime = (string)$recharge['time'];
+
+            $recharge->expiration = $dateInput;
+            $recharge->time = $timeInput;
+            $recharge->status = 'on';
+            $recharge->save();
+
+            try {
+                $deviceFile = Package::getDevice($plan);
+                if ($_app_stage !== 'demo') {
+                    if (!is_file($deviceFile)) throw new RuntimeException(Lang::T('Devices Not Found'));
+                    require_once $deviceFile;
+                    $deviceClass = (string)$plan['device'];
+                    $device = new $deviceClass();
+                    if (strtolower($deviceClass) === 'radius') {
+                        $device->add_customer($customer, $plan, $newExpiry);
+                    } elseif (method_exists($device, 'add_customer')) {
+                        $device->add_customer($customer, $plan);
+                    } else {
+                        throw new RuntimeException('Selected network device cannot sync this customer.');
+                    }
+                }
+            } catch (Throwable $provisionError) {
+                $recharge->expiration = $oldDate;
+                $recharge->time = $oldTime;
+                $recharge->save();
+                throw new RuntimeException('Expiry was not changed because network sync failed: ' . $provisionError->getMessage(), 0, $provisionError);
+            }
+
+            _log('Admin #' . (int)$admin['id'] . ' changed expiry for customer #' . $customerId . ' package #' . $rechargeId . ' from ' . $oldDate . ' ' . $oldTime . ' to ' . $newExpiry, $admin['user_type'], $admin['id']);
+            try {
+                if (!class_exists('CustomerEventNotifications')) require_once __DIR__ . '/../autoload/CustomerEventNotifications.php';
+                CustomerEventNotifications::notify($customerId, 'customer_expiry_updated', [
+                    'expiry' => $newExpiry,
+                    'balance' => number_format((float)$customer['balance'], 2, '.', ''),
+                    'amount' => number_format(0, 2, '.', ''),
+                    'note' => 'Admin manually edited package expiry',
+                    'approval_required' => true
+                ], 'admin-expiry-edit:' . $rechargeId . ':' . $dateInput . ':' . $timeInput);
+            } catch (Throwable $notifyError) {
+                error_log('[Customer notification] admin expiry edit: ' . $notifyError->getMessage());
+            }
+            r2(getUrl('customers/view/') . $customerId, 's', 'Package expiry updated to ' . $newExpiry . '.');
+        } catch (Throwable $e) {
+            r2(getUrl('customers/view/') . $customerId, 'e', $e->getMessage());
+        }
+        break;
     case 'traffic':
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) { http_response_code(403); header('Content-Type: application/json'); echo json_encode(['error'=>'Forbidden']); exit; }
         $customer = ORM::for_table('tbl_customers')->find_one((int)$routes['2']);
@@ -434,6 +495,12 @@ switch ($action) {
             $ui->assign('customFields', $customFields);
             $ui->assign('xheader', $leafletpickerHeader);
             $ui->assign('csrf_token',  Csrf::generateAndStoreToken());
+            ResellerCustomerWallet::ensureAdminLedger(ORM::get_db());
+            $walletAdjustmentQuery = ORM::get_db()->prepare('SELECT * FROM tbl_customer_wallet_adjustments WHERE customer_id=? ORDER BY id DESC LIMIT 20');
+            $walletAdjustmentQuery->execute([(int)$customer['id']]);
+            $ui->assign('customer_wallet_credit_key', bin2hex(random_bytes(16)));
+            $ui->assign('customer_wallet_debit_key', bin2hex(random_bytes(16)));
+            $ui->assign('customer_wallet_adjustments', $walletAdjustmentQuery->fetchAll(PDO::FETCH_ASSOC));
             $ui->display('admin/customers/view.tpl');
         } else {
             r2(getUrl('customers/list'), 'e', Lang::T('Account Not Found'));
@@ -584,6 +651,7 @@ switch ($action) {
             $d->created_by = $admin['id'];
             $d->phonenumber = Lang::phoneFormat($phonenumber);
             $d->service_type = $service_type;
+            $d->auto_renewal = isset($_POST['auto_renewal']) ? 1 : 0;
             $d->coordinates = $coordinates;
             $d->city = $city;
             $d->district = $district;
@@ -802,6 +870,7 @@ switch ($action) {
             $c->account_type = $account_type;
             $c->address = $address;
             $c->status = $status;
+            $c->auto_renewal = isset($_POST['auto_renewal']) ? 1 : 0;
             $c->phonenumber = $phonenumber;
             $c->service_type = $service_type;
             $c->coordinates = $coordinates;
@@ -979,6 +1048,90 @@ switch ($action) {
             die();
         }
         $d = Paginator::findMany($query, ['search' => $search], 30, $append_url);
+
+        // Resolve package and service status on the server for the current page.
+        // This avoids the old per-row AJAX placeholder which could remain blank
+        // when the asynchronous autoload request failed.
+        $mainCustomerIds = [];
+        foreach ($d ?: [] as $customerRow) {
+            $mainCustomerIds[] = (int) $customerRow['id'];
+        }
+        $activeRechargeByCustomer = [];
+        if ($mainCustomerIds) {
+            $activeRechargeRows = ORM::for_table('tbl_user_recharges')
+                ->where_in('customer_id', $mainCustomerIds)
+                ->where('status', 'on')
+                ->order_by_desc('id')
+                ->find_array();
+            foreach ($activeRechargeRows as $activeRechargeRow) {
+                $customerId = (int) $activeRechargeRow['customer_id'];
+                if (!isset($activeRechargeByCustomer[$customerId])) {
+                    $activeRechargeByCustomer[$customerId] = $activeRechargeRow;
+                }
+            }
+        }
+        // Resolve real router session status for the current page.
+        $liveGroups = [];
+        foreach ($d ?: [] as $customerRow) {
+            $cid=(int)$customerRow['id']; $customerRow->live_status='Unknown';
+            $active=$activeRechargeByCustomer[$cid]??null; if(!$active) continue;
+            $plan=ORM::for_table('tbl_plans')->find_one((int)$active['plan_id']); if(!$plan) continue;
+            $class=trim((string)($plan['device']??''));
+            if($class==='') $class=((int)($plan['is_radius']??0)===1)?'Radius':(strtoupper((string)($plan['type']??''))==='PPPOE'?'MikrotikPppoe':'MikrotikHotspot');
+            $key=$class.':'.(string)$plan['routers']; $liveGroups[$key]['class']=$class; $liveGroups[$key]['router']=(string)$plan['routers']; $liveGroups[$key]['customers'][]=$customerRow;
+        }
+        $liveChecks=0;
+        foreach($liveGroups as $group) {
+            if($liveChecks>=50) break;
+            $file=__DIR__.'/../devices/'.$group['class'].'.php'; if($group['class']===''||!is_file($file)) continue;
+            try {
+                require_once $file; ini_set('default_socket_timeout','5'); $device=new $group['class'](); $batch=null;
+                if(method_exists($device,'online_customers')) { $liveChecks++; $batch=$device->online_customers($group['customers'],$group['router']); }
+                foreach($group['customers'] as $customerRow) {
+                    if(is_array($batch)) { $v=$batch[(int)$customerRow['id']]??null; $customerRow->live_status=$v===true?'Online':($v===false?'Offline':'Unknown'); }
+                    elseif(method_exists($device,'online_customer')&&$liveChecks<50) { $liveChecks++; $v=$device->online_customer($customerRow,$group['router']); $customerRow->live_status=$v===true?'Online':($v===false?'Offline':'Unknown'); }
+                }
+            } catch(Throwable $e) { foreach($group['customers'] as $customerRow) $customerRow->live_status='Unknown'; }
+        }
+        $now = new DateTimeImmutable('now');
+        foreach ($d ?: [] as $customerRow) {
+            $customerId = (int) $customerRow['id'];
+            $activeRecharge = $activeRechargeByCustomer[$customerId] ?? null;
+            $customerRow->package_name = $activeRecharge ? (string) $activeRecharge['namebp'] : '';
+            $customerRow->package_expiry = '—';
+            $customerRow->service_status = 'No Package';
+            $customerRow->service_status_class = 'default';
+            if ($activeRecharge) {
+                $expiryDate = trim((string) ($activeRecharge['expiration'] ?? ''));
+                $expiryTime = trim((string) ($activeRecharge['time'] ?? ''));
+                $expiryAt = null;
+                if ($expiryDate !== '' && $expiryDate !== '0000-00-00') {
+                    $timePart = preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $expiryTime) ? $expiryTime : '23:59:59';
+                    if (strlen($timePart) === 5) $timePart .= ':00';
+                    $parsedExpiry = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', substr($expiryDate, 0, 10) . ' ' . $timePart);
+                    if ($parsedExpiry instanceof DateTimeImmutable) $expiryAt = $parsedExpiry;
+                }
+                $customerRow->package_expiry = ($expiryDate !== '' && $expiryDate !== '0000-00-00')
+                    ? trim($expiryDate . ' ' . $expiryTime) : '—';
+                $accountStatus = strtolower(trim((string) $customerRow['status']));
+                if ($accountStatus !== 'active') {
+                    $customerRow->service_status = ucfirst($accountStatus ?: 'inactive');
+                    $customerRow->service_status_class = 'danger';
+                } elseif ($expiryAt instanceof DateTimeImmutable && $expiryAt < $now) {
+                    $customerRow->service_status = 'Expired';
+                    $customerRow->service_status_class = 'danger';
+                } else {
+                    $customerRow->service_status = 'Active';
+                    $customerRow->service_status_class = 'success';
+                }
+            } else {
+                $accountStatus = strtolower(trim((string) $customerRow['status']));
+                if ($accountStatus !== 'active') {
+                    $customerRow->service_status = ucfirst($accountStatus ?: 'inactive');
+                    $customerRow->service_status_class = 'danger';
+                }
+            }
+        }
         $ui->assign('d', $d);
         $ui->assign('statuses', ORM::for_table('tbl_customers')->getEnum("status"));
         $ui->assign('filter', $filter);

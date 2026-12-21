@@ -11,7 +11,7 @@ $checks=[
  'fractional amount parser uses two-decimal rounding'=>strpos($ingest,'round((float)str_replace(')!==false && strpos($ingest,', 2)')!==false,
  'canonical provider key used in receipt reservation'=>strpos($ingest,'gateway_key,transaction_id,device_id')!==false,
  'bKash personal and merchant share provider key'=>strpos($ingest,"return 'bkash'")!==false,
- 'billing exceptions enter manual review'=>strpos($ingest,'$safeStatus = $billingStarted ? \'review\' : \'failed\'')!==false,
+ 'wallet credit or renewal exceptions enter manual review'=>strpos($ingest, "SET status='review',outcome_message=?")!==false,
  'manual approval blocks uncertain receipts'=>strpos($admin,'in_array($prior[\'status\'],[\'processing\',\'review\'],true)')!==false,
  'admin reconciliation method exists'=>strpos($admin,'function reconcileSmsReceipt')!==false,
  'admin reconciliation refuses active processing receipts'=>strpos($admin,'$status!==\'review\'')!==false && strpos($admin,'worker state is independently verified')!==false,

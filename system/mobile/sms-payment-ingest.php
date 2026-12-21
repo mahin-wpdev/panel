@@ -84,7 +84,7 @@ function jm_sms_parse_payment(string $message, string $method): ?array {
     }
 
     if ($method === 'nagad' && preg_match(
-        '/\AMoney\s+Received\.?\s*Amount:?\s*Tk\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*Sender:?\s*([0-9]{10,15})\s*Ref:?\s*([A-Za-z0-9\/]+)\s*(?:TxnID|TrxID):?\s*([A-Za-z0-9]{6,40})\s*Balance:?\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\s*[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4}\s+[0-9]{1,2}:[0-9]{2}\z/i',
+        '/\AMoney\s+Received\.?\s*Amount:?\s*Tk\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*Sender:?\s*([0-9]{10,15})\s*Ref:?\s*([A-Za-z0-9._\/-]+)\s*(?:TxnID|TrxID):?\s*([A-Za-z0-9]{6,40})\s*Balance:?\s*Tk\s*[0-9,]+(?:\.[0-9]{1,2})?\s*[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4}\s+[0-9]{1,2}:[0-9]{2}\z/i',
         $message, $m
     )) {
         $ref = trim($m[3]);
@@ -116,7 +116,7 @@ function jm_sms_parse_payment(string $message, string $method): ?array {
 /** Strict parser for the supplied bKash Personal Send Money sample. */
 function jm_sms_parse_send_money_bkash_personal(string $message): ?array {
     $message=trim($message); if($message===''||strlen($message)>2048)return null;
-    $re='/\AYou\s+have\s+received\s+Tk\s*([0-9]{1,8}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)\s+from\s+([0-9]{10,15})\.?\s*Ref\s+([A-Za-z0-9_-]{2,64})\.?\s*Fee\s+Tk\s*[0-9]{1,8}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?\.?\s*Balance\s+Tk\s*[0-9]{1,8}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?\.?\s*TrxID\s+([A-Za-z0-9]{6,40})(?:\s+at\s+[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4}\s+[0-9]{1,2}:[0-9]{2})?\s*\z/i';
+    $re='/\AYou\s+have\s+received\s+Tk\s*([0-9]{1,8}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)\s+from\s+([0-9]{10,15})\.?\s*Ref\s+([A-Za-z0-9_.-]{2,64}?)\.?\s*Fee\s+Tk\s*[0-9]{1,8}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?\.?\s*Balance\s+Tk\s*[0-9]{1,8}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?\.?\s*TrxID\s+([A-Za-z0-9]{6,40})(?:\s+at\s+[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4}\s+[0-9]{1,2}:[0-9]{2})?\s*\z/i';
     if(!preg_match($re,$message,$m))return null;
     $amount=round((float)str_replace(',','',$m[1]),2); if($amount<=0||$amount>1000000)return null;
     return ['gateway'=>'bkash_personal','amount'=>$amount,'sender'=>trim($m[2]),'username'=>trim($m[3]),'trxid'=>trim($m[4]),'raw_sms'=>$message];
@@ -150,6 +150,131 @@ function jm_sms_reserve_payment_receipt(PDO $pdo, string $method, string $trxid,
     }
 }
 
+/** Credit the complete SMS amount to the customer wallet, then renew only the
+ * currently active package when the resulting wallet can cover its full price. */
+function jm_sms_credit_customer_wallet_and_renew(PDO $pdo,string $method,array $payment,string $sms,string $deviceId,int $localId,array $device): ?string {
+    $reference=strtolower(trim((string)($payment['username']??'')));
+    $amount=round((float)($payment['amount']??0),2);
+    $trxid=trim((string)($payment['trxid']??''));
+    $sender=trim((string)($payment['sender']??''));
+    if($reference==='' || str_ends_with($reference,'.reseller')) return null;
+    if($amount<=0 || $amount>1000000 || !preg_match('/^[A-Za-z0-9]{6,40}$/D',$trxid)) return null;
+
+    $q=$pdo->prepare("SELECT c.*,r.user_id AS reseller_user_id,r.status AS reseller_status
+        FROM tbl_customers c LEFT JOIN tbl_resellers r ON r.id=c.reseller_id
+        WHERE (LOWER(c.username)=? OR LOWER(c.pppoe_username)=?)
+          AND c.archived_at IS NULL AND c.approval_status='approved' LIMIT 2");
+    $q->execute([$reference,$reference]);$matches=$q->fetchAll(PDO::FETCH_ASSOC);
+    if(!$matches) return null;
+    if(count($matches)!==1) throw new RuntimeException('Customer reference matches more than one account.');
+    $customer=$matches[0];$customerId=(int)$customer['id'];$rid=(int)($customer['reseller_id']??0);
+    if(($customer['status']??'')!=='Active') throw new RuntimeException('Customer account is not active.');
+    if($rid>0 && ($customer['reseller_status']??'')!=='active') throw new RuntimeException('Customer reseller account is not active.');
+    if(($device['owner_type']??'admin')==='reseller' && (int)($device['reseller_id']??0)!==$rid) throw new RuntimeException('Customer does not belong to this reseller SMS device.');
+
+    $gatewayKey=jm_sms_gateway_key($method);
+    if(!jm_sms_reserve_payment_receipt($pdo,$method,$trxid,$deviceId,$localId)) return 'duplicate';
+    $eventRef='SMS'.strtoupper(substr(hash('sha256',$deviceId.':'.$localId),0,16));
+    $creditKey=hash('sha256','sms-customer-wallet-credit:'.$gatewayKey.':'.$trxid);
+    $actorId=(int)(($device['owner_type']??'admin')==='reseller' ? ($customer['reseller_user_id']??0) : 1);
+    if($actorId<1)$actorId=1;
+    try {
+        require_once dirname(__DIR__,2).'/init.php';
+        require_once dirname(__DIR__,2).'/system/autoload/ResellerCustomerWallet.php';
+        require_once dirname(__DIR__,2).'/system/autoload/Balance.php';
+        require_once dirname(__DIR__,2).'/system/autoload/Package.php';
+        require_once dirname(__DIR__,2).'/system/autoload/ResellerPackageManager.php';
+        $dupe=$pdo->prepare('SELECT gateway,event_type,reference_code FROM tbl_reseller_wallet_payment_events WHERE gateway_trxid=?');
+        $dupe->execute([$trxid]);
+        foreach($dupe->fetchAll(PDO::FETCH_ASSOC) as $existingEvent){
+            if(jm_sms_gateway_key((string)$existingEvent['gateway'])===$gatewayKey){
+                $pdo->prepare("UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message='Duplicate provider TrxID already claimed by another payment.',completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute([$gatewayKey,$trxid,$deviceId,$localId]);
+                return 'duplicate';
+            }
+        }
+        $dupe=$pdo->prepare('SELECT gateway FROM tbl_payment_gateway WHERE gateway_trx_id=? LIMIT 1');
+        $dupe->execute([$trxid]);$oldGateway=$dupe->fetchColumn();
+        if($oldGateway!==false && jm_sms_gateway_key((string)$oldGateway)===$gatewayKey){
+            $pdo->prepare("UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message='Duplicate provider TrxID already used by a gateway payment.',completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute([$gatewayKey,$trxid,$deviceId,$localId]);
+            return 'duplicate';
+        }
+        foreach(['tbl_reseller_customer_payments','tbl_reseller_topup_requests'] as $duplicateTable){
+            $dupe=$pdo->prepare("SELECT gateway FROM {$duplicateTable} WHERE gateway_trxid=? LIMIT 1");
+            $dupe->execute([$trxid]);$oldGateway=$dupe->fetchColumn();
+            if($oldGateway!==false && jm_sms_gateway_key((string)$oldGateway)===$gatewayKey){
+                $pdo->prepare("UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message='Duplicate provider TrxID already used by another payment.',completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute([$gatewayKey,$trxid,$deviceId,$localId]);
+                return 'duplicate';
+            }
+        }
+        $event=$pdo->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'customer_wallet_sms',?,?,'processing','Customer SMS wallet credit in progress')");
+        $event->execute([$gatewayKey,$trxid,$rid?:null,$eventRef,hash('sha256',$sms)]);
+        $note='Automatic SMS wallet credit; Gateway '.$method.'; TrxID '.$trxid.'; Sender '.$sender;
+        $creditResult=ResellerCustomerWallet::adminAdjust($customerId,'credit',$amount,$actorId,$note,$creditKey);
+        $balanceAfterCredit=(float)($creditResult['balance']??0);
+        if($balanceAfterCredit<=0) {
+            $balanceQuery=$pdo->prepare('SELECT balance FROM tbl_customers WHERE id=?');
+            $balanceQuery->execute([$customerId]);$balanceAfterCredit=(float)$balanceQuery->fetchColumn();
+        }
+        $walletTxnKey='sms-wallet-topup:'.substr(hash('sha256',$gatewayKey.':'.$trxid),0,32);
+        $oldTxn=ORM::for_table('tbl_transactions')->where('recharge_operation_key',$walletTxnKey)->find_one();
+        if(!$oldTxn){
+            $walletTxn=ORM::for_table('tbl_transactions')->create();
+            $walletTxn->invoice='INV-'.Package::_raid();
+            $walletTxn->recharge_operation_key=$walletTxnKey;
+            $walletTxn->username=(string)$customer['username'];
+            $walletTxn->user_id=$customerId;
+            $walletTxn->owner_reseller_id=$rid;
+            $walletTxn->owner_snapshot_saved=1;
+            $walletTxn->plan_name='SMS Wallet Top-up';
+            $walletTxn->price=number_format($amount,2,'.','');
+            $walletTxn->recharged_on=date('Y-m-d');
+            $walletTxn->recharged_time=date('H:i:s');
+            $walletTxn->expiration=date('Y-m-d');
+            $walletTxn->time=date('H:i:s');
+            $walletTxn->method=$method.' SMS';
+            $walletTxn->routers='balance';
+            $walletTxn->type='Balance';
+            $walletTxn->note=substr('Automatic wallet credit; TrxID '.$trxid.'; Ref '.$reference,0,250);
+            $walletTxn->admin_id=$actorId;
+            $walletTxn->save();
+        } elseif((int)$oldTxn['user_id']!==$customerId || abs((float)$oldTxn['price']-$amount)>0.009 || strtolower((string)$oldTxn['routers'])!=='balance') {
+            throw new RuntimeException('Existing SMS wallet transaction does not match this payment.');
+        }
+        if($rid>0){
+            require_once dirname(__DIR__,2).'/system/autoload/ResellerWallet.php';
+            ResellerWallet::ensureWallet($rid);
+            $rw=$pdo->prepare('SELECT balance,reserved_balance FROM tbl_reseller_wallets WHERE reseller_id=? LIMIT 1');
+            $rw->execute([$rid]);$resellerWallet=$rw->fetch(PDO::FETCH_ASSOC);
+            if($resellerWallet){
+                $resellerBalance=(float)$resellerWallet['balance'];$reservedBalance=(float)$resellerWallet['reserved_balance'];
+                $customerBefore=round($balanceAfterCredit-$amount,2);
+                $customerLedgerKey=hash('sha256','sms-external-wallet-credit:'.$gatewayKey.':'.$trxid);
+                $exists=$pdo->prepare('SELECT id FROM tbl_reseller_customer_wallet_ledger WHERE operation_key=? LIMIT 1');
+                $exists->execute([$customerLedgerKey]);
+                if(!$exists->fetchColumn()){
+                    $ledger=$pdo->prepare("INSERT INTO tbl_reseller_customer_wallet_ledger(reseller_id,customer_id,actor_id,operation,amount,customer_balance_before,customer_balance_after,reseller_balance_before,reseller_balance_after,operation_key,note,created_at) VALUES(?,?,?,'credit',?,?,?,?,?,?,?,NOW())");
+                    $ledger->execute([$rid,$customerId,$actorId,$amount,$customerBefore,$balanceAfterCredit,$resellerBalance,$resellerBalance,$customerLedgerKey,'External SMS payment credited to customer wallet; TrxID '.$trxid]);
+                }
+            }
+        }
+        $renewal='Automatic package renewal will be checked by the next five-minute cron.';
+        $message='Customer wallet credited Tk '.number_format($amount,2).'. '.$renewal.' Wallet balance Tk '.number_format($balanceAfterCredit,2).'.';
+        $u=$pdo->prepare("UPDATE tbl_reseller_wallet_payment_events SET status='credited',message=? WHERE gateway=? AND gateway_trxid=? AND event_type='customer_wallet_sms' AND reference_code=? AND status='processing'");
+        $u->execute([mb_substr($message,0,255),$gatewayKey,$trxid,$eventRef]);
+        $u=$pdo->prepare("UPDATE tbl_mobile_payment_receipts SET status='credited',outcome_message=?,completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=? AND status='processing'");
+        $u->execute([mb_substr($message,0,500),$gatewayKey,$trxid,$deviceId,$localId]);
+        return 'credited';
+    } catch(Throwable $error) {
+        try{$pdo->prepare("UPDATE tbl_reseller_wallet_payment_events SET status='review',message=? WHERE gateway=? AND gateway_trxid=? AND event_type='customer_wallet_sms' AND reference_code=? AND status='processing'")->execute([substr($error->getMessage(),0,255),$gatewayKey,$trxid,$eventRef]);}catch(Throwable $ignored){}
+        // The credit operation has its own idempotency key. Keep the receipt in
+        // review so a retry can never credit the same provider TrxID twice.
+        $u=$pdo->prepare("UPDATE tbl_mobile_payment_receipts SET status='review',outcome_message=?,completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=? AND status='processing'");
+        $u->execute([mb_substr('Wallet credit/renewal needs reconciliation: '.$error->getMessage(),0,500),$gatewayKey,$trxid,$deviceId,$localId]);
+        error_log('[SMS customer wallet payment] '.$error->getMessage());
+        return 'review';
+    }
+}
+
 /**
  * Reserve the unique provider+TrxID before calling the legacy billing engine.
  * A failed/uncertain recharge remains reserved for manual reconciliation;
@@ -168,87 +293,33 @@ function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string 
     if ($method === null) return 'unverified';
     $metadata['payment_method'] = $method;
 
-    // A bKash Personal SMS whose Ref resolves to a customer username is
-    // Send Money and must credit Customer Wallet only. Other references retain
-    // the existing reseller top-up/package/autorecharge processing.
-    if ($method === 'bkash_personal') {
-        $walletPayment = jm_sms_parse_send_money_bkash_personal($message);
-        if (!$walletPayment) return 'unverified';
-        $metadata['transaction_id'] = $walletPayment['trxid'];
+    // Admin receiver SIM: a strict <reseller-name>.reseller Ref credits that reseller wallet.
+    // Customer username references are handled by the wallet-first flow below.
+    $walletTopup = $method === 'bkash_personal'
+        ? jm_sms_parse_send_money_bkash_personal($message)
+        : jm_sms_parse_payment($message, $method);
+    if (($device['owner_type'] ?? 'admin') === 'admin' && $walletTopup && preg_match('/^[a-z0-9_-]{2,64}\.reseller$/i', (string)($walletTopup['username'] ?? ''))) {
+        $metadata['transaction_id'] = $walletTopup['trxid'];
         try {
             require_once dirname(__DIR__, 2) . '/init.php';
-            require_once dirname(__DIR__, 2) . '/system/autoload/ResellerCustomerWallet.php';
-            $customerQuery = $pdo->prepare("SELECT c.id AS customer_id,c.reseller_id,r.user_id,r.status AS reseller_status FROM tbl_customers c LEFT JOIN tbl_resellers r ON r.id=c.reseller_id WHERE c.username=? AND c.archived_at IS NULL AND c.approval_status='approved' LIMIT 2");
-            $customerQuery->execute([$walletPayment['username']]);
-            $matches = $customerQuery->fetchAll(PDO::FETCH_ASSOC);
-            if (count($matches) > 1) throw new RuntimeException('Customer username in SMS Ref is ambiguous.');
-            if (count($matches) === 1) {
-                $target = $matches[0];
-                if (empty($target['reseller_id']) || (int)$target['reseller_id'] <= 0 || ($target['reseller_status'] ?? '') !== 'active') throw new RuntimeException('Customer is not assigned to an active reseller wallet.');
-                if (($device['owner_type'] ?? 'admin') === 'reseller' && (int)$device['reseller_id'] !== (int)$target['reseller_id']) throw new RuntimeException('Customer username belongs to a different reseller than this SMS device.');
-                return ResellerCustomerWallet::creditFromSms($pdo, (int)$target['reseller_id'], (int)$target['customer_id'], (int)$target['user_id'], $deviceId, $localId, $walletPayment, hash('sha256', $message));
-            }
+            require_once dirname(__DIR__, 2) . '/system/autoload/ResellerWallet.php';
+            return ResellerWallet::processSmsWalletTopup($pdo, $method, $walletTopup, $message, $deviceId, $localId);
         } catch (Throwable $error) {
-            error_log('[SMS Send Money] '.$error->getMessage());
+            error_log('[SMS reseller wallet top-up] '.$error->getMessage());
             return 'failed';
         }
-        // No matching customer username: preserve the legacy gateway flow.
     }
 
-    $payment = jm_sms_parse_payment($message, $method);
-    if (!$payment || $payment['amount'] <= 0 || $payment['trxid'] === '') return 'unverified';
-    $metadata['transaction_id'] = $payment['trxid'];
-
-    $billingStarted = false;
-    try {
-        if (!jm_sms_reserve_payment_receipt($pdo, $method, $payment['trxid'], $deviceId, $localId)) {
-            return 'duplicate';
+    // The same wallet-first rule applies to Admin and Reseller receiver SIMs.
+    // Unknown references are never guessed or sent through legacy direct recharge.
+    if ($walletTopup) {
+        $walletResult=jm_sms_credit_customer_wallet_and_renew($pdo,$method,$walletTopup,$message,$deviceId,$localId,$device);
+        if ($walletResult!==null) {
+            $metadata['transaction_id']=$walletTopup['trxid'];
+            return $walletResult;
         }
-        require_once dirname(__DIR__, 2) . '/init.php';
-        if (($device['owner_type'] ?? 'admin') === 'reseller') {
-            $resellerId = (int)($device['reseller_id'] ?? 0);
-            $reseller = $resellerId > 0 ? ORM::for_table('tbl_resellers')->where('id', $resellerId)->where('status', 'active')->find_one() : null;
-            if (!$reseller) throw new RuntimeException('SMS gateway reseller owner is missing or inactive.');
-            require_once dirname(__DIR__, 2) . '/system/autoload/ResellerWallet.php';
-            $walletPayment = ResellerWallet::parseSms($method, $message);
-            if (!$walletPayment) throw new RuntimeException('Reseller payment SMS format was not recognized.');
-            $incomingRef = strtolower(trim((string)($walletPayment['ref'] ?? '')));
-            if (preg_match('/^[a-z0-9_-]{2,64}\.reseller$/', $incomingRef)) {
-                $billingStarted = true;
-                $result = ResellerWallet::creditTopupByResellerReference($method, $walletPayment, $message, $resellerId);
-            } else {
-                $billingStarted = true;
-                $result = ResellerWallet::processCustomerPayment($reseller, $method, $walletPayment, $message);
-            }
-            if (!is_array($result) || ($result['status'] ?? '') !== 'success') throw new RuntimeException('Reseller payment was not credited.');
-            $outcome = 'credited';
-        } else {
-            require_once dirname(__DIR__, 2) . '/autorecharge/autorecharge.php';
-            $billingStarted = true;
-            $result = autoRechargeUser($payment);
-            if (!is_array($result) || ($result['status'] ?? '') !== 'success') throw new RuntimeException((string)($result['message'] ?? 'Payment engine did not confirm credit.'));
-            $outcome = 'credited';
-        }
-        $detail = (string)($result['message'] ?? 'No result');
-        $update = $pdo->prepare(
-            'UPDATE tbl_mobile_payment_receipts SET status=?,outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE gateway_key=? AND transaction_id=?'
-        );
-        $update->execute([$outcome, mb_substr($detail, 0, 500), jm_sms_gateway_key($method), $payment['trxid']]);
-        return $outcome;
-    } catch (Throwable $error) {
-        $safeStatus = $billingStarted ? 'review' : 'failed';
-        $safeMessage = ($billingStarted ? 'Billing call started; manual reconciliation required. ' : '') . $error->getMessage();
-        try {
-            $update = $pdo->prepare(
-                'UPDATE tbl_mobile_payment_receipts SET status=?,outcome_message=?,completed_at=CURRENT_TIMESTAMP WHERE gateway_key=? AND transaction_id=?'
-            );
-            $update->execute([$safeStatus, mb_substr($safeMessage, 0, 500), jm_sms_gateway_key($method), $payment['trxid']]);
-        } catch (Throwable $receiptError) {
-            error_log('[SMS payment receipt update] ' . $receiptError->getMessage());
-        }
-        error_log('[SMS payment ingest] ' . $error->getMessage());
-        return $safeStatus;
     }
+    return 'unverified';
 }
 
 /** Resume only rows that were durably accepted but not yet processed. Historical

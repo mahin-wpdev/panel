@@ -89,13 +89,30 @@ try {
         $_COOKIE['uid'] = $_GET['uid'];
     }
     $admin = Admin::_info();
+    if ($admin && ($admin["user_type"] ?? "") === "Agent") {
+        try {
+            require_once __DIR__ . "/autoload/ResellerSettings.php";
+            $topbarProfile = ORM::for_table("tbl_resellers")->where("user_id", (int)$admin["id"])->where("status", "active")->find_one();
+            if ($topbarProfile) {
+                $ui->assign("reseller_can_customer_create", ResellerSettings::effective((int)$topbarProfile["id"], "customer_creation"));
+                $topbarWallet = ORM::for_table("tbl_reseller_wallets")->where("reseller_id", (int)$topbarProfile["id"])->find_one();
+                $topbarBalance = $topbarWallet ? (float)$topbarWallet["balance"] : 0.0;
+                $topbarReserved = $topbarWallet ? (float)$topbarWallet["reserved_balance"] : 0.0;
+                $ui->assign("reseller_topbar_balance", $topbarBalance);
+                $ui->assign("reseller_topbar_reserved", $topbarReserved);
+                $ui->assign("reseller_topbar_available", max(0.0, $topbarBalance - $topbarReserved));
+            }
+        } catch (Throwable $topbarWalletError) {
+            _log("Reseller topbar wallet summary unavailable: " . $topbarWalletError->getMessage());
+        }
+    }
     // Reseller login accounts use the legacy Agent role. Keep the restriction on the
     // server, not merely in the sidebar, so a typed URL cannot expose an
     // administrative controller or another customer's data.
     if (
         $admin && $admin['user_type'] === 'Agent' &&
         !in_array($handler, ['reseller', 'dashboard', 'logout', 'login', 'search_user'], true) &&
-        !($handler === 'plugin' && ($routes[1] ?? '') === 'reseller_wallets')
+        !($handler === 'plugin' && in_array(($routes[1] ?? ''), ['reseller_wallets', 'jm_expired_portal_reseller'], true))
     ) {
         r2(getUrl('reseller'));
     }
