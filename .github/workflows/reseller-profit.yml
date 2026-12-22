@@ -36,6 +36,7 @@ jobs:
           php -l system/autoload/AdminPaymentManagement.php
           php -l system/autoload/ResellerCustomerWallet.php
           php -l tests/payments/transaction_safety_regression_test.php
+          php -l tests/payments/manual_payment_api_test.php
           php -l tests/profit/reseller_profit_config_test.php
           php -l tests/profit/reseller_legacy_earnings_write_static_test.php
           php -l tests/profit/reseller_balance_history_test.php
@@ -43,6 +44,8 @@ jobs:
           php -l tests/autorecharge/response_code_test.php
       - name: SMS payment transaction safety
         run: php tests/payments/transaction_safety_regression_test.php
+      - name: Manual SMS payment submission
+        run: php tests/payments/manual_payment_api_test.php
       - name: Reseller zero-commission invariant
         run: php tests/profit/reseller_profit_config_test.php
       - name: No writes to legacy reseller earnings

@@ -34,7 +34,7 @@ INSERT INTO tbl_reseller_wallet_transactions VALUES
  (2,1,'customer_wallet_credit','debit',40,'2026-10-12 13:00:00','Customer wallet credit','customer',10,2),
  (3,2,'topup_bonus','credit',99,'2026-10-12 14:00:00','Other reseller bonus','topup',8,2);");
 
-$history = ResellerBalanceHistory::recent($db);
+$history = ResellerBalanceHistory::recent($db, 100, 1);
 if (count($history) !== 6) {
     throw new RuntimeException('History should include settlements, this reseller’s credited top-up bonus, its explicit reversal, and Admin adjustments.');
 }
@@ -67,7 +67,7 @@ $recovery = array_values(array_filter($history, static fn(array $entry): bool =>
 if ($recovery['balance_change'] !== -100.0) {
     throw new RuntimeException('Debt recovery should be represented as a negative balance change.');
 }
-if (count(ResellerBalanceHistory::recent($db, 2)) !== 2) {
+if (count(ResellerBalanceHistory::recent($db, 2, 1)) !== 2) {
     throw new RuntimeException('History limit should cap the merged result after sorting.');
 }
 echo "PASS: commission history contains wallet top-up bonuses and reversals only; settlements remain correct\n";

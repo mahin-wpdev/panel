@@ -144,6 +144,94 @@ try {
         smsReply(200,['success'=>true,'server_time'=>date('c'),'heartbeat_interval_seconds'=>$minutes*60,'pending_outgoing'=>$pending,'incoming_count'=>$incoming,'allowed_senders'=>array_values($allowedSenders),'device_owner_type'=>(string)$device['owner_type'],'device_owner_label'=>((string)$device['owner_type']==='reseller'?'Reseller: '.(string)($device['reseller_name']?:'Assigned reseller'):'Admin')]);
     }
 
+    if ($method==='POST' && ($parts[0]??'')==='manual-payment' && count($parts)===1) {
+        $body=smsBody();
+        $deviceId=trim((string)($body['device_id']??''));
+        $paymentMethod=strtolower(trim((string)($body['payment_method']??'')));
+        $content=trim((string)($body['message']??''));
+        if($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);
+        if(!in_array($paymentMethod,['bkash_personal','bkash_merchant','nagad'],true)) smsReply(422,['success'=>false,'error'=>'Unsupported payment method']);
+        if($content==='' || strlen($content)>2048) smsReply(422,['success'=>false,'error'=>'Paste the complete provider SMS (maximum 2 KB)']);
+        $device=smsAuth($pdo,$deviceId);
+        $expected=jm_sms_expected_sender($paymentMethod,$pdo);
+        if(!$expected) smsReply(422,['success'=>false,'error'=>'This payment gateway sender is not configured on the server']);
+        $parsed=$paymentMethod==='bkash_personal'
+            ? jm_sms_parse_send_money_bkash_personal($content)
+            : jm_sms_parse_payment($content,$paymentMethod);
+        if(!$parsed || trim((string)($parsed['username']??''))==='' || (float)($parsed['amount']??0)<=0) {
+            smsReply(422,['success'=>false,'error'=>'SMS format or customer Reference is invalid. No wallet credit was made.']);
+        }
+
+        // Manual submissions share the same per-device lock and durable inbox/audit trail
+        // as handset SMS, while the provider TrxID remains the global idempotency key.
+        $lockName='sms_incoming_'.substr(hash('sha256',$deviceId),0,40);
+        $lock=$pdo->prepare('SELECT GET_LOCK(?,0)');$lock->execute([$lockName]);
+        if((int)$lock->fetchColumn()!==1) smsReply(429,['success'=>false,'error'=>'Device ingest is busy; retry shortly']);
+        try {
+            $count=$pdo->prepare('SELECT COUNT(*) FROM tbl_sms_gateway_inbox WHERE device_id=? AND created_at>=DATE_SUB(NOW(),INTERVAL 10 MINUTE)');
+            $count->execute([$deviceId]);
+            if(jm_sms_rate_limit_exceeded((int)$count->fetchColumn(),1)) smsReply(429,['success'=>false,'error'=>'Device incoming rate limit exceeded']);
+            $next=$pdo->prepare('SELECT COALESCE(MAX(local_id),0)+1 FROM tbl_sms_gateway_inbox WHERE device_id=?');
+            $next->execute([$deviceId]);$localId=max(1,(int)$next->fetchColumn());
+            $receivedAt=(int)floor(microtime(true)*1000);
+            $sender=$expected[0]; // Server-configured sender identity; never supplied by the app.
+            $pdo->beginTransaction();
+            $insert=$pdo->prepare("INSERT INTO tbl_sms_gateway_inbox(device_id,local_id,sender,message_content,received_at_ms,created_at,payment_status) VALUES(?,?,?,?,?,NOW(),'pending')");
+            $insert->execute([$deviceId,$localId,$sender,$content,$receivedAt]);
+            $audit=$pdo->prepare("INSERT INTO tbl_sms_gateway_payment_audit(device_id,local_id,outcome,created_at) VALUES(?,?,'pending',NOW())");
+            $audit->execute([$deviceId,$localId]);
+            $pdo->commit();
+        } catch(Throwable $error) {
+            if($pdo->inTransaction())$pdo->rollBack();
+            throw $error;
+        } finally {
+            $release=$pdo->prepare('SELECT RELEASE_LOCK(?)');$release->execute([$lockName]);
+        }
+
+        if(smsNeedsPaymentBootstrap($pdo,[['sender'=>$sender]])) require_once __DIR__ . '/init.php';
+        $metadata=[];
+        $outcome=jm_sms_credit_payment($pdo,$deviceId,$localId,$sender,$content,$metadata,$device,$paymentMethod);
+        $status=$pdo->prepare('UPDATE tbl_sms_gateway_inbox SET payment_status=?,payment_method=?,transaction_id=? WHERE device_id=? AND local_id=? AND received_at_ms=?');
+        $status->execute([$outcome,$metadata['payment_method']??$paymentMethod,$metadata['transaction_id']??($parsed['trxid']??null),$deviceId,$localId,$receivedAt]);
+        $auditUpdate=$pdo->prepare('UPDATE tbl_sms_gateway_payment_audit SET transaction_id=?,payment_method=?,outcome=?,updated_at=NOW() WHERE device_id=? AND local_id=?');
+        $auditUpdate->execute([$metadata['transaction_id']??($parsed['trxid']??null),$metadata['payment_method']??$paymentMethod,$outcome,$deviceId,$localId]);
+
+        $renewalStats=['renewed'=>0,'checked'=>0,'errors'=>0];
+        $customerRenewed=false;$renewalInvoice=null;
+        if($outcome==='credited' && !str_ends_with(strtolower((string)$parsed['username']),'.reseller')) {
+            try {
+                $reference=strtolower(trim((string)$parsed['username']));
+                $customerLookup=$pdo->prepare("SELECT id FROM tbl_customers WHERE (LOWER(username)=? OR LOWER(pppoe_username)=?) AND archived_at IS NULL AND approval_status='approved' LIMIT 2");
+                $customerLookup->execute([$reference,$reference]);$customerMatches=$customerLookup->fetchAll(PDO::FETCH_ASSOC);
+                $targetCustomerId=count($customerMatches)===1?(int)$customerMatches[0]['id']:0;
+                require_once __DIR__.'/system/autoload/CustomerAutoRenewal.php';
+                $renewalStats=CustomerAutoRenewal::processCronRenewals(1000);
+                if($targetCustomerId>0){
+                    $bucket=intdiv(time(),300);
+                    $renewalKey=substr(hash('sha256','cron-auto-renew:'.$targetCustomerId.':'.$bucket),0,32);
+                    $renewedQuery=$pdo->prepare('SELECT invoice FROM tbl_transactions WHERE recharge_operation_key=? AND user_id=? LIMIT 1');
+                    $renewedQuery->execute([$renewalKey,$targetCustomerId]);
+                    $invoice=$renewedQuery->fetchColumn();
+                    if($invoice!==false){$customerRenewed=true;$renewalInvoice=(string)$invoice;}
+                }
+            } catch(Throwable $renewalError) {
+                error_log('[JM SMS manual payment renewal] '.$renewalError->getMessage());
+                $renewalStats['errors']=1;
+            }
+        }
+        try {
+            $details=json_encode(['source'=>'manual_app','device_id'=>$deviceId,'local_id'=>$localId,'payment_method'=>$paymentMethod,
+                'transaction_id'=>$metadata['transaction_id']??($parsed['trxid']??null),'outcome'=>$outcome,
+                'amount'=>(float)$parsed['amount'],'reference'=>(string)$parsed['username'],'message_sha256'=>hash('sha256',$content)],JSON_UNESCAPED_SLASHES);
+            $log=$pdo->prepare('INSERT INTO tbl_sms_audit_logs(event_type,actor_type,actor_id,reseller_id,details,ip_address,created_at) VALUES(?,?,?,?,?,?,NOW())');
+            $log->execute(['sms.payment.manual.submit',(string)$device['owner_type'],(int)$device['id'],$device['reseller_id']?:null,$details,substr((string)($_SERVER['REMOTE_ADDR']??''),0,45)]);
+        } catch(Throwable $auditError) { error_log('[JM SMS manual payment audit] '.$auditError->getMessage()); }
+        smsReply(200,['success'=>true,'outcome'=>$outcome,'payment_method'=>$paymentMethod,
+            'transaction_id'=>$metadata['transaction_id']??($parsed['trxid']??null),'amount'=>(float)$parsed['amount'],
+            'reference'=>(string)$parsed['username'],'customer_renewed'=>$customerRenewed,'renewal_invoice'=>$renewalInvoice,
+            'renewal_errors'=>(int)($renewalStats['errors']??0)]);
+    }
+
     if ($method==='POST' && ($parts[0]??'')==='incoming' && count($parts)===1) {
         $body=smsBody(); $deviceId=trim((string)($body['device_id']??''));
         if ($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);

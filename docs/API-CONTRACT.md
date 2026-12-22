@@ -15,6 +15,12 @@ Path: /incoming
 Request JSON contains device_id and messages array with local_id, from, message, received_at. Response: {"success":true,"accepted_local_ids":[123]}.
 The server authenticates the device token and installation ID, then resolves Admin/Reseller ownership from the registered device record. Admin-owned devices use Admin auto-recharge; Reseller-owned devices can credit only that assigned reseller's wallet top-ups and customer payment intents. The app cannot submit or override reseller_id. Messages are deduplicated by device/local ID/received timestamp and payment TrxID.
 
+## POST manual-payment
+Path: /manual-payment
+
+Request JSON: `{ "device_id": "01", "payment_method": "bkash_personal", "message": "<complete provider SMS>" }`.
+Supported formats currently include bKash Personal, bKash Merchant and Nagad. The app supplies only the selected provider and pasted SMS; the server supplies the configured sender identity and derives Admin/Reseller ownership from the authenticated device. The endpoint stores an inbox/audit record, uses the same provider-TrxID idempotency checks as automatic SMS ingest, and returns `outcome` (`credited`, `duplicate`, `unverified`, `review`, or `failed`). After a verified customer wallet credit it immediately runs the existing active-package auto-renewal worker. Invalid formats, unknown references and duplicate TrxIDs do not create a second wallet credit.
+
 ## GET outbox
 Path: /outbox?device_id=01&limit=20
 

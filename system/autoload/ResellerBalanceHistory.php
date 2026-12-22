@@ -3,11 +3,13 @@
 /** Admin-facing history of wallet top-up bonuses and profit settlements. */
 class ResellerBalanceHistory
 {
-    public static function recent(PDO $db, int $limit = 100): array
+    public static function recent(PDO $db, int $limit = 100, int $resellerId = 0): array
     {
         $limit = max(1, min(500, $limit));
-        $history = $db->query("SELECT * FROM tbl_reseller_settlements
-            ORDER BY created_at DESC, id DESC LIMIT $limit")->fetchAll(PDO::FETCH_ASSOC);
+        $settlementSql = "SELECT * FROM tbl_reseller_settlements";
+        if ($resellerId > 0) $settlementSql .= " WHERE reseller_id=".(int)$resellerId;
+        $settlementSql .= " ORDER BY created_at DESC, id DESC LIMIT $limit";
+        $history = $db->query($settlementSql)->fetchAll(PDO::FETCH_ASSOC);
 
         foreach ($history as &$entry) {
             $entry['history_id'] = '#'.$entry['id'];
@@ -22,11 +24,13 @@ class ResellerBalanceHistory
         unset($entry);
 
         // Package recharge rows and legacy earnings are deliberately not commission.
-        $bonuses = $db->query("SELECT id, reseller_id, amount, created_at, note,
+        $bonusSql = "SELECT id, reseller_id, amount, created_at, note,
                 reference_type, reference_id, admin_id
             FROM tbl_reseller_wallet_transactions
-            WHERE type='topup_bonus' AND direction='credit'
-            ORDER BY id DESC LIMIT $limit")->fetchAll(PDO::FETCH_ASSOC);
+            WHERE type='topup_bonus' AND direction='credit'";
+        if ($resellerId > 0) $bonusSql .= " AND reseller_id=".(int)$resellerId;
+        $bonusSql .= " ORDER BY id DESC LIMIT $limit";
+        $bonuses = $db->query($bonusSql)->fetchAll(PDO::FETCH_ASSOC);
 
         foreach ($bonuses as $bonus) {
             $reference = trim((string)($bonus['reference_type'] ?? ''));
@@ -50,13 +54,15 @@ class ResellerBalanceHistory
             ];
         }
 
-        $reversals = $db->query("SELECT id, owner_reseller_id, reseller_income, created_at,
+        $reversalSql = "SELECT id, owner_reseller_id, reseller_income, created_at,
                 effective_on, source_type, source_id, actor_id, note
             FROM tbl_profit_events
             WHERE event_type='admin_commission_adjustment'
               AND source_type IN ('payment_reversal','admin_adjustment')
-              AND status='earned'
-            ORDER BY id DESC LIMIT $limit")->fetchAll(PDO::FETCH_ASSOC);
+              AND status='earned'";
+        if ($resellerId > 0) $reversalSql .= " AND owner_reseller_id=".(int)$resellerId;
+        $reversalSql .= " ORDER BY id DESC LIMIT $limit";
+        $reversals = $db->query($reversalSql)->fetchAll(PDO::FETCH_ASSOC);
         foreach ($reversals as $reversal) {
             $isTopupReversal = (string)$reversal['source_type'] === 'payment_reversal';
             $history[] = [
