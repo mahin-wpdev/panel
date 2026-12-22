@@ -302,14 +302,21 @@ function jm_sms_credit_customer_wallet_and_renew(PDO $pdo,string $method,array $
  * A failed/uncertain recharge remains reserved for manual reconciliation;
  * it is never retried automatically and therefore cannot double-credit.
  */
-function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string $smsSender, string $message, ?array &$metadata = null, array $device = []): string {
+function jm_sms_credit_payment(PDO $pdo, string $deviceId, int $localId, string $smsSender, string $message, ?array &$metadata = null, array $device = [], ?string $forcedMethod = null): string {
     $metadata = ['payment_method' => null, 'transaction_id' => null];
     $methods = ['bkash_personal', 'bkash_merchant', 'nagad', 'rocket'];
     $method = null;
-    foreach ($methods as $candidate) {
-        if (jm_sms_sender_is_expected($smsSender, jm_sms_expected_sender($candidate, $pdo))) {
-            $method = $candidate;
-            break;
+    if ($forcedMethod !== null) {
+        if (in_array($forcedMethod, $methods, true)
+            && jm_sms_sender_is_expected($smsSender, jm_sms_expected_sender($forcedMethod, $pdo))) {
+            $method = $forcedMethod;
+        }
+    } else {
+        foreach ($methods as $candidate) {
+            if (jm_sms_sender_is_expected($smsSender, jm_sms_expected_sender($candidate, $pdo))) {
+                $method = $candidate;
+                break;
+            }
         }
     }
     if ($method === null) return 'unverified';
