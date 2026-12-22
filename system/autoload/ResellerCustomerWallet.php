@@ -169,7 +169,11 @@ class ResellerCustomerWallet
             $q=$db->prepare('INSERT INTO tbl_customer_wallet_adjustments(customer_id,actor_id,operation,amount,balance_before,balance_after,operation_key,note,created_at) VALUES(?,?,?,?,?,?,?,?,NOW())');
             $q->execute([$customerId,$actorId,$operation,$amount,$before,$after,strtolower($operationKey),$note]);
             $db->commit();
-            try { if (!class_exists('CustomerEventNotifications')) require_once __DIR__.'/CustomerEventNotifications.php'; $event=(stripos($note,'SMS Wallet Top-up')!==false || stripos($note,'SMS wallet credit')!==false) ? 'customer_wallet_credit_sms' : ($operation==='credit'?'customer_wallet_credit':'customer_wallet_debit'); CustomerEventNotifications::notify($customerId,$event,['amount'=>number_format($amount,2,'.',''),'balance_before'=>number_format($before,2,'.',''),'balance'=>number_format($after,2,'.',''),'operation'=>$operation,'note'=>$note,'approval_required'=>(stripos($note,'Automatic SMS wallet credit')===false)],$operationKey); } catch (Throwable $notifyError) { error_log('[Customer notification] '.$notifyError->getMessage()); }
+            // The manual SMS-payment API runs Auto Renewal immediately after this credit.
+            // Defer this particular notice until renewal finishes so it reports the final wallet balance.
+            if (stripos($note,'Automatic SMS wallet credit') === false) {
+                try { if (!class_exists('CustomerEventNotifications')) require_once __DIR__.'/CustomerEventNotifications.php'; $event=(stripos($note,'SMS Wallet Top-up')!==false || stripos($note,'SMS wallet credit')!==false) ? 'customer_wallet_credit_sms' : ($operation==='credit'?'customer_wallet_credit':'customer_wallet_debit'); CustomerEventNotifications::notify($customerId,$event,['amount'=>number_format($amount,2,'.',''),'balance_before'=>number_format($before,2,'.',''),'balance'=>number_format($after,2,'.',''),'operation'=>$operation,'note'=>$note,'approval_required'=>true],$operationKey); } catch (Throwable $notifyError) { error_log('[Customer notification] '.$notifyError->getMessage()); }
+            }
             return ['duplicate'=>false,'balance'=>$after];
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}finally{$q=$db->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lockName]);}
     }
