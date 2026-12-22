@@ -47,6 +47,7 @@
                                                 <code>{$device['device_id']|escape}</code><br>
                                                 <span class="label label-{$device['status_class']|escape}">{$device['status_label']|escape}</span>
                                                 <small>Last heartbeat: {$device['last_seen_at']|default:'Never'|escape}</small><br>
+                                                <small>App version: {$device['app_version']|default:'Unknown'|escape} (code {$device['app_version_code']|default:'—'|escape}) · Reported: {$device['app_version_seen_at']|default:'Never'|escape}</small><br>
                                                 <small>Queued: {$device['pending_outgoing']} · Failed: {$device['failed_outgoing']} · Incoming: {$device['incoming_count']}</small><br>
                                                 <span class="text-muted">Credential hash stored</span>
                                             </div>

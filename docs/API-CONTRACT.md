@@ -2,12 +2,12 @@
 
 Base URL: https://160.236.59.73/api/sms-gateway/v1/
 
-All requests require a unique per-device Bearer token and HTTPS. New Android builds also send a persistent X-Installation-ID UUID. The first authenticated request binds the UUID to the registered device; later requests must match. Legacy installations remain temporarily compatible until first binding.
+All requests require a unique per-device Bearer token and HTTPS. Android builds also send `X-App-Version` and `X-App-Version-Code` so Admin can see the installed client version in Settings → SMS Gateway. New Android builds also send a persistent X-Installation-ID UUID. The first authenticated request binds the UUID to the registered device; later requests must match. Legacy installations remain temporarily compatible until first binding.
 
 ## GET handshake
 Path: /handshake?device_id=01
 
-Authenticates the device, updates last_seen_at, and returns server time, heartbeat interval (600 seconds), pending outgoing count, incoming message count, allowed_senders, device_owner_type and device_owner_label. Owner fields are server-assigned and read-only to the Android client.
+Authenticates the device, updates last_seen_at and the validated app version metadata (when supplied), and returns server time, heartbeat interval (600 seconds), pending outgoing count, incoming message count, allowed_senders, device_owner_type and device_owner_label. Owner fields are server-assigned and read-only to the Android client.
 
 ## POST incoming
 Path: /incoming
