@@ -197,10 +197,23 @@ try {
         $auditUpdate->execute([$metadata['transaction_id']??($parsed['trxid']??null),$metadata['payment_method']??$paymentMethod,$outcome,$deviceId,$localId]);
 
         $renewalStats=['renewed'=>0,'checked'=>0,'errors'=>0];
+        $customerRenewed=false;$renewalInvoice=null;
         if($outcome==='credited' && !str_ends_with(strtolower((string)$parsed['username']),'.reseller')) {
             try {
+                $reference=strtolower(trim((string)$parsed['username']));
+                $customerLookup=$pdo->prepare("SELECT id FROM tbl_customers WHERE (LOWER(username)=? OR LOWER(pppoe_username)=?) AND archived_at IS NULL AND approval_status='approved' LIMIT 2");
+                $customerLookup->execute([$reference,$reference]);$customerMatches=$customerLookup->fetchAll(PDO::FETCH_ASSOC);
+                $targetCustomerId=count($customerMatches)===1?(int)$customerMatches[0]['id']:0;
                 require_once __DIR__.'/system/autoload/CustomerAutoRenewal.php';
                 $renewalStats=CustomerAutoRenewal::processCronRenewals(1000);
+                if($targetCustomerId>0){
+                    $bucket=intdiv(time(),300);
+                    $renewalKey=substr(hash('sha256','cron-auto-renew:'.$targetCustomerId.':'.$bucket),0,32);
+                    $renewedQuery=$pdo->prepare('SELECT invoice FROM tbl_transactions WHERE recharge_operation_key=? AND user_id=? LIMIT 1');
+                    $renewedQuery->execute([$renewalKey,$targetCustomerId]);
+                    $invoice=$renewedQuery->fetchColumn();
+                    if($invoice!==false){$customerRenewed=true;$renewalInvoice=(string)$invoice;}
+                }
             } catch(Throwable $renewalError) {
                 error_log('[JM SMS manual payment renewal] '.$renewalError->getMessage());
                 $renewalStats['errors']=1;
@@ -215,8 +228,8 @@ try {
         } catch(Throwable $auditError) { error_log('[JM SMS manual payment audit] '.$auditError->getMessage()); }
         smsReply(200,['success'=>true,'outcome'=>$outcome,'payment_method'=>$paymentMethod,
             'transaction_id'=>$metadata['transaction_id']??($parsed['trxid']??null),'amount'=>(float)$parsed['amount'],
-            'reference'=>(string)$parsed['username'],'renewed'=>(int)($renewalStats['renewed']??0),
-            'renewal_checked'=>(int)($renewalStats['checked']??0),'renewal_errors'=>(int)($renewalStats['errors']??0)]);
+            'reference'=>(string)$parsed['username'],'customer_renewed'=>$customerRenewed,'renewal_invoice'=>$renewalInvoice,
+            'renewal_errors'=>(int)($renewalStats['errors']??0)]);
     }
 
     if ($method==='POST' && ($parts[0]??'')==='incoming' && count($parts)===1) {

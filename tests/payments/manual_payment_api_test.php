@@ -11,7 +11,7 @@ $checks=[
  'manual sender identity is taken from server configuration'=>strpos($api,'$sender=$expected[0]')!==false && strpos($api,"\$body['sender']")===false,
  'manual submission uses the same idempotent payment handler and selected provider'=>strpos($api,'jm_sms_credit_payment($pdo,$deviceId,$localId,$sender,$content,$metadata,$device,$paymentMethod)')!==false && strpos(file_get_contents(__DIR__.'/../../system/mobile/sms-payment-ingest.php'),'$forcedMethod !== null')!==false,
  'manual submission is written to inbox and payment audit'=>strpos($api,'sms.payment.manual.submit')!==false && strpos($api,'tbl_sms_gateway_payment_audit')!==false,
- 'successful customer credit immediately invokes active-package auto renewal'=>strpos($api,'CustomerAutoRenewal::processCronRenewals(1000)')!==false,
+ 'successful customer credit immediately invokes active-package auto renewal and reports target customer result'=>strpos($api,'CustomerAutoRenewal::processCronRenewals(1000)')!==false && strpos($api,'customer_renewed')!==false && strpos($api,'renewal_invoice')!==false,
  'bKash sample yields expected reference, amount and TrxID'=>is_array($parsed) && $parsed['username']==='babu' && $parsed['amount']===500.0 && $parsed['trxid']==='DLD9S0QGG3',
  'invalid or incomplete provider SMS is rejected by parser'=>jm_sms_parse_send_money_bkash_personal(str_replace('Ref babu. ','',$sample))===null,
 ];
