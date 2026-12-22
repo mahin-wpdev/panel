@@ -54,6 +54,9 @@ $walletClass = file_get_contents(__DIR__ . '/../../system/autoload/ResellerWalle
 $checks['SMS payment credits the full amount to the customer wallet'] = strpos($ingest, "adminAdjust(\$customerId,'credit',\$amount") !== false;
 $autoRenew = file_get_contents(__DIR__ . '/../../system/autoload/CustomerAutoRenewal.php');
 $checks['active package renewal uses wallet purchase and the core recharge engine'] = strpos($autoRenew, 'Balance::purchase($customerId,$price') !== false && strpos($autoRenew, 'Package::rechargeUser($customerId') !== false && strpos($autoRenew, 'processCronRenewals') !== false;
+$package = file_get_contents(__DIR__ . '/../../system/autoload/Package.php');
+$checks['auto-renewal recharge SMS reports wallet balance after the renewal debit'] = strpos($package, "stripos((string)\$channel,'Auto Renewal')!==false") !== false && strpos($package, "round(\$notificationBalance-\$paid,2)") !== false && strpos($package, "'balance'=>number_format(\$notificationBalance,2,'.','')") !== false;
+$checks['ordinary wallet-credit SMS keeps the credited balance before auto-renewal'] = strpos(file_get_contents(__DIR__ . '/../../system/autoload/ResellerCustomerWallet.php'), "'balance'=>number_format(\$after,2,'.','')") !== false;
 $checks['reseller customer renewal uses the assigned customer price'] = strpos($autoRenew, "where('reseller_id',\$rid)->where('plan_id',(int)\$active['plan_id'])") !== false && strpos($autoRenew, "['customer_price']") !== false;
 $checks['matching customer username enters wallet-first flow before any legacy path'] = strpos($ingest, 'jm_sms_credit_customer_wallet_and_renew($pdo') !== false && strpos($ingest, 'return $walletResult;') !== false;
 $checks['unknown references are rejected instead of direct-recharging a package'] = strpos($ingest, "return 'unverified';") !== false && strpos($ingest, 'autoRechargeUser($payment)') === false && strpos($ingest, 'processCustomerPayment($reseller') === false;
