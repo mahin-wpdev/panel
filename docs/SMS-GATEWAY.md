@@ -39,3 +39,8 @@ minutes. The setting is saved as
 `tbl_appconfig.sms_gateway_heartbeat_minutes`; the authenticated handshake
 returns it as `heartbeat_interval_seconds`. The Android app applies the
 new interval after its next successful handshake.
+
+
+## Android app version reporting
+
+Authenticated Android API requests may include `X-App-Version` and `X-App-Version-Code`. The API accepts only a short safe version string and a positive integer code, then stores them on the registered device row. Admin → Settings → SMS Gateway displays the latest reported app version and when it was reported. These headers are informational only and never affect device authentication, SMS ownership or payment verification.

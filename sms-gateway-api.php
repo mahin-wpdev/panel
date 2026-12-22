@@ -87,8 +87,18 @@ function smsAuth(PDO $pdo, string $deviceId): array {
     } elseif (!empty($device['installation_id'])) {
         smsReply(403, ['success'=>false,'error'=>'INSTALLATION_ID_REQUIRED']);
     }
-    $u = $pdo->prepare('UPDATE tbl_sms_gateway_devices SET last_seen_at=NOW(), updated_at=NOW() WHERE id=?');
-    $u->execute([(int)$device['id']]);
+    $reportedVersion = trim((string)($_SERVER['HTTP_X_APP_VERSION'] ?? ''));
+    $reportedVersionCode = filter_var($_SERVER['HTTP_X_APP_VERSION_CODE'] ?? null, FILTER_VALIDATE_INT);
+    if ($reportedVersion !== '' && strlen($reportedVersion) <= 32
+        && preg_match('/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/', $reportedVersion)
+        && $reportedVersionCode !== false && $reportedVersionCode !== null
+        && $reportedVersionCode > 0 && $reportedVersionCode <= 2147483647) {
+        $u = $pdo->prepare('UPDATE tbl_sms_gateway_devices SET last_seen_at=NOW(), updated_at=NOW(), app_version=?, app_version_code=?, app_version_seen_at=NOW() WHERE id=?');
+        $u->execute([$reportedVersion, $reportedVersionCode, (int)$device['id']]);
+    } else {
+        $u = $pdo->prepare('UPDATE tbl_sms_gateway_devices SET last_seen_at=NOW(), updated_at=NOW() WHERE id=?');
+        $u->execute([(int)$device['id']]);
+    }
     return $device;
 }
 try {

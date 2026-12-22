@@ -338,5 +338,10 @@
         "ALTER TABLE tbl_mobile_payment_receipts MODIFY status ENUM('processing','review','credited','failed') NOT NULL DEFAULT 'processing'",
         "UPDATE tbl_mobile_payment_receipts SET status='review',outcome_message='Legacy failed receipt requires Admin reconciliation before retry' WHERE status='failed'",
         "ALTER TABLE tbl_sms_gateway_inbox MODIFY payment_status ENUM('pending','unverified','processing','review','credited','failed','duplicate') NOT NULL DEFAULT 'pending'"
+    ],
+    "2026.12.23.1": [
+        "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS app_version VARCHAR(32) NULL AFTER installation_id",
+        "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS app_version_code INT UNSIGNED NULL AFTER app_version",
+        "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS app_version_seen_at DATETIME NULL AFTER app_version_code"
     ]
 }
