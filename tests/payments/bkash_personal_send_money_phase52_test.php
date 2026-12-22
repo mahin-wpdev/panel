@@ -35,6 +35,12 @@ $checks['only failed receipts for the same SMS can be retried automatically'] =
     strpos($ingest, "status='failed'") !== false
     && strpos($ingest, "status='processing'") !== false
     && strpos($ingest, "(string)\$row['status'] === 'failed'") !== false;
+$checks['SMS wallet transaction idempotency key fits the live CHAR(32) schema'] =
+    strpos($ingest, "\$walletTxnKey=substr(hash('sha256','sms-wallet-topup:'") !== false;
+$checks['same-SMS review event can resume without duplicating wallet credit'] =
+    strpos($ingest, 'sameSmsEvent') !== false
+    && strpos($ingest, 'resumeEventId') !== false
+    && strpos($ingest, "status IN ('review','processing')") !== false;
 $checks['legacy Customer Wallet helper remains isolated from direct package recharge'] = $method !== '' && strpos($method, 'Package::') === false && strpos($method, 'rechargeUser') === false;
 $checks['legacy Customer Wallet helper does not call autorecharge'] = $method !== '' && strpos($method, 'autoRechargeUser') === false;
 $checks['wallet SMS path claims unique gateway receipt'] = strpos($method, 'tbl_mobile_payment_receipts') !== false && strpos($method, 'bkash_personal') !== false;

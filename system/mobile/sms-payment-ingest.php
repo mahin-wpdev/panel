@@ -197,13 +197,20 @@ function jm_sms_credit_customer_wallet_and_renew(PDO $pdo,string $method,array $
         require_once dirname(__DIR__,2).'/system/autoload/Balance.php';
         require_once dirname(__DIR__,2).'/system/autoload/Package.php';
         require_once dirname(__DIR__,2).'/system/autoload/ResellerPackageManager.php';
-        $dupe=$pdo->prepare('SELECT gateway,event_type,reference_code FROM tbl_reseller_wallet_payment_events WHERE gateway_trxid=?');
+        $dupe=$pdo->prepare('SELECT id,gateway,event_type,reference_code,status FROM tbl_reseller_wallet_payment_events WHERE gateway_trxid=?');
         $dupe->execute([$trxid]);
+        $resumeEventId=0;
         foreach($dupe->fetchAll(PDO::FETCH_ASSOC) as $existingEvent){
-            if(jm_sms_gateway_key((string)$existingEvent['gateway'])===$gatewayKey){
-                $pdo->prepare("UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message='Duplicate provider TrxID already claimed by another payment.',completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute([$gatewayKey,$trxid,$deviceId,$localId]);
-                return 'duplicate';
+            if(jm_sms_gateway_key((string)$existingEvent['gateway'])!==$gatewayKey) continue;
+            $sameSmsEvent=(string)$existingEvent['event_type']==='customer_wallet_sms'
+                && (string)$existingEvent['reference_code']===$eventRef;
+            if($sameSmsEvent && in_array((string)$existingEvent['status'],['review','processing'],true)){
+                $resume=$pdo->prepare("UPDATE tbl_reseller_wallet_payment_events SET status='processing',message='Customer SMS wallet credit retry in progress' WHERE id=? AND status IN ('review','processing')");
+                $resume->execute([(int)$existingEvent['id']]);
+                if($resume->rowCount()===1){$resumeEventId=(int)$existingEvent['id'];break;}
             }
+            $pdo->prepare("UPDATE tbl_mobile_payment_receipts SET status='failed',outcome_message='Duplicate provider TrxID already claimed by another payment.',completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute([$gatewayKey,$trxid,$deviceId,$localId]);
+            return 'duplicate';
         }
         $dupe=$pdo->prepare('SELECT gateway FROM tbl_payment_gateway WHERE gateway_trx_id=? LIMIT 1');
         $dupe->execute([$trxid]);$oldGateway=$dupe->fetchColumn();
@@ -219,8 +226,10 @@ function jm_sms_credit_customer_wallet_and_renew(PDO $pdo,string $method,array $
                 return 'duplicate';
             }
         }
-        $event=$pdo->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'customer_wallet_sms',?,?,'processing','Customer SMS wallet credit in progress')");
-        $event->execute([$gatewayKey,$trxid,$rid?:null,$eventRef,hash('sha256',$sms)]);
+        if($resumeEventId===0){
+            $event=$pdo->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'customer_wallet_sms',?,?,'processing','Customer SMS wallet credit in progress')");
+            $event->execute([$gatewayKey,$trxid,$rid?:null,$eventRef,hash('sha256',$sms)]);
+        }
         $note='Automatic SMS wallet credit; Gateway '.$method.'; TrxID '.$trxid.'; Sender '.$sender;
         $creditResult=ResellerCustomerWallet::adminAdjust($customerId,'credit',$amount,$actorId,$note,$creditKey);
         $balanceAfterCredit=(float)($creditResult['balance']??0);
@@ -228,7 +237,7 @@ function jm_sms_credit_customer_wallet_and_renew(PDO $pdo,string $method,array $
             $balanceQuery=$pdo->prepare('SELECT balance FROM tbl_customers WHERE id=?');
             $balanceQuery->execute([$customerId]);$balanceAfterCredit=(float)$balanceQuery->fetchColumn();
         }
-        $walletTxnKey='sms-wallet-topup:'.substr(hash('sha256',$gatewayKey.':'.$trxid),0,32);
+        $walletTxnKey=substr(hash('sha256','sms-wallet-topup:'.$gatewayKey.':'.$trxid),0,32);
         $oldTxn=ORM::for_table('tbl_transactions')->where('recharge_operation_key',$walletTxnKey)->find_one();
         if(!$oldTxn){
             $walletTxn=ORM::for_table('tbl_transactions')->create();
