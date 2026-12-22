@@ -219,6 +219,28 @@ try {
                 $renewalStats['errors']=1;
             }
         }
+        // Send the wallet-credit notice only after the immediate Auto Renewal attempt.
+        // This keeps the payment and recharge notifications aligned to the final persisted balance.
+        if ($outcome==='credited' && !str_ends_with(strtolower((string)$parsed['username']),'.reseller')) {
+            try {
+                $reference=strtolower(trim((string)$parsed['username']));
+                $customerLookup=$pdo->prepare("SELECT id FROM tbl_customers WHERE (LOWER(username)=? OR LOWER(pppoe_username)=?) AND archived_at IS NULL AND approval_status='approved' LIMIT 2");
+                $customerLookup->execute([$reference,$reference]);$customerMatches=$customerLookup->fetchAll(PDO::FETCH_ASSOC);
+                if (count($customerMatches)===1) {
+                    $targetCustomerId=(int)$customerMatches[0]['id'];
+                    $balanceQuery=$pdo->prepare('SELECT balance FROM tbl_customers WHERE id=? LIMIT 1');
+                    $balanceQuery->execute([$targetCustomerId]);$finalBalance=(float)$balanceQuery->fetchColumn();
+                    require_once __DIR__.'/system/autoload/CustomerEventNotifications.php';
+                    CustomerEventNotifications::notify($targetCustomerId,'customer_wallet_credit_sms',[
+                        'amount'=>number_format((float)$parsed['amount'],2,'.',''),
+                        'balance'=>number_format($finalBalance,2,'.',''),
+                        'operation'=>'credit'
+                    ],'sms-wallet-credit-notice:'.$deviceId.':'.$localId);
+                }
+            } catch(Throwable $notificationError) {
+                error_log('[JM SMS manual payment wallet notification] '.$notificationError->getMessage());
+            }
+        }
         try {
             $details=json_encode(['source'=>'manual_app','device_id'=>$deviceId,'local_id'=>$localId,'payment_method'=>$paymentMethod,
                 'transaction_id'=>$metadata['transaction_id']??($parsed['trxid']??null),'outcome'=>$outcome,
