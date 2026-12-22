@@ -25,6 +25,16 @@ $start = strpos($wallet, 'public static function creditFromSms');
 $end = strpos($wallet, 'public static function adjust', $start ?: 0);
 $method = $start !== false && $end !== false ? substr($wallet, $start, $end - $start) : '';
 $ingest = file_get_contents(__DIR__ . '/../../system/mobile/sms-payment-ingest.php');
+$api = file_get_contents(__DIR__ . '/../../sms-gateway-api.php');
+$checks['SMS API bootstraps PHPNuxBill globally for pending and fresh verified payments'] =
+    strpos($api, 'function smsNeedsPaymentBootstrap') !== false
+    && substr_count($api, "require_once __DIR__ . '/init.php';") === 2
+    && strpos($api, 'smsNeedsPaymentBootstrap($pdo, $pendingInbox->fetchAll(PDO::FETCH_ASSOC))') < strpos($api, 'jm_sms_process_pending_inbox($pdo')
+    && strpos($api, 'smsNeedsPaymentBootstrap($pdo, $toProcess)') < strpos($api, 'foreach ($toProcess as $message)');
+$checks['only failed receipts for the same SMS can be retried automatically'] =
+    strpos($ingest, "status='failed'") !== false
+    && strpos($ingest, "status='processing'") !== false
+    && strpos($ingest, "(string)\$row['status'] === 'failed'") !== false;
 $checks['legacy Customer Wallet helper remains isolated from direct package recharge'] = $method !== '' && strpos($method, 'Package::') === false && strpos($method, 'rechargeUser') === false;
 $checks['legacy Customer Wallet helper does not call autorecharge'] = $method !== '' && strpos($method, 'autoRechargeUser') === false;
 $checks['wallet SMS path claims unique gateway receipt'] = strpos($method, 'tbl_mobile_payment_receipts') !== false && strpos($method, 'bkash_personal') !== false;

@@ -145,7 +145,20 @@ function jm_sms_reserve_payment_receipt(PDO $pdo, string $method, string $trxid,
         return true;
     } catch (PDOException $error) {
         $mysqlCode = (int)($error->errorInfo[1] ?? 0);
-        if ((string)$error->getCode() === '23000' || $mysqlCode === 1062 || $mysqlCode === 19) return false;
+        if ((string)$error->getCode() === '23000' || $mysqlCode === 1062 || $mysqlCode === 19) {
+            // A receipt explicitly marked failed can be safely retried for the
+            // same device/local SMS. Review/processing/credited receipts remain
+            // locked to prevent a second wallet credit after an uncertain result.
+            $existing = $pdo->prepare('SELECT device_id,local_id,status FROM tbl_mobile_payment_receipts WHERE gateway_key=? AND transaction_id=? LIMIT 1');
+            $existing->execute([jm_sms_gateway_key($method), $trxid]);
+            $row = $existing->fetch(PDO::FETCH_ASSOC);
+            if ($row && (string)$row['device_id'] === $deviceId && (int)$row['local_id'] === $localId && (string)$row['status'] === 'failed') {
+                $retry = $pdo->prepare("UPDATE tbl_mobile_payment_receipts SET status='processing',outcome_message='Automatic retry in progress',completed_at=NULL WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=? AND status='failed'");
+                $retry->execute([jm_sms_gateway_key($method), $trxid, $deviceId, $localId]);
+                return $retry->rowCount() === 1;
+            }
+            return false;
+        }
         throw $error;
     }
 }

@@ -16,6 +16,16 @@ function smsBody(): array {
     if (!is_array($decoded)) smsReply(400, ['success'=>false,'error'=>'Invalid JSON body']);
     return $decoded;
 }
+function smsNeedsPaymentBootstrap(PDO $pdo, array $messages): bool {
+    foreach ($messages as $message) {
+        $sender = trim((string)($message['sender'] ?? ''));
+        if ($sender === '') continue;
+        foreach (['bkash_personal', 'bkash_merchant', 'nagad', 'rocket'] as $method) {
+            if (jm_sms_sender_is_expected($sender, jm_sms_expected_sender($method, $pdo))) return true;
+        }
+    }
+    return false;
+}
 function smsCanDeliver(PDO $pdo,array $device,array $message): bool {
     try {
         $global=$pdo->prepare("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_global_enabled' LIMIT 1");$global->execute();
@@ -96,6 +106,13 @@ try {
         $deviceId=trim((string)($_GET['device_id']??''));
         if ($deviceId==='') smsReply(400,['success'=>false,'error'=>'device_id is required']);
         $device=smsAuth($pdo,$deviceId);
+        $pendingInbox=$pdo->prepare("SELECT sender FROM tbl_sms_gateway_inbox WHERE device_id=? AND payment_status='pending' ORDER BY created_at ASC LIMIT 25");
+        $pendingInbox->execute([$deviceId]);
+        if (smsNeedsPaymentBootstrap($pdo, $pendingInbox->fetchAll(PDO::FETCH_ASSOC))) {
+            // Must be included from this top-level route scope so PHPNuxBill's
+            // autoloader receives the global root path.
+            require_once __DIR__ . '/init.php';
+        }
         jm_sms_process_pending_inbox($pdo,$deviceId,$device,25);
         $q=$pdo->query("SELECT value FROM tbl_appconfig WHERE setting='sms_gateway_heartbeat_minutes' LIMIT 1");
         $minutes=max(1,min(1440,(int)($q->fetchColumn()?:10)));
@@ -192,6 +209,14 @@ try {
             $release->execute([$lockName]);
         }
         if ($rateLimited) smsReply(429,['success'=>false,'error'=>'Device incoming rate limit exceeded']);
+
+        // The API opens its own PDO connection and does not load PHPNuxBill's
+        // web bootstrap. Include it at this top-level route scope before any
+        // verified payment handler runs; including it from inside a function
+        // breaks the global class autoloader (notably File/ORM).
+        if (smsNeedsPaymentBootstrap($pdo, $toProcess)) {
+            require_once __DIR__ . '/init.php';
+        }
 
         foreach ($toProcess as $message) {
             $metadata=[];
