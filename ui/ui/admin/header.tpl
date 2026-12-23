@@ -61,7 +61,7 @@
         @media(max-width:767px){body.reseller-ui .content{padding:8px 10px 18px}body.reseller-ui .content .box-body{padding:13px}body.reseller-ui .content-header{padding:12px 12px 4px}}
         {/literal}
     </style>
-    <link rel="stylesheet" href="{$app_url}/ui/ui/styles/jm-premium-ui.css?2026.12.21-apple-font-v5" />
+    <link rel="stylesheet" href="{$app_url}/ui/ui/styles/jm-premium-ui.css?2026.12.23-grid-responsive-v1" />
     {if isset($xheader)}
         {$xheader}
     {/if}
