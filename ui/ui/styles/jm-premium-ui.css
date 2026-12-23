@@ -389,3 +389,16 @@ input, textarea, select, button { font-size: inherit; }
         margin-right: 0 !important;
     }
 }
+
+
+/* Prevent right-aligned AdminLTE header badges/tools from covering titles on phones. */
+@media (max-width: 767px) {
+    .content .box-header .box-tools.pull-right {
+        position: static !important;
+        float: none !important;
+        display: block;
+        max-width: 100%;
+        margin-top: 6px;
+        text-align: left;
+    }
+}
