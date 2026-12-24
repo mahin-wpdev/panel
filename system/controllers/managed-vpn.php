@@ -1,8 +1,8 @@
 <?php
 require_once __DIR__.'/../autoload/ResellerSecurity.php';
-$a=Admin::_info();$admin=false;$reseller=false;$rid=0;$uid=0;
+$a=Admin::_info();$admin=false;$reseller=false;$rid=0;$uid=0;$customer=null;
 if($a){$admin=in_array($a['user_type'],['Admin','SuperAdmin'],true);$reseller=$a['user_type']==='Agent';if(!$admin&&!$reseller){http_response_code(403);exit('Forbidden');}$uid=(int)$a['id'];if($reseller){$rid=ResellerSecurity::resellerIdForUser($uid);if(!$rid){http_response_code(403);exit('Forbidden');}}}
-elseif(_auth(false)){$u=User::_info();$uid=(int)$u['id'];}else{r2(getUrl('login'));}
+elseif(_auth(false)){$u=User::_info();$customer=$u;$uid=(int)$u['id'];}else{r2(getUrl('login'));}
 $db=ORM::get_db();$msg='';$err='';$act=(string)($routes[1]??'dashboard');
 if($_SERVER['REQUEST_METHOD']==='POST'){if(!Csrf::check(_post('csrf_token'))){http_response_code(400);$err='Invalid CSRF token.';}else try{
 if($act==='plan-save'&&$admin){$n=trim((string)_post('name'));$p=filter_var(_post('price'),FILTER_VALIDATE_FLOAT);$d=filter_var(_post('days'),FILTER_VALIDATE_INT);$sl=filter_var(_post('sites'),FILTER_VALIDATE_INT);$dl=filter_var(_post('devices'),FILTER_VALIDATE_INT);if(!$n||mb_strlen($n)>80||$p===false||$p<0||$d<1||$d>3650||$sl<1||$sl>100||$dl<1||$dl>1024)throw new InvalidArgumentException('Invalid plan details.');$q=$db->prepare('INSERT INTO tbl_managed_vpn_plans(name,price,validity_days,site_limit,device_limit,enabled) VALUES(?,?,?,?,?,1)');$q->execute([$n,$p,$d,$sl,$dl]);$msg='Plan created.';}
@@ -13,6 +13,6 @@ $w=[];$v=[];if($reseller){$w[]='s.reseller_id=?';$v[]=$rid;}elseif(!$a){$w[]='s.
 $sql='SELECT s.*,p.name plan_name,c.username customer_username FROM tbl_managed_vpn_subscriptions s JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id JOIN tbl_customers c ON c.id=s.customer_id'.($w?' WHERE '.implode(' AND ',$w):'').' ORDER BY s.id DESC LIMIT 200';$q=$db->prepare($sql);$q->execute($v);$subs=$q->fetchAll(PDO::FETCH_ASSOC);
 $sql='SELECT s.*,c.username customer_username FROM tbl_managed_vpn_sites s JOIN tbl_customers c ON c.id=s.customer_id'.($w?' WHERE '.implode(' AND ',array_map(fn($x)=>str_replace('s.','s.',$x),$w)):'').' ORDER BY s.id DESC LIMIT 200';$q=$db->prepare($sql);$q->execute($v);$sites=$q->fetchAll(PDO::FETCH_ASSOC);
 $plans=ORM::for_table('tbl_managed_vpn_plans')->where('enabled',1)->order_by_asc('price')->find_array();$customers=$admin?ORM::for_table('tbl_customers')->order_by_asc('username')->limit(500)->find_array():($reseller?ORM::for_table('tbl_customers')->where('reseller_id',$rid)->order_by_asc('username')->limit(500)->find_array():[]);
-$ui->assign('_admin',$admin);
+$ui->assign('_admin',$a?:[]);
 $ui->assign('_user',$customer);
 $ui->assign('_title','Managed Remote Access VPN');$ui->assign('_system_menu','managed-vpn');$ui->assign('mv_admin',$admin);$ui->assign('mv_reseller',$reseller);$ui->assign('mv_msg',$msg);$ui->assign('mv_err',$err);$ui->assign('mv_subs',$subs);$ui->assign('mv_sites',$sites);$ui->assign('mv_plans',$plans);$ui->assign('mv_customers',$customers);$ui->assign('mv_csrf',Csrf::generateAndStoreToken());$ui->display('admin/vpn/managed.tpl');
