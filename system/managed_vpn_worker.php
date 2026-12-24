@@ -1,0 +1,14 @@
+<?php
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+require dirname(__DIR__) . '/init.php';
+require_once __DIR__ . '/autoload/ManagedVpnLifecycle.php';
+$dryRun = in_array('--dry-run', $argv ?? [], true);
+try {
+    $stats = ManagedVpnLifecycle::processExpired(100, $dryRun);
+    echo 'Managed VPN expiry worker: ' . json_encode($stats, JSON_UNESCAPED_SLASHES) . PHP_EOL;
+    if (!empty($stats['errors'])) exit(1);
+} catch (Throwable $error) {
+    error_log('Managed VPN worker fatal: ' . $error->getMessage());
+    fwrite(STDERR, $error->getMessage() . PHP_EOL);
+    exit(1);
+}
