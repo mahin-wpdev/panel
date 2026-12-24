@@ -20,23 +20,32 @@ class OltManager {
     }
     private static function cdataRead($socket,$pattern,$seconds=8){
         $raw='';$end=microtime(true)+$seconds;stream_set_blocking($socket,false);
-        while(microtime(true)<$end && strlen($raw)<131072){
+        $pagerPattern='/Press\s+any\s+key\s+to\s+continue[^\r\n]*|--\s*More\s*--|<---\s*More\s*--->/i';
+        while(microtime(true)<$end && strlen($raw)<262144){
             $part=fread($socket,8192);
             if($part===false)throw new Exception('OLT read failed');
             if($part!=='')$raw.=$part;
             if(strpos($raw,"\xff\xfa\x18\x01\xff\xf0")!==false){
-                fwrite($socket,"\xff\xfa\x18\x00VT100\xff\xf0");
+                if(fwrite($socket,"\xff\xfa\x18\x00VT100\xff\xf0")===false)throw new Exception('OLT terminal negotiation failed');
                 $raw=str_replace("\xff\xfa\x18\x01\xff\xf0",'',$raw);
             }
             $clean=preg_replace('/\xff[\xfb\xfc\xfd\xfe]./s','',$raw);
             $clean=preg_replace('/\xff\xfa.*?\xff\xf0/s','',$clean);
             $clean=preg_replace('/\xff./s','',$clean);
             $clean=preg_replace('/\x1b\[[0-9;?]*[ -\/]*[@-~]/','',$clean);
-            if(stripos($clean,'Press any key to continue')!==false){
-                $clean=preg_replace('/Press any key to continue[^\r\n]*/i','',$clean);
-                fwrite($socket,' ');
+            if(preg_match($pagerPattern,$clean)){
+                // Remove the marker from the source buffer before acknowledging it.
+                // Otherwise the same marker is detected on every read loop and
+                // a burst of spaces can skip pages or leave the CLI out of sync.
+                $updated=preg_replace($pagerPattern,'',$raw,1);
+                if($updated===$raw)$updated=preg_replace($pagerPattern,'',$clean,1);
+                $raw=$updated;
+                if(fwrite($socket,' ')===false)throw new Exception('OLT pager acknowledgement failed');
+                usleep(100000);
+                continue;
             }
             if(preg_match($pattern,$clean))return $clean;
+            if(feof($socket))throw new Exception('OLT connection closed before CLI prompt');
             usleep(50000);
         }
         throw new Exception('OLT response incomplete or timed out');
@@ -91,7 +100,7 @@ class OltManager {
             $socket=self::cdataConnect($olt);$rows=[];
             // This site currently provisions only PON 1; avoid timeouts on unused PONs.
             for($port=1;$port<=1;$port++){
-                $output=self::cdataCommand($socket,'show olt '.$port.' online-onu',35);
+                $output=self::cdataCommand($socket,'show olt '.$port.' online-onu',60);
                 $rows=array_merge($rows,self::parseCdataOnlineOnus($output,$port));
             }
             fclose($socket);$socket=null;
