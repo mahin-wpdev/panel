@@ -111,7 +111,7 @@ try {
     // administrative controller or another customer's data.
     if (
         $admin && $admin['user_type'] === 'Agent' &&
-        !in_array($handler, ['reseller', 'dashboard', 'logout', 'login', 'search_user'], true) &&
+        !in_array($handler, ['reseller', 'managed-vpn', 'dashboard', 'logout', 'login', 'search_user'], true) &&
         !($handler === 'plugin' && in_array(($routes[1] ?? ''), ['reseller_wallets', 'jm_expired_portal_reseller'], true))
     ) {
         r2(getUrl('reseller'));

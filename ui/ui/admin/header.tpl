@@ -277,6 +277,7 @@
                         addPage('olts', 'OLT List', 'fa fa-server');
                         addPage('onus', 'All ONU', 'fa fa-sitemap');
                         addPage('customers/list', 'Customer List', 'fa fa-user');
+                        addPage('managed-vpn', 'Managed Remote Access VPN', 'fa fa-shield');
                         addPage('coupons', 'Coupons', 'fa fa-ticket');
                         addPage('plan/deposit', 'Refill Balance', 'fa fa-credit-card');
                         addPage('services/balance', 'Balance Plans', 'fa fa-balance-scale');
@@ -304,6 +305,7 @@
                         function categoryFor(page) {
                             var r = page.route;
                             if (r === 'dashboard') return 'dashboard';
+                            if (r === 'managed-vpn') return 'network';
                             if (matches(page, ['customers','customers/list','reseller/ownership','plan/list','plan/refill','plan/recharge'])) return 'customers';
                             if (matches(page, ['reseller/packages','coupons','plan/voucher','plan/deposit','services/balance','services/hotspot','services/pppoe','services/vpn','bandwidth/list'])) return 'plans';
                             if (r === 'reseller/dashboard' || r.indexOf('reseller/resellers') === 0) return 'resellers';
@@ -405,6 +407,7 @@
                     </li>
                     {$_MENU_AFTER_DASHBOARD}
                     {if $_admin['user_type'] eq 'Agent'}
+                    <li class="reseller-nav-item {if $_routes[0] eq 'managed-vpn'}active{/if}"><a href="{Text::url('managed-vpn')}"><i class="fa fa-shield"></i><span>Managed Remote Access VPN</span></a></li>
 
                     <li class="reseller-nav-item treeview {if $_routes[0] eq 'reseller' && in_array($_routes[1],['customers','customer-add','customer-save','customer-view','customer-edit','customer-update','customer-suspend','customer-activate','customer-archive','customer-recharge','customer-extend-expiry','customer-wallet','live-status','traffic','invoice'])}active{/if}">
                         <a href="#"><i class="fa fa-users"></i><span>Customer Management</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>

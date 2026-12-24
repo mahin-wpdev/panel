@@ -177,6 +177,7 @@
                         </a>
                     </li>
                     {$_MENU_AFTER_HISTORY}
+                    <li {if $_system_menu eq 'managed-vpn'}class="active"{/if}><a href="{Text::url('managed-vpn')}"><i class="fa fa-shield"></i><span>Managed Remote Access VPN</span></a></li>
                 </ul>
             </section>
         </aside>
