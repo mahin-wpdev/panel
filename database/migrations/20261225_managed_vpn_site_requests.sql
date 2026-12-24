@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS tbl_managed_vpn_site_requests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  customer_id INT(11) NOT NULL,
+  reseller_id INT(10) UNSIGNED NOT NULL DEFAULT 0,
+  site_name VARCHAR(100) NOT NULL,
+  lan_cidr VARCHAR(43) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  requested_by_type VARCHAR(20) NOT NULL,
+  requested_by_id INT(11) NOT NULL DEFAULT 0,
+  reviewed_by_type VARCHAR(20) NULL,
+  reviewed_by_id INT(11) NULL,
+  review_note VARCHAR(255) NULL,
+  reviewed_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NULL,
+  PRIMARY KEY (id),
+  KEY idx_mvpn_site_req_customer (customer_id,status),
+  KEY idx_mvpn_site_req_reseller (reseller_id,status),
+  KEY idx_mvpn_site_req_lan (lan_cidr,status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
