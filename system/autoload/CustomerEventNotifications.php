@@ -24,6 +24,9 @@ final class CustomerEventNotifications
           'customer_expiry_updated'=>['sms'=>'[[name]]: Package expiry updated to [[expiry]]. Wallet BDT [[balance]].','whatsapp'=>"Dear [[name]],\n\nYour package expiry date has been updated.\nNew expiry: [[expiry]]\nWallet balance: BDT [[balance]]."],
           'customer_package_changed'=>['sms'=>'[[name]]: Package changed to [[package]]. Wallet BDT [[balance]]. Exp: [[expiry]].','whatsapp'=>"Dear [[name]],\n\nYour package has been changed.\nNew package: [[package]]\nWallet balance: BDT [[balance]]\nExpiry: [[expiry]]."],
           'customer_expired'=>['sms'=>'প্রিয় [[name]], আপনার ইন্টারনেট প্যাকেজের মেয়াদ শেষ হয়েছে। সেবা চালু রাখতে রিচার্জ করুন।','whatsapp'=>"প্রিয় [[name]],\n\nআপনার ইন্টারনেট প্যাকেজের মেয়াদ শেষ হয়েছে। সেবা চালু রাখতে রিচার্জ করুন।"],
+
+          'customer_managed_vpn_purchase'=>['sms'=>'','whatsapp'=>"প্রিয় [[name]], আপনার JM Broadband Managed VPN চালু হয়েছে।\nপ্ল্যান: [[package]]\nমূল্য: ৳[[amount]]\nমেয়াদ শেষ: [[expiry]]\nআপনার ড্যাশবোর্ড থেকে MikroTik সেটআপ কমান্ড পাবেন।"],
+          'customer_managed_vpn_expired'=>['sms'=>'প্রিয় [[name]], আপনার JM Broadband Managed VPN-এর মেয়াদ শেষ হয়েছে। পুনরায় চালু করতে VPN নবায়ন করুন।','whatsapp'=>''],
         ];
     }
     private static function render(int $rid,string $event,string $channel,array $values): string {

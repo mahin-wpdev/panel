@@ -22,12 +22,14 @@ class ResellerNotificationTemplates
             'customer_recharge_done'=>'ইন্টারনেট প্যাকেজ রিচার্জ সম্পন্ন',
             'customer_expiry_updated'=>'প্যাকেজের মেয়াদ পরিবর্তন',
             'customer_package_changed'=>'ইন্টারনেট প্যাকেজ পরিবর্তন',
+            'customer_managed_vpn_purchase'=>'Managed VPN ক্রয় সম্পন্ন',
+            'customer_managed_vpn_expired'=>'Managed VPN মেয়াদ শেষ',
         ];
     }
 
     public static function defaultChannelEnabled(string $key, string $channel): bool
     {
-        return $channel === 'sms' ? in_array($key, ['expired','customer_expired'], true) : !in_array($key, ['expired','customer_expired'], true);
+        return $channel === 'sms' ? in_array($key, ['expired','customer_expired','customer_managed_vpn_expired'], true) : !in_array($key, ['expired','customer_expired','customer_managed_vpn_expired'], true);
     }
     public static function channelEnabled(int $ownerId, string $key, string $channel): bool
     {
@@ -127,7 +129,9 @@ class ResellerNotificationTemplates
             'customer_wallet_credit_sms'=>['sms'=>'প্রিয় [[name]], ৳[[amount]] পেমেন্ট পেয়েছি। ওয়ালেট ব্যালেন্স ৳[[balance]]।','whatsapp'=>"প্রিয় [[name]],\n\nআপনার ৳[[amount]] পেমেন্ট গ্রহণ করে ওয়ালেটে যোগ করা হয়েছে।\nবর্তমান ওয়ালেট ব্যালেন্স: ৳[[balance]]\n\nধন্যবাদ।"],
             'customer_recharge_done'=>['sms'=>'প্রিয় [[name]], [[package]] প্যাকেজ চালু হয়েছে। মূল্য ৳[[price]], ব্যালেন্স ৳[[balance]], মেয়াদ [[expiry]]।','whatsapp'=>"প্রিয় [[name]],\n\nআপনার ইন্টারনেট প্যাকেজ রিচার্জ সফল হয়েছে।\nপ্যাকেজ: [[package]]\nপরিশোধ: ৳[[price]]\nঅবশিষ্ট ওয়ালেট ব্যালেন্স: ৳[[balance]]\nমেয়াদ শেষ: [[expiry]]\n\nআমাদের সাথে থাকার জন্য ধন্যবাদ।"],
             'customer_expiry_updated'=>['sms'=>'প্রিয় [[name]], প্যাকেজের নতুন মেয়াদ [[expiry]]। ওয়ালেট ব্যালেন্স ৳[[balance]]।','whatsapp'=>"প্রিয় [[name]],\n\nআপনার ইন্টারনেট প্যাকেজের মেয়াদ পরিবর্তন করা হয়েছে।\nনতুন মেয়াদ: [[expiry]]\nওয়ালেট ব্যালেন্স: ৳[[balance]]\n\nধন্যবাদ।"],
-            'customer_package_changed'=>['sms'=>'প্রিয় [[name]], নতুন প্যাকেজ [[package]]। ব্যালেন্স ৳[[balance]], মেয়াদ [[expiry]]।','whatsapp'=>"প্রিয় [[name]],\n\nআপনার ইন্টারনেট প্যাকেজ পরিবর্তন করা হয়েছে।\nনতুন প্যাকেজ: [[package]]\nওয়ালেট ব্যালেন্স: ৳[[balance]]\nমেয়াদ শেষ: [[expiry]]\n\nধন্যবাদ।"]
+            'customer_package_changed'=>['sms'=>'প্রিয় [[name]], নতুন প্যাকেজ [[package]]। ব্যালেন্স ৳[[balance]], মেয়াদ [[expiry]]।','whatsapp'=>"প্রিয় [[name]],\n\nআপনার ইন্টারনেট প্যাকেজ পরিবর্তন করা হয়েছে।\nনতুন প্যাকেজ: [[package]]\nওয়ালেট ব্যালেন্স: ৳[[balance]]\nমেয়াদ শেষ: [[expiry]]\n\nধন্যবাদ।"],
+            'customer_managed_vpn_purchase'=>['sms'=>'','whatsapp'=>"প্রিয় [[name]], আপনার JM Broadband Managed VPN চালু হয়েছে।\n\nপ্ল্যান: [[package]]\nমূল্য: ৳[[amount]]\nমেয়াদ শেষ: [[expiry]]\n\nআপনার ড্যাশবোর্ড থেকে MikroTik সেটআপ কমান্ড ও VPN তথ্য পাবেন।"],
+            'customer_managed_vpn_expired'=>['sms'=>'প্রিয় [[name]], আপনার JM Broadband Managed VPN-এর মেয়াদ শেষ হয়েছে। পুনরায় চালু করতে VPN নবায়ন করুন।','whatsapp'=>'']
         ];
         foreach ($eventDefaults as $key=>$channels) foreach ($channels as $channel=>$body) $values[$key][$channel]=$body;
 

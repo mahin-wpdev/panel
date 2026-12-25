@@ -35,6 +35,10 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $pid=(int)_post('plan_id'); $operationKey=strtolower(trim((string)_post('operation_key')));
             $result=ManagedVpnBilling::purchaseWithWallet($uid,$pid,$operationKey);
             $msg='VPN subscription is active. Subscription #'.$result['subscription_id'].' · Paid ৳'.number_format((float)$result['amount'],2).'. You can now create your MikroTik site.';
+        }elseif($act==='purchase' && $reseller){
+            $cid=(int)_post('customer_id'); $pid=(int)_post('plan_id'); $operationKey=strtolower(trim((string)_post('operation_key')));
+            $result=ManagedVpnBilling::purchaseWithResellerWallet($rid,$cid,$pid,$operationKey);
+            $msg='VPN subscription purchased for customer #'.$cid.'. Subscription #'.$result['subscription_id'].' · Reseller wallet debit ৳'.number_format((float)$result['amount'],2).'.';
         }elseif($act==='config-download' || $act==='config-copy'){
             if(!$admin && !$customer) throw new RuntimeException('Customer login required.');
             if($act==='config-copy' && (string)_post('format')!=='routeros') throw new RuntimeException('Only MikroTik RouterOS commands can be copied here.');
@@ -245,6 +249,14 @@ $ui->assign('_admin',$a?:[]);$ui->assign('_user',$customer);$ui->assign('_title'
 $ui->assign('mv_admin',$admin);$ui->assign('mv_reseller',$reseller);$ui->assign('mv_msg',$msg);$ui->assign('mv_err',$err);
 $ui->assign('mv_config_token',$configToken);$ui->assign('mv_config_site_id',$configSiteId);$ui->assign('mv_payments',$payments);$ui->assign('mv_subs',$subs);$ui->assign('mv_sites',$sites);$ui->assign('mv_site_requests',$siteRequests);$ui->assign('mv_plans',$plans);$ui->assign('mv_customers',$customers);$ui->assign('mv_customer_id',$uid);
 $ui->assign('mv_csrf',Csrf::generateAndStoreToken());
+$ui->assign('mv_operation_key',bin2hex(random_bytes(16)));
+if($reseller){
+    $q=$db->prepare("SELECT balance,reserved_balance FROM tbl_reseller_wallets WHERE reseller_id=? LIMIT 1");
+    $q->execute([$rid]); $wallet=$q->fetch(PDO::FETCH_ASSOC)?:['balance'=>0,'reserved_balance'=>0];
+    $ui->assign('mv_wallet_balance',(float)$wallet['balance']);
+    $ui->assign('mv_wallet_reserved',(float)$wallet['reserved_balance']);
+    $ui->assign('mv_wallet_available',max(0,(float)$wallet['balance']-(float)$wallet['reserved_balance']));
+}
 if($customer){
     $q=$db->prepare("SELECT s.*,p.name plan_name,p.site_limit FROM tbl_managed_vpn_subscriptions s JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id WHERE s.customer_id=? ORDER BY s.id DESC LIMIT 1");
     $q->execute([$uid]); $customerSub=$q->fetch(PDO::FETCH_ASSOC)?:null;
@@ -261,7 +273,6 @@ if($customer){
     $q->execute([$uid]); $customerPayments=$q->fetchAll(PDO::FETCH_ASSOC);
     $ui->assign('mv_customer_sub',$customerSub);
     $ui->assign('mv_customer_payments',$customerPayments);
-    $ui->assign('mv_operation_key',bin2hex(random_bytes(16)));
     $ui->display('customer/managed-vpn.tpl');
     exit;
 }

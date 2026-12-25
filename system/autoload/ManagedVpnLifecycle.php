@@ -92,6 +92,15 @@ final class ManagedVpnLifecycle
                             ], 'subscription_expired', [
                                 'subscription_id' => (int)$subscription['id']
                             ]);
+                            try {
+                                if (!class_exists('CustomerEventNotifications')) require_once __DIR__ . '/CustomerEventNotifications.php';
+                                CustomerEventNotifications::notify((int)$subscription['customer_id'],'customer_managed_vpn_expired',[
+                                    'expiry'=>(string)$subscription['expires_at'],
+                                    'package'=>'JM Broadband Managed VPN'
+                                ],'managed-vpn-expired:'.$subscription['id']);
+                            } catch (Throwable $notifyError) {
+                                error_log('[ManagedVpn expiry notification] '.$notifyError->getMessage());
+                            }
                         }
                     }
                 } catch (Throwable $error) {
