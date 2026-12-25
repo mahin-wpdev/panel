@@ -71,3 +71,5 @@
 .jm-vpn-copy-status{display:inline-block;margin-left:8px;color:#8ee2ae;font-size:11px}
 @media(max-width:760px){.jm-vpn-page{padding:4px 0 25px}.jm-vpn-hero{padding:21px 18px;border-radius:15px}.jm-vpn-hero h2{font-size:22px}.jm-vpn-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.jm-vpn-stat{padding:13px}.jm-vpn-stat strong{font-size:16px}.jm-vpn-section{padding:15px;border-radius:15px}.jm-vpn-subscription{grid-template-columns:repeat(2,minmax(0,1fr))}.jm-vpn-subscription form{grid-column:1/-1}.jm-vpn-site-form{grid-template-columns:1fr}.jm-vpn-command-box{align-items:flex-start;flex-direction:column}.jm-vpn-command-box form,.jm-vpn-command-box button{width:100%}.jm-vpn-section-head{align-items:flex-start}.jm-vpn-pill{white-space:normal}}
 @media(max-width:420px){.jm-vpn-sites{grid-template-columns:1fr}.jm-vpn-details{gap:9px}.jm-vpn-actions .jm-vpn-button{flex:1 1 100%}.jm-vpn-hero-mark{width:45px;height:45px;font-size:20px}}
+
+.jm-vpn-copy-status.error{color:#ff8585}.jm-vpn-copy-status.loading{color:#9cc9ff}.jm-vpn-copy-status.success{color:#8ee2ae}

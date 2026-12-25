@@ -211,13 +211,27 @@
     event.preventDefault();
     const status=form.querySelector('.jm-vpn-copy-status');
     const button=form.querySelector('button[type="submit"]');
+    const originalLabel=button ? button.innerHTML : '';
     try{
-      if(button) button.disabled=true;
+      if(status){status.textContent='Preparing commands…';status.classList.remove('error');status.classList.add('loading');}
+      if(button){button.disabled=true;button.setAttribute('aria-busy','true');button.innerHTML='<i class="fa fa-spinner fa-spin"></i> Preparing…';}
       const text=await postText(form);
-      await navigator.clipboard.writeText(text);
-      if(status) status.textContent='Copied successfully. Paste it into MikroTik Terminal.';
-    }catch(error){if(status) status.textContent=error.message; else alert(error.message);}
-    finally{if(button) button.disabled=false;}
+      if(!text.trim()) throw new Error('The server returned an empty command. Please generate a new command.');
+      if(navigator.clipboard && window.isSecureContext){
+        await navigator.clipboard.writeText(text);
+      }else{
+        const area=document.createElement('textarea');area.value=text;area.setAttribute('readonly','');area.style.position='fixed';area.style.opacity='0';document.body.appendChild(area);area.select();
+        const copied=document.execCommand('copy');area.remove();if(!copied) throw new Error('Clipboard access was blocked. Allow clipboard permission and try again.');
+      }
+      if(status){status.textContent='✓ Copied successfully. Paste the full command once into MikroTik Terminal.';status.classList.remove('loading','error');status.classList.add('success');}
+      if(button) button.innerHTML='<i class="fa fa-check"></i> Copied';
+    }catch(error){
+      if(status){status.textContent='Copy failed: '+error.message;status.classList.remove('loading','success');status.classList.add('error');}
+      else alert(error.message);
+      if(button) button.innerHTML='<i class="fa fa-exclamation-circle"></i> Try Again';
+    }finally{
+      if(button){button.disabled=false;button.removeAttribute('aria-busy');if(!status || !status.classList.contains('success')) button.innerHTML=originalLabel;}
+    }
   });
 })();
 {/literal}
