@@ -2,6 +2,8 @@
 require_once __DIR__.'/../autoload/ResellerSecurity.php';
 require_once __DIR__.'/../autoload/ManagedVpnNetwork.php';
 require_once __DIR__.'/../autoload/ManagedVpnCrypto.php';
+require_once __DIR__.'/../autoload/ManagedVpnBilling.php';
+require_once __DIR__.'/../autoload/ManagedVpnConfig.php';
 
 $a=Admin::_info();
 $admin=false; $reseller=false; $rid=0; $uid=0; $customer=null;
@@ -17,7 +19,7 @@ if($a){
 }else{r2(getUrl('login'));}
 
 $db=ORM::get_db();
-$msg=''; $err=''; $configToken='';
+$msg=''; $err=''; $configToken=''; $configSiteId=0;
 $act=(string)($routes[1]??'dashboard');
 $actorType=$admin?'admin':($reseller?'reseller':'customer');
 
@@ -29,15 +31,21 @@ $writeEvent=function(int $customerId,int $resellerId,string $type,string $detail
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token'))){http_response_code(400);$err='Invalid CSRF token.';}
     else try{
-        if($act==='config-download'){
+        if($act==='purchase' && $customer){
+            $pid=(int)_post('plan_id'); $operationKey=strtolower(trim((string)_post('operation_key')));
+            $result=ManagedVpnBilling::purchaseWithWallet($uid,$pid,$operationKey);
+            $msg='VPN subscription is active. Subscription #'.$result['subscription_id'].' · Paid ৳'.number_format((float)$result['amount'],2).'. You can now create your MikroTik site.';
+        }elseif($act==='config-download' || $act==='config-copy'){
             if(!$admin && !$customer) throw new RuntimeException('Customer login required.');
-            if(strtolower((string)parse_url(APP_URL,PHP_URL_SCHEME))!=='https' || (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS']==='off') && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO']??''))!=='https') throw new RuntimeException('VPN config download requires HTTPS.');
+            if($act==='config-copy' && (string)_post('format')!=='routeros') throw new RuntimeException('Only MikroTik RouterOS commands can be copied here.');
+            if(strtolower((string)parse_url(APP_URL,PHP_URL_SCHEME))!=='https' || (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS']==='off') && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO']??''))!=='https') throw new RuntimeException('VPN configuration access requires HTTPS.');
             $raw=trim((string)_post('token'));
             if(!preg_match('/^[A-Za-z0-9_-]{40,60}$/',$raw)) throw new RuntimeException('Invalid or expired download token.');
             $db->beginTransaction();
             $q=$db->prepare("SELECT t.*,t.expires_at token_expires_at,s.name,s.vpn_address,s.lan_cidr,s.peer_public_key,s.private_key_ciphertext,s.private_key_nonce,s.status site_status,s.provisioning_state,sub.status subscription_status,sub.expires_at subscription_expires_at FROM tbl_managed_vpn_config_tokens t JOIN tbl_managed_vpn_sites s ON s.id=t.site_id JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE t.token_hash=? AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1 FOR UPDATE");
             $q->execute([hash('sha256',$raw)]); $row=$q->fetch(PDO::FETCH_ASSOC);
             if(!$row || $row['used_at']!==null || strtotime($row['token_expires_at'])<=time()) throw new RuntimeException('Download token expired or already used.');
+            if($act==='config-copy' && ($row['format']??'')!=='routeros') throw new RuntimeException('This token was not issued for MikroTik RouterOS commands.');
             if(!$admin && (int)$row['customer_id']!==$uid) throw new RuntimeException('This VPN configuration belongs to another customer.');
             if($row['site_status']!=='active' || $row['provisioning_state']!=='provisioned' || $row['subscription_status']!=='active' || strtotime($row['subscription_expires_at'])<=time()) throw new RuntimeException('VPN site or subscription is not active.');
             $u=$db->prepare('UPDATE tbl_managed_vpn_config_tokens SET used_at=NOW(),used_ip=? WHERE id=? AND used_at IS NULL AND expires_at>NOW()');
@@ -50,22 +58,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $pub=[$serverPublicKey];
             $siteId=(int)$row['site_id'];
             if(($row['format']??'wireguard')==='routeros'){
-                $iface='jm-vpn-site-'.$siteId; $port=51821+$siteId;
-                if($port>65535) { sodium_memzero($private); throw new RuntimeException('RouterOS listen port allocation is out of range.'); }
-                $lan=(string)$row['lan_cidr']; $vpn=$row['vpn_address'].'/32'; $serverPub=$pub[0];
-                $config=":local ifaceName \"".$iface."\";\n".
-                    ":local ifaceId [/interface wireguard find where name=\$ifaceName];\n".
-                    ":if ([:len \$ifaceId] = 0) do={ /interface wireguard add name=\$ifaceName listen-port=".$port." private-key=\"".$private."\" } else={ /interface wireguard set \$ifaceId listen-port=".$port." private-key=\"".$private."\" };\n".
-                    ":local addrId [/ip address find where interface=\$ifaceName and address=\"".$vpn."\"];\n".
-                    ":if ([:len \$addrId] = 0) do={ /ip address add address=\"".$vpn."\" interface=\$ifaceName };\n".
-                    ":local peerId [/interface wireguard peers find where interface=\$ifaceName and public-key=\"".$serverPub."\"];\n".
-                    ":if ([:len \$peerId] = 0) do={ /interface wireguard peers add interface=\$ifaceName public-key=\"".$serverPub."\" endpoint-address=160.236.59.73 endpoint-port=51821 allowed-address=10.201.10.1/32 persistent-keepalive=25s } else={ /interface wireguard peers set \$peerId endpoint-address=160.236.59.73 endpoint-port=51821 allowed-address=10.201.10.1/32 persistent-keepalive=25s };\n".
-                    ":local routeId [/ip route find where dst-address=\"10.201.10.1/32\" and gateway=\$ifaceName];\n".
-                    ":if ([:len \$routeId] = 0) do={ /ip route add dst-address=10.201.10.1/32 gateway=\$ifaceName };\n".
-                    ":local fwIn [/ip firewall filter find where comment=\"JM Managed VPN site ".$siteId." inbound\"];\n".
-                    ":if ([:len \$fwIn] = 0) do={ /ip firewall filter add chain=forward action=accept in-interface=\$ifaceName src-address=10.201.10.1 dst-address=\"".$lan."\" place-before=0 comment=\"JM Managed VPN site ".$siteId." inbound\" } else={ /ip firewall filter set \$fwIn src-address=10.201.10.1 dst-address=\"".$lan."\" };\n".
-                    ":local fwOut [/ip firewall filter find where comment=\"JM Managed VPN site ".$siteId." outbound\"];\n".
-                    ":if ([:len \$fwOut] = 0) do={ /ip firewall filter add chain=forward action=accept out-interface=\$ifaceName src-address=\"".$lan."\" dst-address=10.201.10.1 place-before=0 comment=\"JM Managed VPN site ".$siteId." outbound\" } else={ /ip firewall filter set \$fwOut src-address=\"".$lan."\" dst-address=10.201.10.1 };\n";
+                $config=ManagedVpnConfig::routerOsCommands([
+                    'site_id'=>$siteId,
+                    'vpn_address'=>(string)$row['vpn_address'],
+                    'lan_cidr'=>(string)$row['lan_cidr']
+                ],$private,$pub[0]);
             }else{
                 $config="[Interface]\nPrivateKey = ".$private."\nAddress = ".$row['vpn_address']."/32\nDNS = 1.1.1.1, 8.8.8.8\n\n[Peer]\nPublicKey = ".$pub[0]."\nEndpoint = 160.236.59.73:51821\nAllowedIPs = 10.201.10.1/32\nPersistentKeepalive = 25\n";
             }
@@ -73,11 +70,38 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if(!headers_sent()){
                 header('Content-Type: text/plain; charset=utf-8');
                 $extension=(($row['format']??'wireguard')==='routeros')?'rsc':'conf';
-                header('Content-Disposition: attachment; filename="jm-vpn-site-'.$siteId.'.'.$extension.'"');
+                if($act==='config-download') header('Content-Disposition: attachment; filename="jm-vpn-site-'.$siteId.'.'.$extension.'"');
                 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
                 header('Pragma: no-cache'); header('X-Content-Type-Options: nosniff');
             }
             echo $config; sodium_memzero($config); exit;
+        }elseif($act==='key-reveal' && ($admin || $customer)){
+            try {
+                if(strtolower((string)parse_url(APP_URL,PHP_URL_SCHEME))!=='https' || (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS']==='off') && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO']??''))!=='https') throw new RuntimeException('Private key access requires HTTPS.');
+                $siteId=(int)_post('site_id');
+                $sql="SELECT s.*,sub.status subscription_status,sub.expires_at subscription_expires_at,sub.billing_status FROM tbl_managed_vpn_sites s JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE s.id=? AND s.status='active' AND s.provisioning_state='provisioned' AND sub.status='active' AND sub.expires_at>NOW() AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1";
+                $q=$db->prepare($sql); $q->execute([$siteId]); $site=$q->fetch(PDO::FETCH_ASSOC);
+                if(!$site || (!$admin && (int)$site['customer_id']!==$uid)) throw new RuntimeException('Active VPN credentials are not available for this account.');
+                $private=ManagedVpnCrypto::decrypt($site['private_key_ciphertext'],$site['private_key_nonce']);
+                $writeEvent((int)$site['customer_id'],(int)$site['reseller_id'],'private_key_viewed','Private key revealed by account owner/admin for site #'.$siteId);
+                header('Content-Type: application/json; charset=utf-8');
+                header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+                header('Pragma: no-cache'); header('X-Content-Type-Options: nosniff');
+                echo json_encode(['ok'=>true,'private_key'=>$private],JSON_UNESCAPED_SLASHES);
+                sodium_memzero($private); exit;
+            } catch(Throwable $keyError) {
+                http_response_code(400); header('Content-Type: application/json; charset=utf-8');
+                header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+                echo json_encode(['ok'=>false,'error'=>$keyError->getMessage()],JSON_UNESCAPED_SLASHES); exit;
+            }
+        }elseif($act==='cleanup-copy' && ($admin || $customer)){
+            $siteId=(int)_post('site_id');
+            $q=$db->prepare("SELECT id,customer_id,status,provisioning_state FROM tbl_managed_vpn_sites WHERE id=? LIMIT 1");
+            $q->execute([$siteId]); $site=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$site || (!$admin && (int)$site['customer_id']!==$uid) || !in_array($site['provisioning_state'],['revoked','failed'],true)) throw new RuntimeException('Cleanup commands are available only for your expired or revoked VPN site.');
+            $commands=ManagedVpnConfig::cleanupCommands($siteId);
+            header('Content-Type: text/plain; charset=utf-8'); header('Cache-Control: no-store');
+            echo $commands; exit;
         }elseif($act==='site-provision'&&$admin){
             $requestId=(int)_post('request_id');
             $q=$db->prepare("SELECT r.id,r.customer_id FROM tbl_managed_vpn_site_requests r JOIN tbl_managed_vpn_subscriptions sub ON sub.customer_id=r.customer_id AND sub.status='active' AND sub.expires_at>NOW() WHERE r.id=? AND r.status='approved' AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) ORDER BY sub.id DESC LIMIT 1");
@@ -99,8 +123,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $db->prepare('UPDATE tbl_managed_vpn_config_tokens SET used_at=NOW() WHERE site_id=? AND used_at IS NULL')->execute([$siteId]);
             $q=$db->prepare('INSERT INTO tbl_managed_vpn_config_tokens(site_id,customer_id,token_hash,format,expires_at,created_ip) VALUES(?,?,?,?,DATE_ADD(NOW(),INTERVAL 5 MINUTE),?)');
             $q->execute([$siteId,(int)$site['customer_id'],hash('sha256',$raw),$format,$_SERVER['REMOTE_ADDR']??null]);
-            $db->commit(); $configToken=$raw;
-            $msg='One-time download token created. It expires in 5 minutes and is invalidated after download.';
+            $db->commit(); $configToken=$raw; $configSiteId=$siteId;
+            $msg='One-time MikroTik command token created. It expires in 5 minutes and is invalidated after use.';
         }elseif($act==='plan-save'&&$admin){
             $n=trim((string)_post('name')); $p=filter_var(_post('price'),FILTER_VALIDATE_FLOAT);
             $d=filter_var(_post('days'),FILTER_VALIDATE_INT); $sl=filter_var(_post('sites'),FILTER_VALIDATE_INT); $dl=filter_var(_post('devices'),FILTER_VALIDATE_INT);
@@ -144,14 +168,33 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $lock=(int)$db->query("SELECT GET_LOCK('jm_managed_vpn_lan_cidr',5)")->fetchColumn();
             if($lock!==1)throw new RuntimeException('Network validation is busy; please retry.');
             try{
-                $q=$db->query("SELECT lan_cidr FROM tbl_managed_vpn_sites UNION SELECT lan_cidr FROM tbl_managed_vpn_site_requests WHERE status IN ('pending','approved')");
+                $q=$db->query("SELECT lan_cidr FROM tbl_managed_vpn_sites WHERE status NOT IN ('revoked','expired','failed') AND provisioning_state NOT IN ('failed','revoked') UNION SELECT r.lan_cidr FROM tbl_managed_vpn_site_requests r WHERE r.status IN ('pending','approved') AND NOT EXISTS (SELECT 1 FROM tbl_managed_vpn_sites s WHERE s.customer_id=r.customer_id AND s.lan_cidr=r.lan_cidr)");
                 $existing=array_column($q->fetchAll(PDO::FETCH_ASSOC),'lan_cidr');
                 $valid=ManagedVpnNetwork::validateCustomerLan($cidr,$existing);
-                $q=$db->prepare("INSERT INTO tbl_managed_vpn_site_requests(customer_id,reseller_id,site_name,lan_cidr,status,requested_by_type,requested_by_id) VALUES(?,?,?,?,'pending',?,?)");
+                $subCheck=$db->prepare("SELECT s.id,s.amount,s.billing_status,p.site_limit FROM tbl_managed_vpn_subscriptions s JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id WHERE s.customer_id=? AND s.status='active' AND s.expires_at>NOW() ORDER BY s.id DESC LIMIT 1");
+                $subCheck->execute([$cid]); $eligibleSub=$subCheck->fetch(PDO::FETCH_ASSOC);
+                if(!$eligibleSub || ((float)$eligibleSub['amount']>0 && !in_array($eligibleSub['billing_status'],['paid','settled'],true)) || ((float)$eligibleSub['amount']===0.0 && $eligibleSub['billing_status']!=='not_required')) throw new RuntimeException('An active, paid VPN subscription is required before creating a router site.');
+                $countSites=$db->prepare("SELECT COUNT(*) FROM tbl_managed_vpn_sites WHERE subscription_id=? AND status NOT IN ('revoked','expired','failed') AND provisioning_state NOT IN ('failed','revoked')");
+                $countSites->execute([(int)$eligibleSub['id']]); $siteCount=(int)$countSites->fetchColumn();
+                $countRequests=$db->prepare("SELECT COUNT(*) FROM tbl_managed_vpn_site_requests r WHERE r.customer_id=? AND r.status IN ('pending','approved') AND NOT EXISTS (SELECT 1 FROM tbl_managed_vpn_sites s WHERE s.customer_id=r.customer_id AND s.lan_cidr=r.lan_cidr)");
+                $countRequests->execute([$cid]); $requestCount=(int)$countRequests->fetchColumn();
+                if($siteCount+$requestCount >= (int)$eligibleSub['site_limit']) throw new RuntimeException('Your VPN plan has reached its router site limit.');
+                $autoApprove=($customer && !$admin && !$reseller && $cid===$uid);
+                if($autoApprove){
+                    $q=$db->prepare("INSERT INTO tbl_managed_vpn_site_requests(customer_id,reseller_id,site_name,lan_cidr,status,requested_by_type,requested_by_id,reviewed_by_type,reviewed_by_id,reviewed_at) VALUES(?,?,?,?,'approved',?,?,'system',0,NOW())");
+                }else{
+                    $q=$db->prepare("INSERT INTO tbl_managed_vpn_site_requests(customer_id,reseller_id,site_name,lan_cidr,status,requested_by_type,requested_by_id) VALUES(?,?,?,?,'pending',?,?)");
+                }
                 $q->execute([$cid,$owner,$name,$valid['cidr'],$actorType,$uid]);
                 $requestId=(int)$db->lastInsertId();
+                if($autoApprove){
+                    $job=$db->prepare("INSERT INTO tbl_managed_vpn_provision_jobs(request_id,status,created_by) VALUES(?,'pending',0) ON DUPLICATE KEY UPDATE status=IF(status='failed','pending',status),updated_at=NOW()");
+                    $job->execute([$requestId]);
+                    $msg='Site accepted. VPN provisioning has been queued automatically.';
+                }else{
+                    $msg='Site request submitted. Admin approval is required before provisioning.';
+                }
                 $writeEvent($cid,$owner,'site_request_created','Request #'.$requestId.' · '.$name.' · '.$valid['cidr']);
-                $msg='Site request submitted. Admin approval is required; no route, peer or charge has been created.';
             }finally{$db->query("SELECT RELEASE_LOCK('jm_managed_vpn_lan_cidr')");}
         }elseif($act==='site-review'&&$admin){
             $id=(int)_post('request_id'); $decision=(string)_post('decision'); $note=trim((string)_post('review_note'));
@@ -188,13 +231,38 @@ if($reseller){
 }
 $sql='SELECT s.*,p.name plan_name,c.username customer_username FROM tbl_managed_vpn_subscriptions s JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id JOIN tbl_customers c ON c.id=s.customer_id'.($subWhere?' WHERE '.implode(' AND ',$subWhere):'').' ORDER BY s.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($subArgs);$subs=$q->fetchAll(PDO::FETCH_ASSOC);
-$sql='SELECT s.id,s.customer_id,s.reseller_id,s.subscription_id,s.name,s.lan_cidr,s.virtual_cidr,s.vpn_address,s.wg_interface,s.status,s.provisioning_state,s.last_handshake,s.created_at,c.username customer_username FROM tbl_managed_vpn_sites s JOIN tbl_customers c ON c.id=s.customer_id'.($siteWhere?' WHERE '.implode(' AND ',$siteWhere):'').' ORDER BY s.id DESC LIMIT 200';
+$sql="SELECT s.id,s.customer_id,s.reseller_id,s.subscription_id,s.name,s.lan_cidr,s.virtual_cidr,s.vpn_address,s.wg_interface,s.peer_public_key,s.status,s.provisioning_state,s.last_handshake,CASE WHEN s.last_handshake>=DATE_SUB(NOW(),INTERVAL 10 MINUTE) THEN 'online' ELSE 'offline' END tunnel_status,s.created_at,c.username customer_username FROM tbl_managed_vpn_sites s JOIN tbl_customers c ON c.id=s.customer_id".($siteWhere?' WHERE '.implode(' AND ',$siteWhere):'').' ORDER BY s.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($siteArgs);$sites=$q->fetchAll(PDO::FETCH_ASSOC);
 $sql="SELECT r.*,c.username customer_username,(SELECT j.status FROM tbl_managed_vpn_provision_jobs j WHERE j.request_id=r.id LIMIT 1) provision_job_status,(SELECT s.provisioning_state FROM tbl_managed_vpn_sites s WHERE s.customer_id=r.customer_id AND s.lan_cidr=r.lan_cidr ORDER BY s.id DESC LIMIT 1) provision_state FROM tbl_managed_vpn_site_requests r JOIN tbl_customers c ON c.id=r.customer_id".($reqWhere?' WHERE '.implode(' AND ',$reqWhere):'').' ORDER BY r.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($reqArgs);$siteRequests=$q->fetchAll(PDO::FETCH_ASSOC);
+$paymentWhere=[];$paymentArgs=[];
+if($reseller){$paymentWhere[]='p.reseller_id=?';$paymentArgs[]=$rid;}
+$sql="SELECT p.*,c.username customer_username,pl.name plan_name FROM tbl_managed_vpn_payments p JOIN tbl_customers c ON c.id=p.customer_id JOIN tbl_managed_vpn_plans pl ON pl.id=p.plan_id".($paymentWhere?' WHERE '.implode(' AND ',$paymentWhere):'').' ORDER BY p.id DESC LIMIT 100';
+$q=$db->prepare($sql);$q->execute($paymentArgs);$payments=$q->fetchAll(PDO::FETCH_ASSOC);
 $plans=ORM::for_table('tbl_managed_vpn_plans')->where('enabled',1)->order_by_asc('price')->find_array();
 $customers=$admin?ORM::for_table('tbl_customers')->order_by_asc('username')->limit(500)->find_array():($reseller?ORM::for_table('tbl_customers')->where('reseller_id',$rid)->order_by_asc('username')->limit(500)->find_array():[]);
 $ui->assign('_admin',$a?:[]);$ui->assign('_user',$customer);$ui->assign('_title','Managed Remote Access VPN');$ui->assign('_system_menu','managed-vpn');
 $ui->assign('mv_admin',$admin);$ui->assign('mv_reseller',$reseller);$ui->assign('mv_msg',$msg);$ui->assign('mv_err',$err);
-$ui->assign('mv_config_token',$configToken);$ui->assign('mv_subs',$subs);$ui->assign('mv_sites',$sites);$ui->assign('mv_site_requests',$siteRequests);$ui->assign('mv_plans',$plans);$ui->assign('mv_customers',$customers);$ui->assign('mv_customer_id',$uid);
-$ui->assign('mv_csrf',Csrf::generateAndStoreToken());$ui->display('admin/vpn/managed.tpl');
+$ui->assign('mv_config_token',$configToken);$ui->assign('mv_config_site_id',$configSiteId);$ui->assign('mv_payments',$payments);$ui->assign('mv_subs',$subs);$ui->assign('mv_sites',$sites);$ui->assign('mv_site_requests',$siteRequests);$ui->assign('mv_plans',$plans);$ui->assign('mv_customers',$customers);$ui->assign('mv_customer_id',$uid);
+$ui->assign('mv_csrf',Csrf::generateAndStoreToken());
+if($customer){
+    $q=$db->prepare("SELECT s.*,p.name plan_name,p.site_limit FROM tbl_managed_vpn_subscriptions s JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id WHERE s.customer_id=? ORDER BY s.id DESC LIMIT 1");
+    $q->execute([$uid]); $customerSub=$q->fetch(PDO::FETCH_ASSOC)?:null;
+    $canCreateSite=false;
+    if($customerSub && $customerSub['status']==='active' && strtotime($customerSub['expires_at'])>time()){
+        $countSites=$db->prepare("SELECT COUNT(*) FROM tbl_managed_vpn_sites WHERE subscription_id=? AND status NOT IN ('revoked','expired','failed') AND provisioning_state NOT IN ('failed','revoked')");
+        $countSites->execute([(int)$customerSub['id']]); $siteCount=(int)$countSites->fetchColumn();
+        $countRequests=$db->prepare("SELECT COUNT(*) FROM tbl_managed_vpn_site_requests r WHERE r.customer_id=? AND r.status IN ('pending','approved') AND NOT EXISTS (SELECT 1 FROM tbl_managed_vpn_sites s WHERE s.customer_id=r.customer_id AND s.lan_cidr=r.lan_cidr)");
+        $countRequests->execute([$uid]); $requestCount=(int)$countRequests->fetchColumn();
+        $canCreateSite=($siteCount+$requestCount)<(int)$customerSub['site_limit'];
+    }
+    $ui->assign('mv_can_create_site',$canCreateSite);
+    $q=$db->prepare("SELECT id,plan_id,subscription_id,amount,payment_method,status,created_at FROM tbl_managed_vpn_payments WHERE customer_id=? ORDER BY id DESC LIMIT 20");
+    $q->execute([$uid]); $customerPayments=$q->fetchAll(PDO::FETCH_ASSOC);
+    $ui->assign('mv_customer_sub',$customerSub);
+    $ui->assign('mv_customer_payments',$customerPayments);
+    $ui->assign('mv_operation_key',bin2hex(random_bytes(16)));
+    $ui->display('customer/managed-vpn.tpl');
+    exit;
+}
+$ui->display('admin/vpn/managed.tpl');

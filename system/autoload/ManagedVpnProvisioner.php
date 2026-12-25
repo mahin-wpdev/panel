@@ -31,7 +31,7 @@ final class ManagedVpnProvisioner
             $q = $db->prepare("SELECT r.*,s.id subscription_id,s.status subscription_status,s.billing_status,s.amount,s.expires_at,p.site_limit,p.device_limit,p.validity_days
                 FROM tbl_managed_vpn_site_requests r
                 JOIN tbl_managed_vpn_subscriptions s ON s.customer_id=r.customer_id AND s.status='active'
-                JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id AND p.enabled=1
+                JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id
                 WHERE r.id=? AND r.status='approved' AND s.expires_at>NOW()
                 ORDER BY s.id DESC LIMIT 1 FOR UPDATE");
             $q->execute([$requestId]);
@@ -43,8 +43,8 @@ final class ManagedVpnProvisioner
             if ((float)$row['amount'] === 0.0 && $row['billing_status'] !== 'not_required') {
                 throw new RuntimeException('Free pilot billing state is not marked not_required.');
             }
-            $q = $db->prepare("SELECT id FROM tbl_managed_vpn_sites WHERE customer_id=? AND status NOT IN ('revoked','expired','failed') AND provisioning_state NOT IN ('failed','revoked') LIMIT 1");
-            $q->execute([(int)$row['customer_id']]);
+            $q = $db->prepare("SELECT id FROM tbl_managed_vpn_sites WHERE customer_id=? AND subscription_id=? AND lan_cidr=? AND status NOT IN ('revoked','expired','failed') AND provisioning_state NOT IN ('failed','revoked') LIMIT 1");
+            $q->execute([(int)$row['customer_id'],(int)$row['subscription_id'],(string)$row['lan_cidr']]);
             if ($existingSite = $q->fetchColumn()) {
                 $db->commit();
                 return ['site_id'=>(int)$existingSite,'existing'=>true,'state'=>'already_exists'];

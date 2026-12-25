@@ -15,3 +15,4 @@
 2026101404|database/migrations/2026101404_recharge_provisioning_outbox.sql
 20261220|database/migrations/20261220_reseller_due_limit.sql
 20261221|database/migrations/20261221_reseller_notifications.sql
+20261226|database/migrations/20261226_managed_vpn_wallet_billing.sql
