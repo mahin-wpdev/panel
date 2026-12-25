@@ -83,12 +83,8 @@
             </div>
             {if $s.status eq 'active' && $s.provisioning_state eq 'provisioned'}
               <div class="jm-vpn-credentials">
-                <div><span>WireGuard Public Key</span><code>{$s.peer_public_key|escape}</code></div>
-                <div class="jm-vpn-key-row"><span>Private Key</span><code id="mv-private-{$s.id}">••••••••••••••••••••••••••••••••••••••••••••</code></div>
-                <div class="jm-vpn-actions">
-                  <button type="button" class="jm-vpn-button secondary js-mv-key" data-site="{$s.id}" data-mode="show"><i class="fa fa-eye"></i> Show Private Key</button>
-                  <button type="button" class="jm-vpn-button secondary js-mv-copy-key" data-site="{$s.id}"><i class="fa fa-copy"></i> Copy Private Key</button>
-                </div>
+                <div><span>Router WireGuard Public Key</span><code>{$s.peer_public_key|escape}</code></div>
+                <p class="jm-vpn-note">Private key is generated and stored only on your MikroTik router. The Panel never displays or transmits it.</p>
               </div>
               <div class="jm-vpn-command-box">
                 <div><strong>MikroTik Setup Commands</strong><p>RouterOS 7 required · No .rsc download needed</p></div>

@@ -104,6 +104,60 @@ final class ManagedVpnProvisioner
         }
     }
 
+    /**
+     * Activate RouterOS-generated public keys submitted through the one-time API.
+     * Runs only in the root worker and touches wg-mgmt only.
+     */
+    public static function activatePendingRouterKeys(PDO $db): array
+    {
+        if (PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            throw new RuntimeException('Router key activation must run from the root CLI worker.');
+        }
+        $q = $db->query("SELECT id,customer_id,reseller_id,vpn_address,lan_cidr,peer_public_key,pending_public_key FROM tbl_managed_vpn_sites WHERE wg_interface='wg-mgmt' AND status='active' AND provisioning_state='provisioned' AND pending_public_key IS NOT NULL ORDER BY id ASC LIMIT 20");
+        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+        $activated = 0; $failed = 0;
+        foreach ($rows as $site) {
+            $siteId = (int)$site['id'];
+            $oldKey = (string)$site['peer_public_key'];
+            $newKey = trim((string)$site['pending_public_key']);
+            $vpn = (string)$site['vpn_address'] . '/32';
+            $lan = (string)$site['lan_cidr'];
+            if (!preg_match('/^[A-Za-z0-9+\\/]{43}=$/D', $newKey)) { $failed++; continue; }
+            $remove = self::run([self::WG,'set',self::IFACE,'peer',$oldKey,'remove'],15);
+            if ($remove['code'] !== 0 && stripos($remove['err'], 'not found') === false) { $failed++; continue; }
+            $add = self::run([self::WG,'set',self::IFACE,'peer',$newKey,'allowed-ips',$vpn.','.$lan],15);
+            if ($add['code'] !== 0) {
+                self::run([self::WG,'set',self::IFACE,'peer',$oldKey,'allowed-ips',$vpn.','.$lan],15);
+                self::run([self::WG_QUICK,'save',self::IFACE],20);
+                $failed++; continue;
+            }
+            $save = self::run([self::WG_QUICK,'save',self::IFACE],20);
+            if ($save['code'] !== 0) {
+                self::run([self::WG,'set',self::IFACE,'peer',$newKey,'remove'],15);
+                self::run([self::WG,'set',self::IFACE,'peer',$oldKey,'allowed-ips',$vpn.','.$lan],15);
+                self::run([self::WG_QUICK,'save',self::IFACE],20);
+                $failed++; continue;
+            }
+            try {
+                $db->beginTransaction();
+                $u = $db->prepare("UPDATE tbl_managed_vpn_sites SET peer_public_key=?,pending_public_key=NULL,updated_at=NOW() WHERE id=? AND pending_public_key=? AND status='active' AND provisioning_state='provisioned'");
+                $u->execute([$newKey,$siteId,$newKey]);
+                if ($u->rowCount() !== 1) throw new RuntimeException('Pending router key changed before activation commit.');
+                self::event($db,$siteId,(int)$site['customer_id'],(int)$site['reseller_id'],'router_peer_activated','MikroTik-generated public key activated on wg-mgmt.');
+                $db->commit();
+                $activated++;
+            } catch (Throwable $e) {
+                if ($db->inTransaction()) $db->rollBack();
+                self::run([self::WG,'set',self::IFACE,'peer',$newKey,'remove'],15);
+                self::run([self::WG,'set',self::IFACE,'peer',$oldKey,'allowed-ips',$vpn.','.$lan],15);
+                self::run([self::WG_QUICK,'save',self::IFACE],20);
+                $failed++;
+                error_log('Managed VPN router peer activation failed for site '.$siteId.': '.self::safeError($e->getMessage()));
+            }
+        }
+        return ['pending'=>count($rows),'activated'=>$activated,'failed'=>$failed];
+    }
+
     private static function ensureSiteSnat(string $lanCidr,int $siteId): void
     {
         $config='/etc/nftables.conf';

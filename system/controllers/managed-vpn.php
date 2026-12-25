@@ -40,23 +40,26 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $result=ManagedVpnBilling::purchaseWithResellerWallet($rid,$cid,$pid,$operationKey);
             $msg='VPN subscription purchased for customer #'.$cid.'. Subscription #'.$result['subscription_id'].' · Reseller wallet debit ৳'.number_format((float)$result['amount'],2).'.';
         }elseif($act==='config-download' || $act==='config-copy'){
-            if(!$admin && !$customer) throw new RuntimeException('Customer login required.');
+            if(!$admin && !$customer && !$reseller) throw new RuntimeException('Customer or reseller login required.');
             if($act==='config-copy' && (string)_post('format')!=='routeros') throw new RuntimeException('Only MikroTik RouterOS commands can be copied here.');
             if(strtolower((string)parse_url(APP_URL,PHP_URL_SCHEME))!=='https' || (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS']==='off') && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO']??''))!=='https') throw new RuntimeException('VPN configuration access requires HTTPS.');
             $raw=trim((string)_post('token'));
             if(!preg_match('/^[A-Za-z0-9_-]{40,60}$/',$raw)) throw new RuntimeException('Invalid or expired download token.');
             $db->beginTransaction();
-            $q=$db->prepare("SELECT t.*,t.expires_at token_expires_at,s.name,s.vpn_address,s.lan_cidr,s.peer_public_key,s.private_key_ciphertext,s.private_key_nonce,s.status site_status,s.provisioning_state,sub.status subscription_status,sub.expires_at subscription_expires_at FROM tbl_managed_vpn_config_tokens t JOIN tbl_managed_vpn_sites s ON s.id=t.site_id JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE t.token_hash=? AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1 FOR UPDATE");
+            $q=$db->prepare("SELECT t.*,t.expires_at token_expires_at,s.name,s.vpn_address,s.lan_cidr,s.reseller_id,s.peer_public_key,s.private_key_ciphertext,s.private_key_nonce,s.status site_status,s.provisioning_state,sub.status subscription_status,sub.expires_at subscription_expires_at FROM tbl_managed_vpn_config_tokens t JOIN tbl_managed_vpn_sites s ON s.id=t.site_id JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE t.token_hash=? AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1 FOR UPDATE");
             $q->execute([hash('sha256',$raw)]); $row=$q->fetch(PDO::FETCH_ASSOC);
             if(!$row || $row['used_at']!==null || strtotime($row['token_expires_at'])<=time()) throw new RuntimeException('Download token expired or already used.');
             if($act==='config-copy' && ($row['format']??'')!=='routeros') throw new RuntimeException('This token was not issued for MikroTik RouterOS commands.');
-            if(!$admin && (int)$row['customer_id']!==$uid) throw new RuntimeException('This VPN configuration belongs to another customer.');
+            if($customer && (int)$row['customer_id']!==$uid) throw new RuntimeException('This VPN configuration belongs to another customer.');
+            if($reseller && (int)$row['reseller_id']!==$rid) throw new RuntimeException('This VPN configuration belongs to another reseller.');
             if($row['site_status']!=='active' || $row['provisioning_state']!=='provisioned' || $row['subscription_status']!=='active' || strtotime($row['subscription_expires_at'])<=time()) throw new RuntimeException('VPN site or subscription is not active.');
-            $u=$db->prepare('UPDATE tbl_managed_vpn_config_tokens SET used_at=NOW(),used_ip=? WHERE id=? AND used_at IS NULL AND expires_at>NOW()');
-            $u->execute([$_SERVER['REMOTE_ADDR']??null,(int)$row['id']]);
-            if($u->rowCount()!==1) throw new RuntimeException('Download token was already used.');
+            if(($row['format']??'wireguard')!=='routeros'){
+                $u=$db->prepare('UPDATE tbl_managed_vpn_config_tokens SET used_at=NOW(),used_ip=? WHERE id=? AND used_at IS NULL AND expires_at>NOW()');
+                $u->execute([$_SERVER['REMOTE_ADDR']??null,(int)$row['id']]);
+                if($u->rowCount()!==1) throw new RuntimeException('Download token was already used.');
+            }
             $db->commit();
-            $private=ManagedVpnCrypto::decrypt($row['private_key_ciphertext'],$row['private_key_nonce']);
+            $private=(($row['format']??'wireguard')==='routeros')?'':ManagedVpnCrypto::decrypt($row['private_key_ciphertext'],$row['private_key_nonce']);
             $serverPublicKey=trim((string)@file_get_contents('/var/lib/jm-managed-vpn/wg-mgmt.pub'));
             if(!preg_match('/^[A-Za-z0-9+\/]{43}=$/',$serverPublicKey)) { sodium_memzero($private); throw new RuntimeException('VPN server public key is unavailable.'); }
             $pub=[$serverPublicKey];
@@ -66,7 +69,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     'site_id'=>$siteId,
                     'vpn_address'=>(string)$row['vpn_address'],
                     'lan_cidr'=>(string)$row['lan_cidr']
-                ],$private,$pub[0]);
+                ],$pub[0],$raw,APP_URL.'/?_route=managed-vpn-register');
             }else{
                 $config="[Interface]\nPrivateKey = ".$private."\nAddress = ".$row['vpn_address']."/32\nDNS = 1.1.1.1, 8.8.8.8\n\n[Peer]\nPublicKey = ".$pub[0]."\nEndpoint = 160.236.59.73:51821\nAllowedIPs = 10.201.10.1/32\nPersistentKeepalive = 25\n";
             }
@@ -115,11 +118,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $q->execute([$requestId,$uid]);
             $writeEvent((int)$approved['customer_id'],0,'provision_job_queued','Site request #'.$requestId.' queued for root VPN provision worker.');
             $msg='Provisioning job queued. The secure worker will process it shortly; no private key is shown here.';
-        }elseif($act==='config-issue'&&($admin||$customer)){
+        }elseif($act==='config-issue'&&($admin||$customer||$reseller)){
             $siteId=(int)_post('site_id');
-            $q=$db->prepare("SELECT s.id,s.customer_id FROM tbl_managed_vpn_sites s JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE s.id=? AND s.status='active' AND s.provisioning_state='provisioned' AND sub.status='active' AND sub.expires_at>NOW() AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1");
+            $q=$db->prepare("SELECT s.id,s.customer_id,s.reseller_id FROM tbl_managed_vpn_sites s JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE s.id=? AND s.status='active' AND s.provisioning_state='provisioned' AND sub.status='active' AND sub.expires_at>NOW() AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1");
             $q->execute([$siteId]); $site=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$site || (!$admin && (int)$site['customer_id']!==$uid)) throw new RuntimeException('Active VPN site not found for this account.');
+            if(!$site || ($customer && (int)$site['customer_id']!==$uid) || ($reseller && (int)$site['reseller_id']!==$rid)) throw new RuntimeException('Active VPN site not found for this account.');
             $format=(string)_post('format');
             if(!in_array($format,['wireguard','routeros'],true)) throw new InvalidArgumentException('Select a supported config format.');
             $raw=rtrim(strtr(base64_encode(random_bytes(32)),'+/','-_'),'=');

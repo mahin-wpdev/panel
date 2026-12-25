@@ -38,6 +38,16 @@ try {
             $stats['failed']++;
         }
     }
+    try {
+        $routerKeys = ManagedVpnProvisioner::activatePendingRouterKeys($db);
+        echo 'Router key activation: '.json_encode($routerKeys,JSON_UNESCAPED_SLASHES).PHP_EOL;
+        if (!empty($routerKeys['failed'])) $stats['failed'] += (int)$routerKeys['failed'];
+    } catch (Throwable $activationError) {
+        $safe = substr(preg_replace('/[^A-Za-z0-9 ._:\\/-]/','',$activationError->getMessage()) ?? 'router key activation failed',0,255);
+        error_log('Managed VPN router key activation failed: '.$safe);
+        echo 'Router key activation error: '.$safe.PHP_EOL;
+        $stats['failed']++;
+    }
 } finally {
     flock($lock,LOCK_UN);
     fclose($lock);
