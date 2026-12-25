@@ -20,7 +20,6 @@ final class ManagedVpnConfig
             ':local ifaceName "'.$iface.'";',
             ':local ifaceId [/interface wireguard find where name=$ifaceName];',
             ':if ([:len $ifaceId] = 0) do={ /interface wireguard add name=$ifaceName listen-port='.$port.' };',
-            ':set ifaceId [/interface wireguard find where name=$ifaceName];',
             ':local clientPub [/interface wireguard get $ifaceId public-key];',
             ':if ([:len $clientPub] != 44) do={ :error "Could not read WireGuard public key" };',
             ':local addrId [/ip address find where interface=$ifaceId and address="'.$vpn.'/32"];',
@@ -39,7 +38,7 @@ final class ManagedVpnConfig
             ':if ([:find $regData "QUEUED"] = nil) do={ :error "Panel registration failed. Generate a fresh command from the panel." };',
             ':put "JM Managed VPN: public key registered. Server activation will complete automatically."'
         ];
-        return ":do { ".implode(" ",$lines)." } on-error={ :put \"JM Managed VPN FAILED. Send the complete terminal output to support.\" };";
+        return ":onerror err in={ ".implode(" ",$lines)." } do={ :put (\"JM Managed VPN FAILED: \" . $err) };";
     }
     public static function cleanupCommands(int $siteId): string
     {
