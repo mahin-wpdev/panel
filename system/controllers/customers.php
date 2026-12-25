@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../autoload/ResellerAudit.php';
 require_once __DIR__ . '/../autoload/ResellerCustomerWallet.php';
+require_once __DIR__ . '/../autoload/ManagedVpnCrypto.php';
 
 /**
  *  PHP Mikrotik Billing (https://github.com/hotspotbilling/phpnuxbill/)
@@ -488,6 +489,21 @@ switch ($action) {
                 $customerPackage['service_status'] = $isExpired ? 'Expired' : ($planEnabled ? 'Active' : 'Inactive');
             }
             $ui->assign('packages', $customerPackages);
+            $routerCredentials = [];
+            if (in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) {
+                $routerQuery = ORM::get_db()->prepare('SELECT id,name,lan_cidr,vpn_address,routeros_username,routeros_password_ciphertext,routeros_password_nonce,status,provisioning_state FROM tbl_managed_vpn_sites WHERE customer_id=? ORDER BY id DESC');
+                $routerQuery->execute([(int)$customer['id']]);
+                foreach ($routerQuery->fetchAll(PDO::FETCH_ASSOC) as $routerRow) {
+                    $routerRow['routeros_password'] = '';
+                    if (!empty($routerRow['routeros_password_ciphertext']) && !empty($routerRow['routeros_password_nonce'])) {
+                        try { $routerRow['routeros_password'] = ManagedVpnCrypto::decrypt($routerRow['routeros_password_ciphertext'], $routerRow['routeros_password_nonce']); }
+                        catch (Throwable $credentialError) { error_log('[Managed VPN] RouterOS credential decrypt failed for site #'.(int)$routerRow['id'].': '.$credentialError->getMessage()); }
+                    }
+                    unset($routerRow['routeros_password_ciphertext'], $routerRow['routeros_password_nonce']);
+                    $routerCredentials[] = $routerRow;
+                }
+            }
+            $ui->assign('managed_vpn_router_credentials', $routerCredentials);
             $ui->assign('customerOnu', ORM::for_table('tbl_onus')->where('customer_id', $customer['id'])->find_one());
             $ui->assign('unassignedOnus', ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','olt.name')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where_null('o.customer_id')->order_by_desc('o.updated_at')->find_many());
             $ui->assign('v', $v);

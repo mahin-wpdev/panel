@@ -66,6 +66,28 @@
                             <b>{Lang::T('PPPoE Remote IP')}</b> <span class="pull-right">{$d['pppoe_ip']}</span>
                         </li>
                     {/if}
+                    {if $managed_vpn_router_credentials && in_array($_admin['user_type'],['SuperAdmin','Admin'])}
+                        <li class="list-group-item">
+                            <b><i class="fa fa-shield"></i> Managed VPN RouterOS Credentials</b>
+                            {foreach $managed_vpn_router_credentials as $vpnRouter}
+                                <div style="margin-top:12px;padding:10px;border:1px solid #e5e7eb;border-radius:8px;">
+                                    <strong>{$vpnRouter.name|escape}</strong>
+                                    <div class="text-muted" style="font-size:12px;">Site #{$vpnRouter.id} · {$vpnRouter.lan_cidr|escape} · {$vpnRouter.status|escape|capitalize}</div>
+                                    <div style="margin-top:6px;">Username: <code>{$vpnRouter.routeros_username|escape}</code></div>
+                                    {if $vpnRouter.routeros_password}
+                                        <div style="display:flex;gap:6px;align-items:center;margin-top:6px;">
+                                            <input type="password" readonly value="{$vpnRouter.routeros_password|escape}" class="form-control input-sm" style="max-width:190px;" onclick="this.select()">
+                                            <button type="button" class="btn btn-default btn-xs" onclick="var p=this.previousElementSibling;p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'Show':'Hide';">Show</button>
+                                            <button type="button" class="btn btn-default btn-xs" onclick="var p=this.parentNode.querySelector('input');p.type='text';p.select();document.execCommand('copy');p.type='password';this.textContent='Copied';">Copy</button>
+                                        </div>
+                                    {else}
+                                        <div class="text-muted" style="font-size:12px;margin-top:6px;">Credentials will be generated when the customer generates the MikroTik setup command.</div>
+                                    {/if}
+                                    <div class="text-muted" style="font-size:11px;margin-top:5px;">RouterOS permission: full</div>
+                                </div>
+                            {/foreach}
+                        </li>
+                    {/if}
                     <!--Customers Attributes view start -->
                     {if $customFields}
                         {foreach $customFields as $customField}
