@@ -45,8 +45,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if($u->rowCount()!==1) throw new RuntimeException('Download token was already used.');
             $db->commit();
             $private=ManagedVpnCrypto::decrypt($row['private_key_ciphertext'],$row['private_key_nonce']);
-            $pub=[]; $rc=1; exec('/usr/bin/wg show wg-mgmt public-key 2>/dev/null',$pub,$rc);
-            if($rc!==0 || empty($pub[0]) || !preg_match('/^[A-Za-z0-9+\/]{43}=$/',$pub[0])) { sodium_memzero($private); throw new RuntimeException('VPN server public key is unavailable.'); }
+            $serverPublicKey=trim((string)@file_get_contents('/var/lib/jm-managed-vpn/wg-mgmt.pub'));
+            if(!preg_match('/^[A-Za-z0-9+\/]{43}=$/',$serverPublicKey)) { sodium_memzero($private); throw new RuntimeException('VPN server public key is unavailable.'); }
+            $pub=[$serverPublicKey];
             $siteId=(int)$row['site_id'];
             if(($row['format']??'wireguard')==='routeros'){
                 $iface='jm-vpn-site-'.$siteId; $port=51821+$siteId;
@@ -62,9 +63,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     ":local routeId [/ip route find where dst-address=\"10.201.10.1/32\" and gateway=\$ifaceName];\n".
                     ":if ([:len \$routeId] = 0) do={ /ip route add dst-address=10.201.10.1/32 gateway=\$ifaceName };\n".
                     ":local fwIn [/ip firewall filter find where comment=\"JM Managed VPN site ".$siteId." inbound\"];\n".
-                    ":if ([:len \$fwIn] = 0) do={ /ip firewall filter add chain=forward action=accept in-interface=\$ifaceName dst-address=\"".$lan."\" place-before=0 comment=\"JM Managed VPN site ".$siteId." inbound\" };\n".
+                    ":if ([:len \$fwIn] = 0) do={ /ip firewall filter add chain=forward action=accept in-interface=\$ifaceName src-address=10.201.10.1 dst-address=\"".$lan."\" place-before=0 comment=\"JM Managed VPN site ".$siteId." inbound\" } else={ /ip firewall filter set \$fwIn src-address=10.201.10.1 dst-address=\"".$lan."\" };\n".
                     ":local fwOut [/ip firewall filter find where comment=\"JM Managed VPN site ".$siteId." outbound\"];\n".
-                    ":if ([:len \$fwOut] = 0) do={ /ip firewall filter add chain=forward action=accept out-interface=\$ifaceName src-address=\"".$lan."\" place-before=0 comment=\"JM Managed VPN site ".$siteId." outbound\" };\n";
+                    ":if ([:len \$fwOut] = 0) do={ /ip firewall filter add chain=forward action=accept out-interface=\$ifaceName src-address=\"".$lan."\" dst-address=10.201.10.1 place-before=0 comment=\"JM Managed VPN site ".$siteId." outbound\" } else={ /ip firewall filter set \$fwOut src-address=\"".$lan."\" dst-address=10.201.10.1 };\n";
             }else{
                 $config="[Interface]\nPrivateKey = ".$private."\nAddress = ".$row['vpn_address']."/32\nDNS = 1.1.1.1, 8.8.8.8\n\n[Peer]\nPublicKey = ".$pub[0]."\nEndpoint = 160.236.59.73:51821\nAllowedIPs = 10.201.10.1/32\nPersistentKeepalive = 25\n";
             }
