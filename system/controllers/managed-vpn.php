@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__.'/../autoload/ResellerSecurity.php';
 require_once __DIR__.'/../autoload/ManagedVpnNetwork.php';
+require_once __DIR__.'/../autoload/ManagedVpnCrypto.php';
 
 $a=Admin::_info();
 $admin=false; $reseller=false; $rid=0; $uid=0; $customer=null;
@@ -16,7 +17,7 @@ if($a){
 }else{r2(getUrl('login'));}
 
 $db=ORM::get_db();
-$msg=''; $err='';
+$msg=''; $err=''; $configToken='';
 $act=(string)($routes[1]??'dashboard');
 $actorType=$admin?'admin':($reseller?'reseller':'customer');
 
@@ -28,7 +29,78 @@ $writeEvent=function(int $customerId,int $resellerId,string $type,string $detail
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token'))){http_response_code(400);$err='Invalid CSRF token.';}
     else try{
-        if($act==='plan-save'&&$admin){
+        if($act==='config-download'){
+            if(!$admin && !$customer) throw new RuntimeException('Customer login required.');
+            if(strtolower((string)parse_url(APP_URL,PHP_URL_SCHEME))!=='https' || (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS']==='off') && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO']??''))!=='https') throw new RuntimeException('VPN config download requires HTTPS.');
+            $raw=trim((string)_post('token'));
+            if(!preg_match('/^[A-Za-z0-9_-]{40,60}$/',$raw)) throw new RuntimeException('Invalid or expired download token.');
+            $db->beginTransaction();
+            $q=$db->prepare("SELECT t.*,t.expires_at token_expires_at,s.name,s.vpn_address,s.lan_cidr,s.peer_public_key,s.private_key_ciphertext,s.private_key_nonce,s.status site_status,s.provisioning_state,sub.status subscription_status,sub.expires_at subscription_expires_at FROM tbl_managed_vpn_config_tokens t JOIN tbl_managed_vpn_sites s ON s.id=t.site_id JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE t.token_hash=? LIMIT 1 FOR UPDATE");
+            $q->execute([hash('sha256',$raw)]); $row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$row || $row['used_at']!==null || strtotime($row['token_expires_at'])<=time()) throw new RuntimeException('Download token expired or already used.');
+            if(!$admin && (int)$row['customer_id']!==$uid) throw new RuntimeException('This VPN configuration belongs to another customer.');
+            if($row['site_status']!=='active' || $row['provisioning_state']!=='provisioned' || $row['subscription_status']!=='active' || strtotime($row['subscription_expires_at'])<=time()) throw new RuntimeException('VPN site or subscription is not active.');
+            $u=$db->prepare('UPDATE tbl_managed_vpn_config_tokens SET used_at=NOW(),used_ip=? WHERE id=? AND used_at IS NULL AND expires_at>NOW()');
+            $u->execute([$_SERVER['REMOTE_ADDR']??null,(int)$row['id']]);
+            if($u->rowCount()!==1) throw new RuntimeException('Download token was already used.');
+            $db->commit();
+            $private=ManagedVpnCrypto::decrypt($row['private_key_ciphertext'],$row['private_key_nonce']);
+            $pub=[]; $rc=1; exec('/usr/bin/wg show wg-mgmt public-key 2>/dev/null',$pub,$rc);
+            if($rc!==0 || empty($pub[0]) || !preg_match('/^[A-Za-z0-9+\/]{43}=$/',$pub[0])) { sodium_memzero($private); throw new RuntimeException('VPN server public key is unavailable.'); }
+            $siteId=(int)$row['site_id'];
+            if(($row['format']??'wireguard')==='routeros'){
+                $iface='jm-vpn-site-'.$siteId; $port=51821+$siteId;
+                if($port>65535) { sodium_memzero($private); throw new RuntimeException('RouterOS listen port allocation is out of range.'); }
+                $lan=(string)$row['lan_cidr']; $vpn=$row['vpn_address'].'/32'; $serverPub=$pub[0];
+                $config=":local ifaceName \"".$iface."\";\n".
+                    ":local ifaceId [/interface wireguard find where name=\$ifaceName];\n".
+                    ":if ([:len \$ifaceId] = 0) do={ /interface wireguard add name=\$ifaceName listen-port=".$port." private-key=\"".$private."\" } else={ /interface wireguard set \$ifaceId listen-port=".$port." private-key=\"".$private."\" };\n".
+                    ":local addrId [/ip address find where interface=\$ifaceName and address=\"".$vpn."\"];\n".
+                    ":if ([:len \$addrId] = 0) do={ /ip address add address=\"".$vpn."\" interface=\$ifaceName };\n".
+                    ":local peerId [/interface wireguard peers find where interface=\$ifaceName and public-key=\"".$serverPub."\"];\n".
+                    ":if ([:len \$peerId] = 0) do={ /interface wireguard peers add interface=\$ifaceName public-key=\"".$serverPub."\" endpoint-address=160.236.59.73 endpoint-port=51821 allowed-address=10.201.10.1/32 persistent-keepalive=25s } else={ /interface wireguard peers set \$peerId endpoint-address=160.236.59.73 endpoint-port=51821 allowed-address=10.201.10.1/32 persistent-keepalive=25s };\n".
+                    ":local routeId [/ip route find where dst-address=\"10.201.10.1/32\" and gateway=\$ifaceName];\n".
+                    ":if ([:len \$routeId] = 0) do={ /ip route add dst-address=10.201.10.1/32 gateway=\$ifaceName };\n".
+                    ":local fwIn [/ip firewall filter find where comment=\"JM Managed VPN site ".$siteId." inbound\"];\n".
+                    ":if ([:len \$fwIn] = 0) do={ /ip firewall filter add chain=forward action=accept in-interface=\$ifaceName dst-address=\"".$lan."\" place-before=0 comment=\"JM Managed VPN site ".$siteId." inbound\" };\n".
+                    ":local fwOut [/ip firewall filter find where comment=\"JM Managed VPN site ".$siteId." outbound\"];\n".
+                    ":if ([:len \$fwOut] = 0) do={ /ip firewall filter add chain=forward action=accept out-interface=\$ifaceName src-address=\"".$lan."\" place-before=0 comment=\"JM Managed VPN site ".$siteId." outbound\" };\n";
+            }else{
+                $config="[Interface]\nPrivateKey = ".$private."\nAddress = ".$row['vpn_address']."/32\nDNS = 1.1.1.1, 8.8.8.8\n\n[Peer]\nPublicKey = ".$pub[0]."\nEndpoint = 160.236.59.73:51821\nAllowedIPs = 10.201.10.1/32\nPersistentKeepalive = 25\n";
+            }
+            sodium_memzero($private);
+            if(!headers_sent()){
+                header('Content-Type: text/plain; charset=utf-8');
+                $extension=(($row['format']??'wireguard')==='routeros')?'rsc':'conf';
+                header('Content-Disposition: attachment; filename="jm-vpn-site-'.$siteId.'.'.$extension.'"');
+                header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+                header('Pragma: no-cache'); header('X-Content-Type-Options: nosniff');
+            }
+            echo $config; sodium_memzero($config); exit;
+        }elseif($act==='site-provision'&&$admin){
+            $requestId=(int)_post('request_id');
+            $q=$db->prepare("SELECT r.id,r.customer_id FROM tbl_managed_vpn_site_requests r JOIN tbl_managed_vpn_subscriptions sub ON sub.customer_id=r.customer_id AND sub.status='active' AND sub.expires_at>NOW() WHERE r.id=? AND r.status='approved' AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) ORDER BY sub.id DESC LIMIT 1");
+            $q->execute([$requestId]); $approved=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$approved) throw new RuntimeException('Approved site request with a valid active subscription was not found.');
+            $q=$db->prepare("INSERT INTO tbl_managed_vpn_provision_jobs(request_id,status,created_by) VALUES(?,'pending',?) ON DUPLICATE KEY UPDATE status=IF(status='failed','pending',status),last_error=IF(status='failed',NULL,last_error),finished_at=IF(status='failed',NULL,finished_at),created_by=IF(status='failed',VALUES(created_by),created_by),updated_at=IF(status='failed',NOW(),updated_at)");
+            $q->execute([$requestId,$uid]);
+            $writeEvent((int)$approved['customer_id'],0,'provision_job_queued','Site request #'.$requestId.' queued for root VPN provision worker.');
+            $msg='Provisioning job queued. The secure worker will process it shortly; no private key is shown here.';
+        }elseif($act==='config-issue'&&($admin||$customer)){
+            $siteId=(int)_post('site_id');
+            $q=$db->prepare("SELECT s.id,s.customer_id FROM tbl_managed_vpn_sites s JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE s.id=? AND s.status='active' AND s.provisioning_state='provisioned' AND sub.status='active' AND sub.expires_at>NOW() LIMIT 1");
+            $q->execute([$siteId]); $site=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$site || (!$admin && (int)$site['customer_id']!==$uid)) throw new RuntimeException('Active VPN site not found for this account.');
+            $format=(string)_post('format');
+            if(!in_array($format,['wireguard','routeros'],true)) throw new InvalidArgumentException('Select a supported config format.');
+            $raw=rtrim(strtr(base64_encode(random_bytes(32)),'+/','-_'),'=');
+            $db->beginTransaction();
+            $db->prepare('UPDATE tbl_managed_vpn_config_tokens SET used_at=NOW() WHERE site_id=? AND used_at IS NULL')->execute([$siteId]);
+            $q=$db->prepare('INSERT INTO tbl_managed_vpn_config_tokens(site_id,customer_id,token_hash,format,expires_at,created_ip) VALUES(?,?,?,?,DATE_ADD(NOW(),INTERVAL 5 MINUTE),?)');
+            $q->execute([$siteId,(int)$site['customer_id'],hash('sha256',$raw),$format,$_SERVER['REMOTE_ADDR']??null]);
+            $db->commit(); $configToken=$raw;
+            $msg='One-time download token created. It expires in 5 minutes and is invalidated after download.';
+        }elseif($act==='plan-save'&&$admin){
             $n=trim((string)_post('name')); $p=filter_var(_post('price'),FILTER_VALIDATE_FLOAT);
             $d=filter_var(_post('days'),FILTER_VALIDATE_INT); $sl=filter_var(_post('sites'),FILTER_VALIDATE_INT); $dl=filter_var(_post('devices'),FILTER_VALIDATE_INT);
             if(!$n||mb_strlen($n)>80||$p===false||$p<0||$d<1||$d>3650||$sl<1||$sl>100||$dl<1||$dl>1024)throw new InvalidArgumentException('Invalid plan details.');
@@ -43,6 +115,24 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $q=$db->prepare("INSERT INTO tbl_managed_vpn_subscriptions(customer_id,reseller_id,plan_id,starts_at,expires_at,status,amount,created_by) VALUES(?,?,?,?,?,'pending',?,?)");
             $q->execute([$cid,$owner,$pid,$st->format('Y-m-d H:i:s'),$ex->format('Y-m-d H:i:s'),$p['price'],$uid]);
             $msg='Subscription request created and is pending provisioning.';
+        }elseif($act==='subscription-review'&&$admin){
+            $id=(int)_post('subscription_id');
+            $decision=(string)_post('decision');
+            if($decision!=='activate')throw new InvalidArgumentException('Invalid subscription decision.');
+            $db->beginTransaction();
+            try{
+                $q=$db->prepare("SELECT s.*,p.validity_days FROM tbl_managed_vpn_subscriptions s JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id WHERE s.id=? FOR UPDATE");
+                $q->execute([$id]); $sub=$q->fetch(PDO::FETCH_ASSOC);
+                if(!$sub || $sub['status']!=='pending')throw new RuntimeException('Pending subscription not found.');
+                if((float)$sub['amount']>0)throw new RuntimeException('Paid subscription requires billing approval; no charge was made.');
+                $start=new DateTimeImmutable();
+                $end=$start->modify('+'.(int)$sub['validity_days'].' days');
+                $q=$db->prepare("UPDATE tbl_managed_vpn_subscriptions SET starts_at=?,expires_at=?,status='active',billing_status='not_required',activated_at=NOW(),updated_at=NOW() WHERE id=? AND status='pending'");
+                $q->execute([$start->format('Y-m-d H:i:s'),$end->format('Y-m-d H:i:s'),$id]);
+                if($q->rowCount()!==1)throw new RuntimeException('Subscription state changed; reload and retry.');
+                $writeEvent((int)$sub['customer_id'],(int)$sub['reseller_id'],'pilot_subscription_activated','Subscription #'.$id.' · free pilot · no wallet charge');
+                $db->commit(); $msg='Free pilot subscription activated for 30 days. No wallet charge was made.';
+            }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
         }elseif($act==='site-request'){
             $cid=($admin||$reseller)?(int)_post('customer_id'):$uid;
             $name=trim((string)_post('site_name')); $cidr=trim((string)_post('lan_cidr'));
@@ -80,6 +170,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $msg='Site request '.$decision.'. Approval does not provision a peer or route.';
         }else{throw new RuntimeException('Action not permitted.');}
     }catch(Throwable $e){
+        if($db->inTransaction()) $db->rollBack();
         $err=($e instanceof InvalidArgumentException||$e instanceof RuntimeException)?$e->getMessage():'Operation failed.';
     }
 }
@@ -96,13 +187,13 @@ if($reseller){
 }
 $sql='SELECT s.*,p.name plan_name,c.username customer_username FROM tbl_managed_vpn_subscriptions s JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id JOIN tbl_customers c ON c.id=s.customer_id'.($subWhere?' WHERE '.implode(' AND ',$subWhere):'').' ORDER BY s.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($subArgs);$subs=$q->fetchAll(PDO::FETCH_ASSOC);
-$sql='SELECT s.*,c.username customer_username FROM tbl_managed_vpn_sites s JOIN tbl_customers c ON c.id=s.customer_id'.($siteWhere?' WHERE '.implode(' AND ',$siteWhere):'').' ORDER BY s.id DESC LIMIT 200';
+$sql='SELECT s.id,s.customer_id,s.reseller_id,s.subscription_id,s.name,s.lan_cidr,s.virtual_cidr,s.vpn_address,s.wg_interface,s.status,s.provisioning_state,s.last_handshake,s.created_at,c.username customer_username FROM tbl_managed_vpn_sites s JOIN tbl_customers c ON c.id=s.customer_id'.($siteWhere?' WHERE '.implode(' AND ',$siteWhere):'').' ORDER BY s.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($siteArgs);$sites=$q->fetchAll(PDO::FETCH_ASSOC);
-$sql='SELECT r.*,c.username customer_username FROM tbl_managed_vpn_site_requests r JOIN tbl_customers c ON c.id=r.customer_id'.($reqWhere?' WHERE '.implode(' AND ',$reqWhere):'').' ORDER BY r.id DESC LIMIT 200';
+$sql="SELECT r.*,c.username customer_username,(SELECT j.status FROM tbl_managed_vpn_provision_jobs j WHERE j.request_id=r.id LIMIT 1) provision_job_status,(SELECT s.provisioning_state FROM tbl_managed_vpn_sites s WHERE s.customer_id=r.customer_id AND s.lan_cidr=r.lan_cidr ORDER BY s.id DESC LIMIT 1) provision_state FROM tbl_managed_vpn_site_requests r JOIN tbl_customers c ON c.id=r.customer_id".($reqWhere?' WHERE '.implode(' AND ',$reqWhere):'').' ORDER BY r.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($reqArgs);$siteRequests=$q->fetchAll(PDO::FETCH_ASSOC);
 $plans=ORM::for_table('tbl_managed_vpn_plans')->where('enabled',1)->order_by_asc('price')->find_array();
 $customers=$admin?ORM::for_table('tbl_customers')->order_by_asc('username')->limit(500)->find_array():($reseller?ORM::for_table('tbl_customers')->where('reseller_id',$rid)->order_by_asc('username')->limit(500)->find_array():[]);
 $ui->assign('_admin',$a?:[]);$ui->assign('_user',$customer);$ui->assign('_title','Managed Remote Access VPN');$ui->assign('_system_menu','managed-vpn');
 $ui->assign('mv_admin',$admin);$ui->assign('mv_reseller',$reseller);$ui->assign('mv_msg',$msg);$ui->assign('mv_err',$err);
-$ui->assign('mv_subs',$subs);$ui->assign('mv_sites',$sites);$ui->assign('mv_site_requests',$siteRequests);$ui->assign('mv_plans',$plans);$ui->assign('mv_customers',$customers);$ui->assign('mv_customer_id',$uid);
+$ui->assign('mv_config_token',$configToken);$ui->assign('mv_subs',$subs);$ui->assign('mv_sites',$sites);$ui->assign('mv_site_requests',$siteRequests);$ui->assign('mv_plans',$plans);$ui->assign('mv_customers',$customers);$ui->assign('mv_customer_id',$uid);
 $ui->assign('mv_csrf',Csrf::generateAndStoreToken());$ui->display('admin/vpn/managed.tpl');

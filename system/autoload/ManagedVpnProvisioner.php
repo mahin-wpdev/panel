@@ -1,0 +1,180 @@
+<?php
+/**
+ * Idempotent site peer provisioner for the dedicated wg-mgmt interface only.
+ * It never reads, changes, or saves wg0.
+ */
+final class ManagedVpnProvisioner
+{
+    private const IFACE = 'wg-mgmt';
+    private const WG = '/usr/bin/wg';
+    private const WG_QUICK = '/usr/bin/wg-quick';
+    private const LOCK = '/run/lock/jm-managed-vpn-provision.lock';
+    private const ROUTER_ID = 69;
+
+    public static function provisionApprovedSite(int $requestId): array
+    {
+        if (PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            throw new RuntimeException('Provisioning must run from the root CLI worker.');
+        }
+        $lock = fopen(self::LOCK, 'c');
+        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+            if (is_resource($lock)) fclose($lock);
+            throw new RuntimeException('Another Managed VPN provisioning operation is running.');
+        }
+        $db = ORM::get_db();
+        $siteId = 0;
+        $publicKey = '';
+        $peerAdded = false;
+        try {
+            self::assertInterface();
+            $db->beginTransaction();
+            $q = $db->prepare("SELECT r.*,s.id subscription_id,s.status subscription_status,s.billing_status,s.amount,s.expires_at,p.site_limit,p.device_limit,p.validity_days
+                FROM tbl_managed_vpn_site_requests r
+                JOIN tbl_managed_vpn_subscriptions s ON s.customer_id=r.customer_id AND s.status='active'
+                JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id AND p.enabled=1
+                WHERE r.id=? AND r.status='approved' AND s.expires_at>NOW()
+                ORDER BY s.id DESC LIMIT 1 FOR UPDATE");
+            $q->execute([$requestId]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$row) throw new RuntimeException('Approved request with an active subscription was not found.');
+            if ((float)$row['amount'] > 0 && !in_array($row['billing_status'], ['paid','settled'], true)) {
+                throw new RuntimeException('Paid subscription is not settled.');
+            }
+            if ((float)$row['amount'] === 0.0 && $row['billing_status'] !== 'not_required') {
+                throw new RuntimeException('Free pilot billing state is not marked not_required.');
+            }
+            $q = $db->prepare("SELECT id FROM tbl_managed_vpn_sites WHERE customer_id=? AND status NOT IN ('revoked','expired','failed') AND provisioning_state NOT IN ('failed','revoked') LIMIT 1");
+            $q->execute([(int)$row['customer_id']]);
+            if ($existingSite = $q->fetchColumn()) {
+                $db->commit();
+                return ['site_id'=>(int)$existingSite,'existing'=>true,'state'=>'already_exists'];
+            }
+            $q = $db->prepare("SELECT COUNT(*) FROM tbl_managed_vpn_sites WHERE subscription_id=? AND status NOT IN ('revoked','expired','failed')");
+            $q->execute([(int)$row['subscription_id']]);
+            if ((int)$q->fetchColumn() >= (int)$row['site_limit']) throw new RuntimeException('Subscription site limit reached.');
+            $q = $db->prepare("SELECT lan_cidr FROM tbl_managed_vpn_sites WHERE status NOT IN ('revoked','expired','failed')");
+            $q->execute();
+            $existingCidrs = array_column($q->fetchAll(PDO::FETCH_ASSOC), 'lan_cidr');
+            $valid = ManagedVpnNetwork::validateCustomerLan((string)$row['lan_cidr'], $existingCidrs);
+            self::assertNoLiveLanOverlap($valid['cidr']);
+            $keys = self::generateKeypair();
+            $publicKey = $keys['public'];
+            $vpnAddress = self::allocateAddress($db);
+            $encrypted = ManagedVpnCrypto::encrypt($keys['private']);
+            $operationKey = bin2hex(random_bytes(16));
+            $q = $db->prepare("INSERT INTO tbl_managed_vpn_sites
+                (customer_id,reseller_id,subscription_id,router_id,name,lan_cidr,virtual_cidr,vpn_address,wg_interface,peer_public_key,private_key_ciphertext,private_key_nonce,status,provisioning_state,operation_key,created_by_type,created_by_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'provisioning',?,?,?)");
+            $q->execute([
+                (int)$row['customer_id'],(int)$row['reseller_id'],(int)$row['subscription_id'],self::ROUTER_ID,
+                (string)$row['site_name'],$valid['cidr'],$vpnAddress.'/32',$vpnAddress,self::IFACE,$publicKey,
+                $encrypted['ciphertext'],$encrypted['nonce'],'pending',$operationKey,(string)$row['requested_by_type'],(int)$row['requested_by_id']
+            ]);
+            $siteId = (int)$db->lastInsertId();
+            $db->commit();
+
+            $add = self::run([self::WG,'set',self::IFACE,'peer',$publicKey,'allowed-ips',$vpnAddress.'/32,'.$valid['cidr']],15);
+            if ($add['code'] !== 0) throw new RuntimeException('wg set failed: '.self::safeError($add['err']));
+            $peerAdded = true;
+            $save = self::run([self::WG_QUICK,'save',self::IFACE],20);
+            if ($save['code'] !== 0) throw new RuntimeException('wg-quick save failed: '.self::safeError($save['err']));
+            $db->beginTransaction();
+            $q = $db->prepare("UPDATE tbl_managed_vpn_sites SET status='active',provisioning_state='provisioned',provisioned_at=NOW(),provisioning_error=NULL,updated_at=NOW() WHERE id=? AND operation_key=? AND provisioning_state='provisioning'");
+            $q->execute([$siteId,$operationKey]);
+            if ($q->rowCount() !== 1) throw new RuntimeException('Site state changed during provisioning.');
+            self::event($db,$siteId,(int)$row['customer_id'],(int)$row['reseller_id'],'peer_provisioned','WireGuard peer provisioned on wg-mgmt; RouterOS import is still pending.');
+            $db->commit();
+            sodium_memzero($keys['private']);
+            return ['site_id'=>$siteId,'vpn_address'=>$vpnAddress,'lan_cidr'=>$valid['cidr'],'public_key'=>$publicKey,'state'=>'provisioned','router_config'=>'pending'];
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            if ($peerAdded && $publicKey !== '') {
+                self::run([self::WG,'set',self::IFACE,'peer',$publicKey,'remove'],15);
+                self::run([self::WG_QUICK,'save',self::IFACE],20);
+            }
+            if ($siteId > 0) {
+                $q = $db->prepare("UPDATE tbl_managed_vpn_sites SET status='failed',provisioning_state='failed',provisioning_error=?,updated_at=NOW() WHERE id=?");
+                $q->execute([substr($e->getMessage(),0,500),$siteId]);
+            }
+            throw $e;
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    private static function assertNoLiveLanOverlap(string $customerCidr): void
+    {
+        $candidate = ManagedVpnNetwork::parseCidr($customerCidr);
+        $live = self::run([self::WG,'show',self::IFACE,'allowed-ips'],10);
+        if ($live['code'] !== 0) throw new RuntimeException('Unable to inspect live wg-mgmt routes.');
+        foreach (preg_split('/\\r?\\n/',trim($live['out'])) ?: [] as $line) {
+            $parts = preg_split('/\\s+/',trim($line),2);
+            if (count($parts) !== 2) continue;
+            foreach (explode(',', $parts[1]) as $cidr) {
+                $cidr = trim($cidr);
+                if ($cidr === '') continue;
+                $route = ManagedVpnNetwork::parseCidr($cidr);
+                if ($candidate['network'] <= $route['broadcast'] && $route['network'] <= $candidate['broadcast']) {
+                    throw new RuntimeException('Customer LAN overlaps an existing live wg-mgmt route: '.$cidr);
+                }
+            }
+        }
+    }
+
+    private static function allocateAddress(PDO $db): string
+    {
+        $q = $db->query("SELECT vpn_address FROM tbl_managed_vpn_sites WHERE vpn_address IS NOT NULL");
+        $used = array_fill_keys(array_map('strval',array_column($q->fetchAll(PDO::FETCH_ASSOC),'vpn_address')),true);
+        $q = self::run([self::WG,'show',self::IFACE,'allowed-ips'],10);
+        if ($q['code'] !== 0) throw new RuntimeException('Unable to inspect active wg-mgmt routes.');
+        foreach (preg_split('/\r?\n/',trim($q['out'])) ?: [] as $line) {
+            $parts=preg_split('/\s+/',trim($line),2);
+            if (count($parts)===2) foreach(explode(',',$parts[1]) as $cidr) $used[trim(explode('/',$cidr)[0])]=true;
+        }
+        for($i=10;$i<=254;$i++){
+            $ip='10.201.10.'.$i;
+            if(!isset($used[$ip])) return $ip;
+        }
+        throw new RuntimeException('Managed VPN address pool 10.201.10.0/24 is exhausted.');
+    }
+
+    private static function generateKeypair(): array
+    {
+        $private=self::run([self::WG,'genkey'],10);
+        if($private['code']!==0 || !preg_match('/^[A-Za-z0-9+\/]{43}=$/',trim($private['out']))) throw new RuntimeException('Could not generate WireGuard private key.');
+        $pub=self::run([self::WG,'pubkey'],10,$private['out']."\n");
+        if($pub['code']!==0 || !preg_match('/^[A-Za-z0-9+\/]{43}=$/',trim($pub['out']))) throw new RuntimeException('Could not derive WireGuard public key.');
+        return ['private'=>trim($private['out']),'public'=>trim($pub['out'])];
+    }
+
+    private static function assertInterface(): void
+    {
+        $r=self::run([self::WG,'show',self::IFACE],10);
+        if($r['code']!==0) throw new RuntimeException('wg-mgmt interface unavailable.');
+    }
+
+    private static function event(PDO $db,int $siteId,int $customerId,int $resellerId,string $type,string $details): void
+    {
+        $q=$db->prepare("INSERT INTO tbl_managed_vpn_events(site_id,customer_id,reseller_id,actor_type,actor_id,event_type,details) VALUES(?,?,?,'system',0,?,?)");
+        $q->execute([$siteId,$customerId,$resellerId,$type,$details]);
+    }
+
+    private static function safeError(string $error): string
+    {
+        return substr(preg_replace('/[^\w .:\/-]/','',$error) ?? 'command failed',0,180);
+    }
+
+    private static function run(array $command,int $timeout,?string $stdin=null): array
+    {
+        $pipes=[];
+        $proc=proc_open($command,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,null,['PATH'=>'/usr/sbin:/usr/bin:/sbin:/bin']);
+        if(!is_resource($proc)) return ['code'=>127,'out'=>'','err'=>'process start failed'];
+        if($stdin!==null) fwrite($pipes[0],$stdin);
+        fclose($pipes[0]); stream_set_blocking($pipes[1],false); stream_set_blocking($pipes[2],false);
+        $out='';$err='';$start=time();
+        do{$out.=stream_get_contents($pipes[1]);$err.=stream_get_contents($pipes[2]);$status=proc_get_status($proc);if(!$status['running'])break;if(time()-$start>$timeout){proc_terminate($proc,9);$err.=' timeout';break;}usleep(100000);}while(true);
+        $out.=stream_get_contents($pipes[1]);$err.=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+        return ['code'=>proc_close($proc),'out'=>trim($out),'err'=>trim($err)];
+    }
+}
