@@ -6,20 +6,20 @@ final class ManagedVpnConfig
     {
         $siteId=(int)($site['site_id']??0); $iface='jm-vpn-site-'.$siteId; $port=51821+$siteId;
         $lan=(string)($site['lan_cidr']??''); $vpn=(string)($site['vpn_address']??'');
-        if($siteId<1 || $port>65535 || !preg_match('/^[A-Za-z0-9+\/]{43}=$/D',$serverPublicKey)
+        if($siteId<1 || $port>65535 || !preg_match('/^[A-Za-z0-9+\\/]{43}=$/D',$serverPublicKey)
             || !preg_match('/^[A-Za-z0-9_-]{40,60}$/D',$token)
             || strtolower((string)parse_url($registerUrl,PHP_URL_SCHEME))!=='https'
             || parse_url($registerUrl,PHP_URL_HOST)!=='160.236.59.73'
-            || !preg_match('/^10\.201\.10\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$/D',$vpn)
-            || !preg_match('/^(?:10|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9.]+\/(?:[0-9]|[12][0-9]|3[0-2])$/D',$lan)) {
+            || !preg_match('/^10\\.201\\.10\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$/D',$vpn)
+            || !preg_match('/^(?:10|172\\.(?:1[6-9]|2[0-9]|3[01])|192\\.168)\\.[0-9.]+\\/(?:[0-9]|[12][0-9]|3[0-2])$/D',$lan)) {
             throw new InvalidArgumentException('Invalid Managed VPN RouterOS configuration data.');
         }
         $lines=[
             ':if ([:tonum [:pick [/system resource get version] 0 1]] < 7) do={ :error "RouterOS v7 is required for WireGuard" };',
             ':local siteId '.$siteId.';',
             ':local ifaceName "'.$iface.'";',
+            ':if ([:len [/interface wireguard find where name=$ifaceName]] = 0) do={ /interface wireguard add name=$ifaceName listen-port='.$port.' };',
             ':local ifaceId [/interface wireguard find where name=$ifaceName];',
-            ':if ([:len $ifaceId] = 0) do={ /interface wireguard add name=$ifaceName listen-port='.$port.' };',
             ':local clientPub [/interface wireguard get $ifaceId public-key];',
             ':if ([:len $clientPub] != 44) do={ :error "Could not read WireGuard public key" };',
             ':local addrId [/ip address find where interface=$ifaceId and address="'.$vpn.'/32"];',
@@ -32,14 +32,15 @@ final class ManagedVpnConfig
             ':if ([:len $fwIn] = 0) do={ /ip firewall filter add chain=forward action=accept in-interface=$ifaceId src-address=10.201.10.1 dst-address="'.$lan.'" place-before=0 comment="JM Managed VPN site '.$siteId.' inbound" };',
             ':local fwOut [/ip firewall filter find where comment="JM Managed VPN site '.$siteId.' outbound"];',
             ':if ([:len $fwOut] = 0) do={ /ip firewall filter add chain=forward action=accept out-interface=$ifaceId src-address="'.$lan.'" dst-address=10.201.10.1 place-before=0 comment="JM Managed VPN site '.$siteId.' outbound" };',
-            ':local payload ("{\"site_id\":" . $siteId . ",\"token\":\"' . $token . '\",\"public_key\":\"" . $clientPub . "\"}");',
+            ':local payload ("{\\"site_id\\":" . $siteId . ",\\"token\\":\\"'.$token.'\\",\\"public_key\\":\\"" . $clientPub . "\\"}");',
             ':local reg [/tool fetch url="'.$registerUrl.'" http-method=post http-header-field="Content-Type: application/json" http-data=$payload check-certificate=yes output=user as-value];',
             ':local regData ($reg->"data");',
             ':if ([:find $regData "QUEUED"] = nil) do={ :error "Panel registration failed. Generate a fresh command from the panel." };',
             ':put "JM Managed VPN: public key registered. Server activation will complete automatically."'
         ];
-        return ":onerror err in={ ".implode(" ",$lines)." } do={ :put (\"JM Managed VPN FAILED: \" . $err) };";
+        return ":onerror err in={ ".implode(" ",$lines)." } do={ :put \"JM Managed VPN FAILED. Check the preceding RouterOS error.\" };";
     }
+
     public static function cleanupCommands(int $siteId): string
     {
         if($siteId<1) throw new InvalidArgumentException('Invalid Managed VPN site ID.');
