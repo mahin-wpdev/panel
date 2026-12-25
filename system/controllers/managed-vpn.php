@@ -236,7 +236,7 @@ $q=$db->prepare($sql);$q->execute($siteArgs);$sites=$q->fetchAll(PDO::FETCH_ASSO
 $sql="SELECT r.*,c.username customer_username,(SELECT j.status FROM tbl_managed_vpn_provision_jobs j WHERE j.request_id=r.id LIMIT 1) provision_job_status,(SELECT s.provisioning_state FROM tbl_managed_vpn_sites s WHERE s.customer_id=r.customer_id AND s.lan_cidr=r.lan_cidr ORDER BY s.id DESC LIMIT 1) provision_state FROM tbl_managed_vpn_site_requests r JOIN tbl_customers c ON c.id=r.customer_id".($reqWhere?' WHERE '.implode(' AND ',$reqWhere):'').' ORDER BY r.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($reqArgs);$siteRequests=$q->fetchAll(PDO::FETCH_ASSOC);
 $paymentWhere=[];$paymentArgs=[];
-if($reseller){$paymentWhere[]='p.reseller_id=?';$paymentArgs[]=$rid;}
+if($reseller){$paymentWhere[]='p.reseller_id=?';$paymentArgs[]=$rid;}elseif(!$admin){$paymentWhere[]='p.customer_id=?';$paymentArgs[]=$uid;}
 $sql="SELECT p.*,c.username customer_username,pl.name plan_name FROM tbl_managed_vpn_payments p JOIN tbl_customers c ON c.id=p.customer_id JOIN tbl_managed_vpn_plans pl ON pl.id=p.plan_id".($paymentWhere?' WHERE '.implode(' AND ',$paymentWhere):'').' ORDER BY p.id DESC LIMIT 100';
 $q=$db->prepare($sql);$q->execute($paymentArgs);$payments=$q->fetchAll(PDO::FETCH_ASSOC);
 $plans=ORM::for_table('tbl_managed_vpn_plans')->where('enabled',1)->order_by_asc('price')->find_array();
