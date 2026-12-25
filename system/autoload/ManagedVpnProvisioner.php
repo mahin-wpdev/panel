@@ -78,6 +78,7 @@ final class ManagedVpnProvisioner
             $peerAdded = true;
             $save = self::run([self::WG_QUICK,'save',self::IFACE],20);
             if ($save['code'] !== 0) throw new RuntimeException('wg-quick save failed: '.self::safeError($save['err']));
+            self::ensureSiteSnat($valid['cidr'],$siteId);
             $db->beginTransaction();
             $q = $db->prepare("UPDATE tbl_managed_vpn_sites SET status='active',provisioning_state='provisioned',provisioned_at=NOW(),provisioning_error=NULL,updated_at=NOW() WHERE id=? AND operation_key=? AND provisioning_state='provisioning'");
             $q->execute([$siteId,$operationKey]);
@@ -100,6 +101,37 @@ final class ManagedVpnProvisioner
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
+        }
+    }
+
+    private static function ensureSiteSnat(string $lanCidr,int $siteId): void
+    {
+        $config='/etc/nftables.conf';
+        $rule='oifname "wg-mgmt" ip saddr 10.201.0.0/16 ip daddr '.$lanCidr.' snat to 10.201.10.1';
+        $contents=@file_get_contents($config);
+        if(!is_string($contents) || strpos($contents,'chain postrouting {')===false) throw new RuntimeException('nftables postrouting configuration is unavailable.');
+        $backup=$config.'.pre-jm-managed-vpn-site-'.$siteId;
+        $changed=false;
+        if(strpos($contents,$rule)===false){
+            if(!is_file($backup) && !@copy($config,$backup)) throw new RuntimeException('Could not back up nftables configuration.');
+            $start=strpos($contents,'chain postrouting {');
+            $close=strpos($contents,"\n    }",$start);
+            if($close===false) throw new RuntimeException('Could not locate nftables postrouting chain end.');
+            $updated=substr_replace($contents,"\n        ".$rule,$close,0);
+            if(file_put_contents($config,$updated,LOCK_EX)===false) throw new RuntimeException('Could not persist site SNAT rule.');
+            $changed=true;
+        }
+        $live=self::run(['/usr/sbin/nft','list','chain','ip','nat','postrouting'],10);
+        if($live['code']!==0) {
+            if($changed && is_file($backup)) @copy($backup,$config);
+            throw new RuntimeException('Could not inspect live nftables postrouting rules.');
+        }
+        if(strpos($live['out'],$rule)===false){
+            $add=self::run(['/usr/sbin/nft','add','rule','ip','nat','postrouting','oifname','wg-mgmt','ip','saddr','10.201.0.0/16','ip','daddr',$lanCidr,'snat','to','10.201.10.1'],10);
+            if($add['code']!==0){
+                if($changed && is_file($backup)) @copy($backup,$config);
+                throw new RuntimeException('Could not activate site SNAT rule: '.self::safeError($add['err']));
+            }
         }
     }
 

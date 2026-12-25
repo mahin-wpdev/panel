@@ -57,6 +57,7 @@ final class ManagedVpnLifecycle
 
                         if ($state === 'provisioned') {
                             self::removePeer($site);
+                            self::removeSiteSnat((string)$site['lan_cidr'],(int)$site['id']);
                             $stats['revoked']++;
                         }
 
@@ -103,6 +104,27 @@ final class ManagedVpnLifecycle
             fclose($lock);
         }
         return $stats;
+    }
+
+    private static function removeSiteSnat(string $lanCidr,int $siteId): void
+    {
+        $config='/etc/nftables.conf';
+        $rule='oifname "wg-mgmt" ip saddr 10.201.0.0/16 ip daddr '.$lanCidr.' snat to 10.201.10.1';
+        $contents=@file_get_contents($config);
+        if(is_string($contents) && strpos($contents,$rule)!==false){
+            $backup=$config.'.pre-jm-managed-vpn-expire-'.$siteId;
+            if(!is_file($backup) && !@copy($config,$backup)) throw new RuntimeException('Could not back up nftables config before SNAT cleanup.');
+            $updated=str_replace("        ".$rule."\n",'',$contents);
+            if(file_put_contents($config,$updated,LOCK_EX)===false) throw new RuntimeException('Could not persist SNAT cleanup.');
+        }
+        $live=self::run(['/usr/sbin/nft','-a','list','chain','ip','nat','postrouting'],10);
+        if($live['code']!==0) throw new RuntimeException('Could not inspect nftables before SNAT cleanup.');
+        foreach(preg_split('/\\r?\\n/',trim($live['out']))?:[] as $line){
+            if(strpos($line,$rule)!==false && preg_match('/# handle (\\d+)$/',$line,$m)){
+                $del=self::run(['/usr/sbin/nft','delete','rule','ip','nat','postrouting','handle',$m[1]],10);
+                if($del['code']!==0) throw new RuntimeException('Could not remove expired site SNAT rule.');
+            }
+        }
     }
 
     private static function assertInterfaceAvailable(): void
