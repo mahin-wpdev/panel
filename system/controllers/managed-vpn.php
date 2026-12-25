@@ -35,7 +35,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $raw=trim((string)_post('token'));
             if(!preg_match('/^[A-Za-z0-9_-]{40,60}$/',$raw)) throw new RuntimeException('Invalid or expired download token.');
             $db->beginTransaction();
-            $q=$db->prepare("SELECT t.*,t.expires_at token_expires_at,s.name,s.vpn_address,s.lan_cidr,s.peer_public_key,s.private_key_ciphertext,s.private_key_nonce,s.status site_status,s.provisioning_state,sub.status subscription_status,sub.expires_at subscription_expires_at FROM tbl_managed_vpn_config_tokens t JOIN tbl_managed_vpn_sites s ON s.id=t.site_id JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE t.token_hash=? LIMIT 1 FOR UPDATE");
+            $q=$db->prepare("SELECT t.*,t.expires_at token_expires_at,s.name,s.vpn_address,s.lan_cidr,s.peer_public_key,s.private_key_ciphertext,s.private_key_nonce,s.status site_status,s.provisioning_state,sub.status subscription_status,sub.expires_at subscription_expires_at FROM tbl_managed_vpn_config_tokens t JOIN tbl_managed_vpn_sites s ON s.id=t.site_id JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE t.token_hash=? AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1 FOR UPDATE");
             $q->execute([hash('sha256',$raw)]); $row=$q->fetch(PDO::FETCH_ASSOC);
             if(!$row || $row['used_at']!==null || strtotime($row['token_expires_at'])<=time()) throw new RuntimeException('Download token expired or already used.');
             if(!$admin && (int)$row['customer_id']!==$uid) throw new RuntimeException('This VPN configuration belongs to another customer.');
@@ -88,7 +88,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $msg='Provisioning job queued. The secure worker will process it shortly; no private key is shown here.';
         }elseif($act==='config-issue'&&($admin||$customer)){
             $siteId=(int)_post('site_id');
-            $q=$db->prepare("SELECT s.id,s.customer_id FROM tbl_managed_vpn_sites s JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE s.id=? AND s.status='active' AND s.provisioning_state='provisioned' AND sub.status='active' AND sub.expires_at>NOW() LIMIT 1");
+            $q=$db->prepare("SELECT s.id,s.customer_id FROM tbl_managed_vpn_sites s JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE s.id=? AND s.status='active' AND s.provisioning_state='provisioned' AND sub.status='active' AND sub.expires_at>NOW() AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1");
             $q->execute([$siteId]); $site=$q->fetch(PDO::FETCH_ASSOC);
             if(!$site || (!$admin && (int)$site['customer_id']!==$uid)) throw new RuntimeException('Active VPN site not found for this account.');
             $format=(string)_post('format');
