@@ -3,19 +3,12 @@
 {literal}
 .sms-hub{background:#fff;border:1px solid #e7ebf0;border-radius:12px;padding:20px;margin-bottom:18px;box-shadow:0 2px 8px rgba(15,23,42,.035)}
 .sms-hub h2{font-size:21px;font-weight:650;margin:0 0 6px;color:#172033}.sms-hub p{color:#64748b;margin:0}
-.sms-nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.sms-nav a{display:inline-flex;align-items:center;gap:7px;padding:9px 13px;border:1px solid #e5eaf0;border-radius:8px;color:#475569;background:#fff;font-weight:600}.sms-nav a.active{background:#172f55;border-color:#172f55;color:#fff;text-decoration:none}.sms-panel{border:1px solid #e7ebf0;border-radius:11px;box-shadow:none;margin-bottom:16px}.sms-panel>.box-header{border-bottom:1px solid #edf0f4;padding:14px 17px}.sms-panel>.box-body{padding:17px}.sms-stat{border:1px solid #e7ebf0;border-radius:10px;padding:16px;background:#fff}.sms-stat strong{display:block;font-size:24px;color:#172033}.sms-stat span{font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
+.sms-panel{border:1px solid #e7ebf0;border-radius:11px;box-shadow:none;margin-bottom:16px}.sms-panel>.box-header{border-bottom:1px solid #edf0f4;padding:14px 17px}.sms-panel>.box-body{padding:17px}.sms-stat{border:1px solid #e7ebf0;border-radius:10px;padding:16px;background:#fff}.sms-stat strong{display:block;font-size:24px;color:#172033}.sms-stat span{font-size:12px;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
 {/literal}
 </style>
 <div class="sms-hub">
  <h2><i class="fa fa-mobile"></i> JM SMS Gateway</h2><p>Manage Android devices, delivery access and gateway integration from one place.</p>
- <nav class="sms-nav">
-  <a class="{if $sms_gateway_section=='overview'}active{/if}" href="{Text::url('settings/sms-gateway')}&amp;section=overview">Overview</a>
-  <a class="{if $sms_gateway_section=='devices'}active{/if}" href="{Text::url('settings/sms-gateway')}&amp;section=devices">Devices</a>
-  <a class="{if $sms_gateway_section=='policies'}active{/if}" href="{Text::url('settings/sms-gateway')}&amp;section=policies">Policies</a>
-  <a class="{if $sms_gateway_section=='resellers'}active{/if}" href="{Text::url('settings/sms-gateway')}&amp;section=resellers">Reseller Access</a>
-  <a class="{if $sms_gateway_section=='api'}active{/if}" href="{Text::url('settings/sms-gateway')}&amp;section=api">API &amp; Setup</a>
-  <a class="{if $sms_gateway_section=='diagnostics'}active{/if}" href="{Text::url('settings/sms-gateway')}&amp;section=diagnostics">Test &amp; Logs</a>
- </nav>
+
 </div>
 {if $sms_gateway_section=='overview'}
 <div class="row"><div class="col-sm-4"><div class="sms-stat"><span>Online devices</span><strong>{$sms_gateway_online_count}</strong></div></div><div class="col-sm-4"><div class="sms-stat"><span>Offline devices</span><strong>{$sms_gateway_offline_count}</strong></div></div><div class="col-sm-4"><div class="sms-stat"><span>Disabled devices</span><strong>{$sms_gateway_disabled_count}</strong></div></div></div>

@@ -355,6 +355,10 @@
                             return li;
                         }
                         function makeSubgroup(title, icon, list) { return makeGroup(title, icon, list, 'menu-new-subcategory'); }
+                        // Keep SMS Gateway sections nested under Settings & Website > JM SMS Gateway.
+                        var smsGatewayPages = groups.settings.filter(function (page) { return page.route === 'settings/sms-gateway'; });
+                        groups.settings = groups.settings.filter(function (page) { return page.route !== 'settings/sms-gateway'; });
+                        if (smsGatewayPages.length) groups.settings.push({el:makeSubgroup('JM SMS Gateway','fa fa-mobile',smsGatewayPages)});
                         // Build the two-level network hierarchy without changing any page URL.
                         var netEquipment = [], fiber = [], maps = [];
                         groups.network.forEach(function (page) {
@@ -716,12 +720,12 @@
                                 <li class="treeview {if $_routes[1] eq 'sms-gateway'}active{/if}">
                                     <a href="#"><i class="fa fa-mobile"></i> JM SMS Gateway <i class="fa fa-angle-left pull-right"></i></a>
                                     <ul class="treeview-menu">
-                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=overview">Overview</a></li>
-                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=devices">Devices</a></li>
-                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=policies">Policies</a></li>
-                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=resellers">Reseller Access</a></li>
-                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=api">API &amp; Setup</a></li>
-                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=diagnostics">Test &amp; Logs</a></li>
+                                        <li class="{if $_routes[1] eq 'sms-gateway' && $sms_gateway_section eq 'overview'}active{/if}"><a href="{Text::url('settings/sms-gateway')}&amp;section=overview">Overview</a></li>
+                                        <li class="{if $_routes[1] eq 'sms-gateway' && $sms_gateway_section eq 'devices'}active{/if}"><a href="{Text::url('settings/sms-gateway')}&amp;section=devices">Devices</a></li>
+                                        <li class="{if $_routes[1] eq 'sms-gateway' && $sms_gateway_section eq 'policies'}active{/if}"><a href="{Text::url('settings/sms-gateway')}&amp;section=policies">Policies</a></li>
+                                        <li class="{if $_routes[1] eq 'sms-gateway' && $sms_gateway_section eq 'resellers'}active{/if}"><a href="{Text::url('settings/sms-gateway')}&amp;section=resellers">Reseller Access</a></li>
+                                        <li class="{if $_routes[1] eq 'sms-gateway' && $sms_gateway_section eq 'api'}active{/if}"><a href="{Text::url('settings/sms-gateway')}&amp;section=api">API &amp; Setup</a></li>
+                                        <li class="{if $_routes[1] eq 'sms-gateway' && $sms_gateway_section eq 'diagnostics'}active{/if}"><a href="{Text::url('settings/sms-gateway')}&amp;section=diagnostics">Test &amp; Logs</a></li>
                                     </ul>
                                 </li>
                                 <li {if $_routes[0] eq 'customfield' }class="active" {/if}><a
