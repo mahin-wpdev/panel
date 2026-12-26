@@ -161,7 +161,8 @@
                 <style>{literal}.sidebar-menu > li.agent-hide{display:none!important}{/literal}</style>
                 {/if}
                 <script>{literal}
-                document.addEventListener('DOMContentLoaded', function () {
+                (function () {
+                    function initAdminNavigation() {
                     // Connect visible form labels to their controls for assistive technology.
                     var formControls = document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea');
                     formControls.forEach(function (control, index) {
@@ -270,9 +271,8 @@
                         addPage('reseller/resellers', 'Reseller List', 'fa fa-handshake-o');
                         addPage('reseller/resellers/add', 'Add Reseller', 'fa fa-user-plus');
                         addPage('reseller/resellers', 'Suspended Resellers', 'fa fa-ban', {status:'suspended'});
-                        addPage('reseller/ownership', 'Customer Management', 'fa fa-users');
+                        addPage('reseller/ownership', 'Customer Ownership', 'fa fa-users');
                         addPage('reseller/packages', 'Package Management', 'fa fa-cubes');
-                        addPage('reseller/wallets/commission-reports', 'Commission Reports', 'fa fa-bar-chart');
                         addPage('reseller/payment-review', 'All Payment History', 'fa fa-list-alt');
                         addPage('olts', 'OLT List', 'fa fa-server');
                         addPage('onus', 'All ONU', 'fa fa-sitemap');
@@ -372,8 +372,8 @@
                         if (fiber.length) groups.network.push({el:makeSubgroup('Fiber Network','fa fa-sitemap',fiber)});
                         if (maps.length) groups.network.push({el:makeSubgroup('Network Maps','fa fa-map',maps)});
                         // Keep all Static Pages together as a nested item inside Settings.
-                        var staticPages = groups.settings.filter(function (page) { return page.route.indexOf('pages/') === 0; });
-                        groups.settings = groups.settings.filter(function (page) { return page.route.indexOf('pages/') !== 0; });
+                        var staticPages = groups.settings.filter(function (page) { return page.route && page.route.indexOf('pages/') === 0; });
+                        groups.settings = groups.settings.filter(function (page) { return !page.route || page.route.indexOf('pages/') !== 0; });
                         if (staticPages.length) groups.settings.push({el:makeSubgroup('Static Pages','fa fa-file-text-o',staticPages)});
                         var dashboardPage = pages.find(function (p) { return p.route === 'dashboard'; });
                         while (menu.firstChild) menu.removeChild(menu.firstChild);
@@ -403,7 +403,14 @@
                         // Expose only the custom navigation after legacy items are replaced.
                         menu.classList.add('menu-ready');
                     }
-                });
+                    }
+                    // AJAX page swaps may evaluate this script after DOMContentLoaded.
+                    if (document.readyState === 'loading') {
+                        document.addEventListener('DOMContentLoaded', initAdminNavigation);
+                    } else {
+                        initAdminNavigation();
+                    }
+                })();
                 {/literal}</script>
                 <ul class="sidebar-menu" data-widget="tree">
                     <li class="{if $_admin['user_type'] eq 'Agent'}reseller-nav-item {/if}{if $_system_menu eq 'dashboard' }active{/if}">
