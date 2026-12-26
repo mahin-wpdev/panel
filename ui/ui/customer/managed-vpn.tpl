@@ -77,6 +77,7 @@
             </div>
             <div class="jm-vpn-details">
               <div><span>VPN IP</span><strong>{$s.vpn_address|escape}</strong></div>
+              <div><span>Public Winbox</span><strong>160.236.59.73:{$s.public_winbox_port|escape}</strong></div>
               <div><span>Router LAN</span><strong>{$s.lan_cidr|escape}</strong></div>
               <div><span>Provisioning</span><strong>{$s.provisioning_state|escape}</strong></div>
               <div><span>Last Handshake</span><strong>{if $s.last_handshake}{$s.last_handshake|escape}{else}Waiting for router{/if}</strong></div>

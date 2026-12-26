@@ -25,6 +25,7 @@ final class ManagedVpnProvisioner
         $siteId = 0;
         $publicKey = '';
         $peerAdded = false;
+        $publicWinboxPort = 0;
         try {
             self::assertInterface();
             $db->beginTransaction();
@@ -79,6 +80,8 @@ final class ManagedVpnProvisioner
             $save = self::run([self::WG_QUICK,'save',self::IFACE],20);
             if ($save['code'] !== 0) throw new RuntimeException('wg-quick save failed: '.self::safeError($save['err']));
             self::ensureSiteSnat($valid['cidr'],$siteId);
+            require_once __DIR__ . '/ManagedVpnPublicAccess.php';
+            $publicWinboxPort = ManagedVpnPublicAccess::enable($db, $siteId, $vpnAddress);
             $db->beginTransaction();
             $q = $db->prepare("UPDATE tbl_managed_vpn_sites SET status='active',provisioning_state='provisioned',provisioned_at=NOW(),provisioning_error=NULL,updated_at=NOW() WHERE id=? AND operation_key=? AND provisioning_state='provisioning'");
             $q->execute([$siteId,$operationKey]);
@@ -86,9 +89,19 @@ final class ManagedVpnProvisioner
             self::event($db,$siteId,(int)$row['customer_id'],(int)$row['reseller_id'],'peer_provisioned','WireGuard peer provisioned on wg-mgmt; RouterOS import is still pending.');
             $db->commit();
             sodium_memzero($keys['private']);
-            return ['site_id'=>$siteId,'vpn_address'=>$vpnAddress,'lan_cidr'=>$valid['cidr'],'public_key'=>$publicKey,'state'=>'provisioned','router_config'=>'pending'];
+            return ['site_id'=>$siteId,'vpn_address'=>$vpnAddress,'lan_cidr'=>$valid['cidr'],'public_winbox_port'=>$publicWinboxPort,'public_key'=>$publicKey,'state'=>'provisioned','router_config'=>'pending'];
         } catch (Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
+            if ($siteId > 0) {
+                try {
+                    require_once __DIR__ . '/ManagedVpnPublicAccess.php';
+                    $cleanup = $db->prepare('SELECT id,vpn_address,public_winbox_port FROM tbl_managed_vpn_sites WHERE id=?');
+                    $cleanup->execute([$siteId]);
+                    if ($failedSite = $cleanup->fetch(PDO::FETCH_ASSOC)) ManagedVpnPublicAccess::disable($failedSite);
+                } catch (Throwable $cleanupError) {
+                    error_log('Managed VPN public Winbox rollback failed for site '.$siteId.': '.$cleanupError->getMessage());
+                }
+            }
             if ($peerAdded && $publicKey !== '') {
                 self::run([self::WG,'set',self::IFACE,'peer',$publicKey,'remove'],15);
                 self::run([self::WG_QUICK,'save',self::IFACE],20);

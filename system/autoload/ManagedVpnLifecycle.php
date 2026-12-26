@@ -57,6 +57,8 @@ final class ManagedVpnLifecycle
 
                         if ($state === 'provisioned') {
                             self::removePeer($site);
+                            require_once __DIR__ . '/ManagedVpnPublicAccess.php';
+                            ManagedVpnPublicAccess::disable($site);
                             self::removeSiteSnat((string)$site['lan_cidr'],(int)$site['id']);
                             $stats['revoked']++;
                         }
