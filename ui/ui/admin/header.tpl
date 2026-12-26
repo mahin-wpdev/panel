@@ -53,9 +53,6 @@
         body.reseller-ui .reseller-wallet-topbar .wallet-caption{font-size:11px;opacity:.8}
         @media(max-width:767px){body.reseller-ui .reseller-wallet-topbar>a{padding:0 8px!important;margin:8px 2px;gap:4px}body.reseller-ui .reseller-wallet-topbar .wallet-caption{display:none}}
         body.reseller-ui .main-sidebar .sidebar-menu>li>a{padding-top:12px;padding-bottom:12px}
-        /* Keep the legacy PHPNuxBill navigation hidden until the custom Admin menu replaces it. */
-        body:not(.reseller-ui) .main-sidebar .sidebar-menu{visibility:hidden}
-        body:not(.reseller-ui) .main-sidebar .sidebar-menu.menu-ready{visibility:visible}
         body.reseller-ui .main-sidebar .treeview-menu>li>a{padding-top:9px;padding-bottom:9px}
         body.reseller-ui .sidebar-menu>li:not(.reseller-nav-item){display:none!important}
         body.reseller-ui .sidebar-menu>li.reseller-nav-item{display:block!important}
