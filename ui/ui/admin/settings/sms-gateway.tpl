@@ -5,6 +5,22 @@
             <div class="box-header with-border"><h3 class="box-title"><i class="fa fa-mobile"></i> Android SMS Gateway Settings</h3></div>
             <div class="box-body">
                 <p class="text-muted">Register JM SMS Gateway Android devices, issue credentials, assign each device to Admin or a reseller, and control the app handshake interval.</p>
+                <div class="box box-info">
+                    <div class="box-header with-border"><h4 class="box-title"><i class="fa fa-link"></i> JM SMS Gateway API URL</h4></div>
+                    <div class="box-body">
+                        <div class="form-group">
+                            <label for="jm-sms-api-base-url">API Base URL (enter this in the Android app)</label>
+                            <input id="jm-sms-api-base-url" class="form-control" type="url" readonly value="{$sms_gateway_api_base_url|escape}" onclick="this.select()">
+                            <p class="help-block">Click the field to select the complete URL. Use this base URL in JM SMS Gateway → Settings → API URL. Do not append an endpoint path.</p>
+                        </div>
+                        <div class="row">
+                            <div class="col-sm-6"><strong>Handshake</strong><br><code>{$sms_gateway_api_base_url|escape}/handshake?device_id=DEVICE_ID</code></div>
+                            <div class="col-sm-6"><strong>Incoming SMS</strong><br><code>{$sms_gateway_api_base_url|escape}/incoming</code></div>
+                            <div class="col-sm-6" style="margin-top:10px"><strong>Outgoing SMS queue</strong><br><code>{$sms_gateway_api_base_url|escape}/outbox?device_id=DEVICE_ID&amp;limit=20</code></div>
+                            <div class="col-sm-6" style="margin-top:10px"><strong>Delivery status</strong><br><code>{$sms_gateway_api_base_url|escape}/outbox/ID/status</code></div>
+                        </div>
+                    </div>
+                </div>
                 {if $sms_gateway_issued_credential}
                     <div class="alert alert-success">
                         <h4><i class="fa fa-check-circle"></i> New device credential issued</h4>

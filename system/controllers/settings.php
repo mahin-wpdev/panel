@@ -60,6 +60,9 @@ switch ($action) {
     case 'sms-gateway':
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) _alert('You do not have permission to access this page', 'danger', 'dashboard');
         $config['sms_gateway_heartbeat_minutes'] = max(1, min(1440, (int)($config['sms_gateway_heartbeat_minutes'] ?? 10)));
+        // Keep the Android app endpoint aligned with the documented, live API route.
+        $smsGatewayApiBaseUrl = rtrim((string)APP_URL, '/') . '/api/sms-gateway/v1';
+        $ui->assign('sms_gateway_api_base_url', $smsGatewayApiBaseUrl);
         $ui->assign('_c', $config);
         $ui->assign('sms_gateway_heartbeat_options', [1, 2, 5, 10, 15, 30, 60, 120, 360, 720, 1440]);
         $ui->assign('sms_global_enabled',ResellerSmsManagement::globalEnabled());
