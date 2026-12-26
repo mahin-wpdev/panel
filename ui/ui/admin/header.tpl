@@ -308,6 +308,7 @@
                             if (r === 'managed-vpn') return 'network';
                             if (matches(page, ['customers','customers/list','reseller/ownership','plan/list','plan/refill','plan/recharge'])) return 'customers';
                             if (matches(page, ['reseller/packages','coupons','plan/voucher','plan/deposit','services/balance','services/hotspot','services/pppoe','services/vpn','bandwidth/list'])) return 'plans';
+                            if (r.indexOf('reseller/wallets/') === 0) return 'wallet';
                             if (r === 'reseller/dashboard' || r.indexOf('reseller/resellers') === 0) return 'resellers';
                             if (r === 'reseller/wallets' && page.hash === '#payment-defaults') return 'payments';
                             if (r === 'reseller/payment-review') return 'payments';
