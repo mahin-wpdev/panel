@@ -31,7 +31,33 @@ $writeEvent=function(int $customerId,int $resellerId,string $type,string $detail
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!Csrf::check(_post('csrf_token'))){http_response_code(400);$err='Invalid CSRF token.';}
     else try{
-        if($act==='purchase' && $customer){
+        if($act==='site-access-save' && ($admin||$customer||$reseller)){
+            $siteId=(int)_post('site_id');
+            $q=$db->prepare('SELECT id,customer_id,reseller_id,status,provisioning_state FROM tbl_managed_vpn_sites WHERE id=? LIMIT 1');
+            $q->execute([$siteId]); $owned=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$owned || ($customer && (int)$owned['customer_id']!==$uid) || ($reseller && (int)$owned['reseller_id']!==$rid)) throw new RuntimeException('VPN router site not found for this account.');
+            if($owned['status']!=='active'||$owned['provisioning_state']!=='provisioned') throw new RuntimeException('Only active, provisioned router sites can change public access.');
+            $defs=[
+                'winbox'=>['flag'=>'enable_winbox','field'=>'router_winbox_port','default'=>28291],
+                'ssh'=>['flag'=>'enable_ssh','field'=>'router_ssh_port','default'=>22],
+                'api'=>['flag'=>'enable_api','field'=>'router_api_port','default'=>8728],
+                'webfig_https'=>['flag'=>'enable_webfig_https','field'=>'router_webfig_https_port','default'=>443],
+            ];
+            $values=[];
+            foreach($defs as $key=>$def){
+                $enabled=(string)_post('enable_'.$key)==='1';
+                $raw=trim((string)_post($def['field']));
+                $port=$raw===''?($key==='winbox'?28291:null):filter_var($raw,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>65535]]);
+                if($raw!==''&&$port===false) throw new InvalidArgumentException('Invalid MikroTik port for '.str_replace('_',' ',$key).'.');
+                if($enabled&&$port===null) throw new InvalidArgumentException('Enter the MikroTik-side port before enabling '.str_replace('_',' ',$key).'.');
+                $values[$def['flag']]=$enabled?1:0; $values[$def['field']]=$port;
+            }
+            $values['public_access_configured']=0;
+            $sql='UPDATE tbl_managed_vpn_sites SET '.implode(',',array_map(fn($k)=>$k.'=?',array_keys($values))).',updated_at=NOW() WHERE id=?';
+            $q=$db->prepare($sql); $q->execute([...array_values($values),$siteId]);
+            $writeEvent((int)$owned['customer_id'],(int)$owned['reseller_id'],'public_access_settings_updated','Site #'.$siteId.' · service settings changed; run newly generated MikroTik commands to apply router-side changes.');
+            $msg='Access settings saved. Generate a fresh MikroTik command and run it on the router; public forwarding will reconcile through the secure worker.';
+        }elseif($act==='purchase' && $customer){
             $pid=(int)_post('plan_id'); $operationKey=strtolower(trim((string)_post('operation_key')));
             $result=ManagedVpnBilling::purchaseWithWallet($uid,$pid,$operationKey);
             $msg='VPN subscription is active. Subscription #'.$result['subscription_id'].' · Paid ৳'.number_format((float)$result['amount'],2).'. You can now create your MikroTik site.';
@@ -46,7 +72,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $raw=trim((string)_post('token'));
             if(!preg_match('/^[A-Za-z0-9_-]{40,60}$/',$raw)) throw new RuntimeException('Invalid or expired download token.');
             $db->beginTransaction();
-            $q=$db->prepare("SELECT t.*,t.expires_at token_expires_at,s.name,s.vpn_address,s.lan_cidr,s.reseller_id,s.peer_public_key,s.private_key_ciphertext,s.private_key_nonce,s.routeros_username,s.routeros_password_ciphertext,s.routeros_password_nonce,s.status site_status,s.provisioning_state,sub.status subscription_status,sub.expires_at subscription_expires_at FROM tbl_managed_vpn_config_tokens t JOIN tbl_managed_vpn_sites s ON s.id=t.site_id JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE t.token_hash=? AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1 FOR UPDATE");
+            $q=$db->prepare("SELECT t.*,t.expires_at token_expires_at,s.name,s.vpn_address,s.lan_cidr,s.reseller_id,s.peer_public_key,s.private_key_ciphertext,s.private_key_nonce,s.routeros_username,s.routeros_password_ciphertext,s.routeros_password_nonce,s.router_winbox_port,s.router_ssh_port,s.router_api_port,s.router_webfig_https_port,s.enable_winbox,s.enable_ssh,s.enable_api,s.enable_webfig_https,s.status site_status,s.provisioning_state,sub.status subscription_status,sub.expires_at subscription_expires_at FROM tbl_managed_vpn_config_tokens t JOIN tbl_managed_vpn_sites s ON s.id=t.site_id JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id WHERE t.token_hash=? AND (sub.amount=0 AND sub.billing_status='not_required' OR sub.amount>0 AND sub.billing_status IN ('paid','settled')) LIMIT 1 FOR UPDATE");
             $q->execute([hash('sha256',$raw)]); $row=$q->fetch(PDO::FETCH_ASSOC);
             if(!$row || $row['used_at']!==null || strtotime($row['token_expires_at'])<=time()) throw new RuntimeException('Download token expired or already used.');
             if($act==='config-copy' && ($row['format']??'')!=='routeros') throw new RuntimeException('This token was not issued for MikroTik RouterOS commands.');
@@ -71,7 +97,15 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     'site_id'=>$siteId,
                     'customer_id'=>(int)$row['customer_id'],
                     'vpn_address'=>(string)$row['vpn_address'],
-                    'lan_cidr'=>(string)$row['lan_cidr']
+                    'lan_cidr'=>(string)$row['lan_cidr'],
+                    'router_winbox_port'=>(int)$row['router_winbox_port'],
+                    'router_ssh_port'=>(int)$row['router_ssh_port'],
+                    'router_api_port'=>(int)$row['router_api_port'],
+                    'router_webfig_https_port'=>(int)$row['router_webfig_https_port'],
+                    'enable_winbox'=>(int)$row['enable_winbox'],
+                    'enable_ssh'=>(int)$row['enable_ssh'],
+                    'enable_api'=>(int)$row['enable_api'],
+                    'enable_webfig_https'=>(int)$row['enable_webfig_https']
                 ],$pub[0],$raw,APP_URL.'/?_route=managed-vpn-register',(string)$row['routeros_username'],$routerPassword);
                 } finally { sodium_memzero($routerPassword); }
             }else{
@@ -243,7 +277,7 @@ if($reseller){
 }
 $sql='SELECT s.*,p.name plan_name,c.username customer_username FROM tbl_managed_vpn_subscriptions s JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id JOIN tbl_customers c ON c.id=s.customer_id'.($subWhere?' WHERE '.implode(' AND ',$subWhere):'').' ORDER BY s.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($subArgs);$subs=$q->fetchAll(PDO::FETCH_ASSOC);
-$sql="SELECT s.id,s.customer_id,s.reseller_id,s.subscription_id,s.name,s.lan_cidr,s.virtual_cidr,s.vpn_address,s.public_winbox_port,s.wg_interface,s.peer_public_key,s.status,s.provisioning_state,s.last_handshake,CASE WHEN s.last_handshake>=DATE_SUB(NOW(),INTERVAL 10 MINUTE) THEN 'online' ELSE 'offline' END tunnel_status,s.created_at,c.username customer_username FROM tbl_managed_vpn_sites s JOIN tbl_customers c ON c.id=s.customer_id".($siteWhere?' WHERE '.implode(' AND ',$siteWhere):'').' ORDER BY s.id DESC LIMIT 200';
+$sql="SELECT s.*,CASE WHEN s.last_handshake>=DATE_SUB(NOW(),INTERVAL 10 MINUTE) THEN 'online' ELSE 'offline' END tunnel_status,c.username customer_username FROM tbl_managed_vpn_sites s JOIN tbl_customers c ON c.id=s.customer_id".($siteWhere?' WHERE '.implode(' AND ',$siteWhere):'').' ORDER BY s.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($siteArgs);$sites=$q->fetchAll(PDO::FETCH_ASSOC);
 $sql="SELECT r.*,c.username customer_username,(SELECT j.status FROM tbl_managed_vpn_provision_jobs j WHERE j.request_id=r.id LIMIT 1) provision_job_status,(SELECT s.provisioning_state FROM tbl_managed_vpn_sites s WHERE s.customer_id=r.customer_id AND s.lan_cidr=r.lan_cidr ORDER BY s.id DESC LIMIT 1) provision_state FROM tbl_managed_vpn_site_requests r JOIN tbl_customers c ON c.id=r.customer_id".($reqWhere?' WHERE '.implode(' AND ',$reqWhere):'').' ORDER BY r.id DESC LIMIT 200';
 $q=$db->prepare($sql);$q->execute($reqArgs);$siteRequests=$q->fetchAll(PDO::FETCH_ASSOC);

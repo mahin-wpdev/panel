@@ -95,7 +95,7 @@ final class ManagedVpnProvisioner
             if ($siteId > 0) {
                 try {
                     require_once __DIR__ . '/ManagedVpnPublicAccess.php';
-                    $cleanup = $db->prepare('SELECT id,vpn_address,public_winbox_port FROM tbl_managed_vpn_sites WHERE id=?');
+                    $cleanup = $db->prepare('SELECT * FROM tbl_managed_vpn_sites WHERE id=?');
                     $cleanup->execute([$siteId]);
                     if ($failedSite = $cleanup->fetch(PDO::FETCH_ASSOC)) ManagedVpnPublicAccess::disable($failedSite);
                 } catch (Throwable $cleanupError) {

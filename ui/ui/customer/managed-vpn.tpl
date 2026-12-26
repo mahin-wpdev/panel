@@ -1,5 +1,5 @@
 {include file="customer/header.tpl"}
-<link rel="stylesheet" href="{$app_url}/ui/ui/styles/jm-managed-vpn.css?v=20261226-1">
+<link rel="stylesheet" href="{$app_url}/ui/ui/styles/jm-managed-vpn.css?v=20261226-2">
 <div class="jm-vpn-page">
   <div class="jm-vpn-hero">
     <div>
@@ -77,11 +77,35 @@
             </div>
             <div class="jm-vpn-details">
               <div><span>VPN IP</span><strong>{$s.vpn_address|escape}</strong></div>
-              <div><span>Public Winbox</span><strong>160.236.59.73:{$s.public_winbox_port|escape}</strong></div>
               <div><span>Router LAN</span><strong>{$s.lan_cidr|escape}</strong></div>
               <div><span>Provisioning</span><strong>{$s.provisioning_state|escape}</strong></div>
               <div><span>Last Handshake</span><strong>{if $s.last_handshake}{$s.last_handshake|escape}{else}Waiting for router{/if}</strong></div>
             </div>
+            {if $s.status eq 'active' && $s.provisioning_state eq 'provisioned'}
+              <div class="jm-vpn-remote-access">
+                <h4>Public Router Access</h4>
+                <p>Connect from any PC using the VPS address. Only services enabled below are forwarded.</p>
+                {if !$s.public_access_configured}<p class="jm-vpn-note">Public forwarding is paused until the router successfully applies and registers the latest MikroTik command.</p>{/if}
+                <div class="jm-vpn-details">
+                  {if $s.public_access_configured && $s.enable_winbox}<div><span>Winbox</span><strong>160.236.59.73:{$s.public_winbox_port|escape} <button type="button" class="jm-vpn-copy-endpoint js-mv-copy-endpoint" data-copy="160.236.59.73:{$s.public_winbox_port|escape}">Copy</button></strong></div>{/if}
+                  {if $s.public_access_configured && $s.enable_ssh && $s.public_ssh_port}<div><span>SSH</span><strong>160.236.59.73:{$s.public_ssh_port|escape} <button type="button" class="jm-vpn-copy-endpoint js-mv-copy-endpoint" data-copy="160.236.59.73:{$s.public_ssh_port|escape}">Copy</button></strong></div>{/if}
+                  {if $s.public_access_configured && $s.enable_api && $s.public_api_port}<div><span>API</span><strong>160.236.59.73:{$s.public_api_port|escape} <button type="button" class="jm-vpn-copy-endpoint js-mv-copy-endpoint" data-copy="160.236.59.73:{$s.public_api_port|escape}">Copy</button></strong></div>{/if}
+                  {if $s.public_access_configured && $s.enable_webfig_https && $s.public_webfig_https_port}<div><span>HTTPS WebFig</span><strong>https://160.236.59.73:{$s.public_webfig_https_port|escape} <button type="button" class="jm-vpn-copy-endpoint js-mv-copy-endpoint" data-copy="https://160.236.59.73:{$s.public_webfig_https_port|escape}">Copy</button></strong></div>{/if}
+                </div>
+                <form class="jm-vpn-site-form jm-vpn-access-form" method="post" action="{Text::url('managed-vpn/site-access-save')}">
+                  <input type="hidden" name="csrf_token" value="{$mv_csrf}"><input type="hidden" name="site_id" value="{$s.id}">
+                  <div class="jm-vpn-section-head"><div><h4>Service Settings</h4><p>Enter the port configured on this MikroTik. Public ports are assigned automatically per router.</p></div></div>
+                  <div class="jm-vpn-access-grid">
+                    <label><span><input type="checkbox" name="enable_winbox" value="1" {if $s.enable_winbox}checked{/if}> Winbox</span><input type="number" min="1" max="65535" name="router_winbox_port" value="{$s.router_winbox_port|default:28291}" placeholder="28291"></label>
+                    <label><span><input type="checkbox" name="enable_ssh" value="1" {if $s.enable_ssh}checked{/if}> SSH</span><input type="number" min="1" max="65535" name="router_ssh_port" value="{$s.router_ssh_port|default:22}" placeholder="22"></label>
+                    <label><span><input type="checkbox" name="enable_api" value="1" {if $s.enable_api}checked{/if}> API</span><input type="number" min="1" max="65535" name="router_api_port" value="{$s.router_api_port|default:8728}" placeholder="8728"></label>
+                    <label><span><input type="checkbox" name="enable_webfig_https" value="1" {if $s.enable_webfig_https}checked{/if}> HTTPS WebFig</span><input type="number" min="1" max="65535" name="router_webfig_https_port" value="{$s.router_webfig_https_port|default:443}" placeholder="443"></label>
+                  </div>
+                  <button class="jm-vpn-button primary" type="submit">Save Service Settings</button>
+                  <p class="jm-vpn-note">After saving, generate a fresh MikroTik command below and run it in RouterOS Terminal. HTTP WebFig is disabled; HTTPS only.</p>
+                </form>
+              </div>
+            {/if}
             {if $s.status eq 'active' && $s.provisioning_state eq 'provisioned'}
               <div class="jm-vpn-credentials">
                 <div><span>Router WireGuard Public Key</span><code>{$s.peer_public_key|escape}</code></div>
@@ -170,6 +194,10 @@
 <script>
 {literal}
 (function(){
+  document.addEventListener('click',async function(event){
+    const copy=event.target.closest('.js-mv-copy-endpoint'); if(!copy) return;
+    try{await navigator.clipboard.writeText(copy.dataset.copy||'');const old=copy.textContent;copy.textContent='Copied';setTimeout(()=>copy.textContent=old,1200);}catch(e){alert('Could not copy endpoint. Please copy it manually.');}
+  });
   const keyForm=document.getElementById('mv-key-request');
   const keyCache={};
   async function postText(form){

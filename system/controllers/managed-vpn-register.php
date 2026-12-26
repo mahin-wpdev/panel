@@ -17,7 +17,7 @@ try {
     $q->execute([hash("sha256", $token), $siteId]); $row = $q->fetch(PDO::FETCH_ASSOC);
     $billingOk = $row && (((float)$row["amount"] > 0 && in_array($row["billing_status"], ["paid", "settled"], true)) || ((float)$row["amount"] == 0.0 && $row["billing_status"] === "not_required"));
     if (!$row || !$billingOk || $row["site_status"] !== "active" || $row["provisioning_state"] !== "provisioned" || $row["subscription_status"] !== "active" || strtotime($row["subscription_expires_at"]) <= time() || ($row["pending_public_key"] && !hash_equals((string)$row["pending_public_key"], $publicKey))) { $db->rollBack(); http_response_code(403); echo "REJECTED"; exit; }
-    $u = $db->prepare("UPDATE tbl_managed_vpn_sites SET pending_public_key=?,updated_at=NOW() WHERE id=? AND status='active' AND provisioning_state='provisioned'");
+    $u = $db->prepare("UPDATE tbl_managed_vpn_sites SET pending_public_key=?,public_access_configured=1,updated_at=NOW() WHERE id=? AND status='active' AND provisioning_state='provisioned'");
     $u->execute([$publicKey, $siteId]);
     $used = $db->prepare("UPDATE tbl_managed_vpn_config_tokens SET used_at=NOW(),used_ip=? WHERE id=? AND used_at IS NULL AND expires_at>NOW()");
     $used->execute([$_SERVER["REMOTE_ADDR"] ?? null, (int)$row["token_id"]]);

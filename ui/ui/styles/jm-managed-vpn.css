@@ -73,3 +73,11 @@
 @media(max-width:420px){.jm-vpn-sites{grid-template-columns:1fr}.jm-vpn-details{gap:9px}.jm-vpn-actions .jm-vpn-button{flex:1 1 100%}.jm-vpn-hero-mark{width:45px;height:45px;font-size:20px}}
 
 .jm-vpn-copy-status.error{color:#ff8585}.jm-vpn-copy-status.loading{color:#9cc9ff}.jm-vpn-copy-status.success{color:#8ee2ae}
+.jm-vpn-remote-access{margin-top:16px;padding:16px;border:1px solid rgba(148,163,184,.18);border-radius:13px;background:rgba(15,23,42,.28)}
+.jm-vpn-remote-access h4{margin:0 0 6px;color:#f1f5f9;font-size:15px}.jm-vpn-remote-access>p{margin:0 0 12px;color:#9fb0c5;font-size:12px}
+.jm-vpn-copy-endpoint{margin-left:6px;border:1px solid rgba(148,163,184,.28);border-radius:7px;background:transparent;color:#9cc9ff;padding:4px 8px;font-size:11px;cursor:pointer}
+.jm-vpn-access-form{display:block!important;margin-top:15px;padding-top:14px;border-top:1px solid rgba(148,163,184,.16)}
+.jm-vpn-access-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.jm-vpn-access-grid label{display:flex;flex-direction:column;gap:9px;padding:11px;border:1px solid rgba(148,163,184,.18);border-radius:10px;color:#dce7f5;font-size:12px}
+.jm-vpn-access-grid label span{display:flex;align-items:center;gap:8px;font-weight:700}.jm-vpn-access-grid input[type=number]{width:100%;min-width:0;padding:9px;border:1px solid rgba(148,163,184,.25);border-radius:8px;background:rgba(2,6,23,.35);color:#f8fafc}
+@media(max-width:560px){.jm-vpn-access-grid{grid-template-columns:1fr}.jm-vpn-remote-access{padding:12px}}

@@ -7,6 +7,7 @@ require dirname(__DIR__) . '/init.php';
 require __DIR__ . '/autoload/ManagedVpnNetwork.php';
 require __DIR__ . '/autoload/ManagedVpnCrypto.php';
 require __DIR__ . '/autoload/ManagedVpnProvisioner.php';
+require __DIR__ . '/autoload/ManagedVpnPublicAccess.php';
 
 $db = ORM::get_db();
 $lock = fopen('/run/lock/jm-managed-vpn-queue-worker.lock', 'c');
@@ -48,6 +49,9 @@ try {
         echo 'Router key activation error: '.$safe.PHP_EOL;
         $stats['failed']++;
     }
+    $access = ManagedVpnPublicAccess::reconcileAll($db, 500);
+    echo 'Public access reconciliation: '.json_encode($access,JSON_UNESCAPED_SLASHES).PHP_EOL;
+    if (!empty($access['errors'])) $stats['failed'] += (int)$access['errors'];
 } finally {
     flock($lock,LOCK_UN);
     fclose($lock);
