@@ -151,7 +151,7 @@ class Message
                 $messageId=(string)$outbox->id;
                 try {
                     $logId=self::logMessage('Android SIM SMS', $phone, $txt, 'Queued', 'Outbox ID: ' . $messageId, $sourceType, $resellerId);
-                    if($logId){$link=ORM::for_table('tbl_sms_gateway_outbox')->where('id',(int)$messageId)->find_one();if($link){$link->message_log_id=(int)$logId;$link->save();}}
+                    if($logId){$link=ORM::for_table('tbl_sms_gateway_outbox')->where('id',$messageId)->find_one();if($link){$link->message_log_id=(int)$logId;$link->save();}}
                 }
                 catch (Throwable $logError) { error_log('[JM SMS Gateway] Queue log failed: ' . $logError->getMessage()); }
                 ResellerSmsManagement::audit('sms.outbox.queued',$sourceType,$resellerId??0,$resellerId,['outbox_id'=>$messageId,'recipient'=>(string)$phone,'device_owner'=>(string)$device['owner_type']]);
