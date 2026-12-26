@@ -20,7 +20,7 @@
     <link rel="stylesheet" href="{$app_url}/ui/ui/styles/sweetalert2.min.css" />
     <link rel="stylesheet" href="{$app_url}/ui/ui/styles/plugins/pace.css" />
     <link rel="stylesheet" href="{$app_url}/ui/ui/summernote/summernote.min.css" />
-    <link rel="stylesheet" href="{$app_url}/ui/ui/styles/phpnuxbill.css?2026.12.20-ajax-menu-fix1" />
+    <link rel="stylesheet" href="{$app_url}/ui/ui/styles/phpnuxbill.css?2026.12.27-admin-sidebar-scroll1" />
     <link rel="stylesheet" href="{$app_url}/ui/ui/styles/7.css" />
 
     <script src="{$app_url}/ui/ui/scripts/jquery.min.js"></script>

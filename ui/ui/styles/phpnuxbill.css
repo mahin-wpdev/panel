@@ -1948,3 +1948,39 @@ body.dark-mode.modern-skin-dark .main-header .navbar .sidebar-toggle:hover {
     #searchOverlay { padding: 12px !important; }
     #searchOverlay .search-container { padding: 16px !important; }
 }
+/* JM admin navigation: keep the sidebar independently scrollable on short and tall screens. */
+@media (min-width: 768px) {
+    body:not(.reseller-ui) .main-sidebar {
+        position: fixed !important;
+        top: 0;
+        bottom: 0;
+        height: 100vh;
+        min-height: 0;
+        overflow: hidden;
+    }
+    body:not(.reseller-ui) .main-sidebar > .sidebar {
+        height: calc(100vh - 50px) !important;
+        max-height: calc(100vh - 50px);
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+        overscroll-behavior-y: contain;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: thin;
+        scrollbar-color: #cbd5e1 transparent;
+    }
+    body:not(.reseller-ui) .main-sidebar > .sidebar::-webkit-scrollbar { width: 6px; }
+    body:not(.reseller-ui) .main-sidebar > .sidebar::-webkit-scrollbar-thumb {
+        border-radius: 8px;
+        background: #cbd5e1;
+    }
+    body:not(.reseller-ui) .main-sidebar > .sidebar::-webkit-scrollbar-track { background: transparent; }
+}
+@media (max-width: 767px) {
+    body:not(.reseller-ui) .main-sidebar > .sidebar {
+        max-height: calc(100dvh - 50px);
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+        overscroll-behavior-y: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+}
