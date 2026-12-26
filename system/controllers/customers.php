@@ -709,12 +709,12 @@ switch ($action) {
                 $channels = [
                     'sms' => [
                         'enabled' => isset($_POST['sms']),
-                        'method' => 'sendSMS',
+                        'method' => [Message::class, 'sendSMS'],
                         'args' => [$d['phonenumber'], $welcomeMessage, Message::customerOwnershipContext($d)]
                     ],
                     'whatsapp' => [
                         'enabled' => isset($_POST['wa']),
-                        'method' => 'sendWhatsapp',
+                        'method' => [Message::class, 'sendWhatsapp'],
                         'args' => [$d['phonenumber'], $welcomeWhatsapp, Message::customerOwnershipContext($d)]
                     ],
                     'email' => [
@@ -728,7 +728,7 @@ switch ($action) {
                     if ($message['enabled']) {
                         try {
                             call_user_func_array($message['method'], $message['args']);
-                        } catch (Exception $e) {
+                        } catch (Throwable $e) {
                             // Log the error and handle the failure
                             _log("Failed to send welcome message via $channel: " . $e->getMessage());
                         }
