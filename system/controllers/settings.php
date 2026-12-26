@@ -60,6 +60,10 @@ switch ($action) {
     case 'sms-gateway':
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) _alert('You do not have permission to access this page', 'danger', 'dashboard');
         $config['sms_gateway_heartbeat_minutes'] = max(1, min(1440, (int)($config['sms_gateway_heartbeat_minutes'] ?? 10)));
+        $smsGatewaySection = (string)_get('section', 'overview');
+        $smsGatewaySections = ['overview', 'devices', 'policies', 'resellers', 'api', 'diagnostics'];
+        if (!in_array($smsGatewaySection, $smsGatewaySections, true)) $smsGatewaySection = 'overview';
+        $ui->assign('sms_gateway_section', $smsGatewaySection);
         // Keep the Android app endpoint aligned with the documented, live API route.
         $smsGatewayApiBaseUrl = rtrim((string)APP_URL, '/') . '/api/sms-gateway/v1';
         $ui->assign('sms_gateway_api_base_url', $smsGatewayApiBaseUrl);
@@ -147,18 +151,23 @@ switch ($action) {
     case 'sms-gateway-post':
         if (!in_array($admin['user_type'], ['SuperAdmin', 'Admin'], true)) _alert('You do not have permission to access this page', 'danger', 'dashboard');
         if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !Csrf::check(_post('csrf_token'))) r2(getUrl('settings/sms-gateway'), 'e', 'Invalid or expired request token.');
-        if(!ResellerAudit::schemaReady())r2(getUrl('settings/sms-gateway'),'e','Reseller audit migration is required before changing SMS permissions.');
+        $smsGatewayReturnSection = (string)($_POST['sms_gateway_return_section'] ?? 'overview');
+        if (!in_array($smsGatewayReturnSection, ['overview','devices','policies','resellers','api','diagnostics'], true)) $smsGatewayReturnSection = 'overview';
+        $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=' . $smsGatewayReturnSection;
+        if(!ResellerAudit::schemaReady())r2($smsGatewayReturnUrl,'e','Reseller audit migration is required before changing SMS permissions.');
         try {
             if(isset($_POST['save_sms_global_controls'])){
+                $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=policies';
                 $beforeGlobal=['global_enabled'=>ResellerSmsManagement::globalEnabled(),'reseller_global_access'=>ResellerSmsManagement::globalResellerAccessEnabled()];$globalEnabled=(string)($_POST['sms_gateway_global_enabled']??'0')==='1';
                 $resellerGlobal=(string)($_POST['sms_gateway_allow_reseller_global']??'0')==='1';
                 ResellerSmsManagement::saveAppConfig('sms_gateway_global_enabled',$globalEnabled?'1':'0');
                 ResellerSmsManagement::saveAppConfig('sms_gateway_allow_reseller_global',$resellerGlobal?'1':'0');
                 ResellerSmsManagement::audit('sms.global_controls.updated','admin',(int)$admin['id'],null,['global_enabled'=>$globalEnabled,'reseller_global_access'=>$resellerGlobal]);ResellerAudit::record('permission.sms_global_changed',0,$beforeGlobal,['global_enabled'=>$globalEnabled,'reseller_global_access'=>$resellerGlobal]);
                 _log('Admin updated global SMS gateway controls');
-                r2(getUrl('settings/sms-gateway'),'s','Global SMS gateway controls saved.');
+                r2($smsGatewayReturnUrl,'s','Global SMS gateway controls saved.');
             }
             if(isset($_POST['save_sms_reseller_controls'])){
+                $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=resellers';
                 $resellerId=(int)($_POST['reseller_id']??0);
                 $reseller=ORM::for_table('tbl_resellers')->where('id',$resellerId)->find_one();
                 if(!$reseller)throw new RuntimeException('Select a valid reseller.');
@@ -174,18 +183,20 @@ switch ($action) {
                     $db->commit();
                 }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
                 _log('Admin updated SMS gateway and template permissions for reseller #'.$resellerId);
-                r2(getUrl('settings/sms-gateway').'&reseller_id='.$resellerId,'s','Reseller SMS permissions saved.');
+                r2($smsGatewayReturnUrl.'&reseller_id='.$resellerId,'s','Reseller SMS permissions saved.');
             }
             if(isset($_POST['send_sms_test'])){
+                $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=diagnostics';
                 $phone=trim((string)($_POST['test_sms_phone']??''));
                 if(!preg_match('/^[0-9+() .-]{8,24}$/D',$phone))throw new RuntimeException('Enter a valid test phone number.');
                 $key='admin-test-'.(int)$admin['id'].'-'.bin2hex(random_bytes(12));
                 $result=Message::sendSMS($phone,'PHPNuxBill Admin SMS gateway test',['source_type'=>'admin','idempotency_key'=>$key]);
                 ResellerSmsManagement::audit('sms.admin_test_sent','admin',(int)$admin['id'],null,['recipient'=>$phone,'result'=>$result===false?'failed':'queued_or_sent']);
                 if($result===false)throw new RuntimeException('Test SMS could not be queued or sent. Check global gateway settings and device status.');
-                r2(getUrl('settings/sms-gateway'),'s','Test SMS submitted. Result ID: '.(string)$result);
+                r2($smsGatewayReturnUrl,'s','Test SMS submitted. Result ID: '.(string)$result);
             }
             if (isset($_POST['create_sms_device_credential']) || isset($_POST['rotate_sms_device_credential'])) {
+                $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=devices';
                 $rawId = trim((string)($_POST['new_sms_device_id'] ?? '')); $label = trim((string)($_POST['new_sms_device_label'] ?? ''));
                 $deviceNameEnabled = ResellerSettings::effective(0,'android_device_name');
                 if (isset($_POST['create_sms_device_credential']) && !$deviceNameEnabled) $label = 'JM SMS Gateway';
@@ -206,9 +217,10 @@ switch ($action) {
                 $credentialEvent=isset($_POST['rotate_sms_device_credential'])?'sms.device.credential.rotated':'sms.device.credential.created';
                 ResellerSmsManagement::audit($credentialEvent,'admin',(int)$admin['id'],null,['device_id'=>$deviceId??$rawId]);
                 _log((isset($_POST['rotate_sms_device_credential']) ? 'Rotated' : 'Created') . ' Android SMS gateway credential for device ' . ($deviceId ?? $rawId));
-                r2(getUrl('settings/sms-gateway'), 's', 'Device credential issued. Copy the token now; it is shown only once.');
+                r2($smsGatewayReturnUrl, 's', 'Device credential issued. Copy the token now; it is shown only once.');
             }
             if (isset($_POST['save_sms_device_names'])) {
+                $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=devices';
                 ResellerSettings::assertAllowed(0,'android_device_name');
                 $labels=(array)($_POST['sms_device_label']??[]);if(!$labels)throw new RuntimeException('No Android device names were submitted.');
                 $db=ORM::get_db();$db->beginTransaction();$changed=0;
@@ -224,9 +236,10 @@ switch ($action) {
                     }
                     $db->commit();
                 }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
-                r2(getUrl('settings/sms-gateway'),'s',$changed.' Android device name(s) updated.');
+                r2($smsGatewayReturnUrl,'s',$changed.' Android device name(s) updated.');
             }
             if (isset($_POST['save_sms_device_owners'])) {
+                $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=devices';
                 foreach ((array)($_POST['sms_device_owner'] ?? []) as $rawDeviceId => $owner) {
                     $deviceId = filter_var($rawDeviceId, FILTER_VALIDATE_INT); if (!$deviceId || !is_string($owner)) continue;
                     $device = ORM::for_table('tbl_sms_gateway_devices')->find_one($deviceId); if (!$device) continue;
@@ -241,9 +254,10 @@ switch ($action) {
                 }
                 ResellerSmsManagement::audit('sms.device.ownership.updated','admin',(int)$admin['id'],null,['device_owners'=>array_map('strval',(array)($_POST['sms_device_owner']??[]))]);
                 _log('Admin saved Android SMS gateway device ownership assignments');
-                r2(getUrl('settings/sms-gateway'), 's', 'Android device ownership saved.');
+                r2($smsGatewayReturnUrl, 's', 'Android device ownership saved.');
             }
             if (isset($_POST['save_sms_gateway_heartbeat'])) {
+                $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=policies';
                 $minutes = filter_var($_POST['sms_gateway_heartbeat_minutes'] ?? null, FILTER_VALIDATE_INT);
                 if ($minutes === false || $minutes < 1 || $minutes > 1440) throw new RuntimeException('Heartbeat must be between 1 and 1440 minutes.');
                 $setting = ORM::for_table('tbl_appconfig')->where('setting', 'sms_gateway_heartbeat_minutes')->find_one();
@@ -251,10 +265,10 @@ switch ($action) {
                 $setting->setting = 'sms_gateway_heartbeat_minutes'; $setting->value = (string)$minutes; $setting->save();
                 ResellerSmsManagement::audit('sms.gateway.heartbeat.updated','admin',(int)$admin['id'],null,['minutes'=>$minutes]);
                 _log('Admin changed Android SMS gateway heartbeat interval to ' . $minutes . ' minutes');
-                r2(getUrl('settings/sms-gateway'), 's', 'SMS gateway heartbeat interval saved.');
+                r2($smsGatewayReturnUrl, 's', 'SMS gateway heartbeat interval saved.');
             }
-        } catch (Throwable $e) { r2(getUrl('settings/sms-gateway'), 'e', $e->getMessage()); }
-        r2(getUrl('settings/sms-gateway'));
+        } catch (Throwable $e) { r2($smsGatewayReturnUrl, 'e', $e->getMessage()); }
+        r2($smsGatewayReturnUrl);
         break;
 
     case 'app':

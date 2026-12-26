@@ -707,11 +707,21 @@
                                         href="{Text::url('settings/app')}">{Lang::T('General Settings')}</a></li>
                                 <li {if $_routes[1] eq 'localisation' }class="active" {/if}><a
                                         href="{Text::url('settings/localisation')}">{Lang::T('Localisation')}</a></li>
-                                <li class="treeview {if $_routes[1] eq 'reseller-permissions' || $_routes[1] eq 'sms-gateway'}active{/if}">
+                                <li class="treeview {if $_routes[1] eq 'reseller-permissions'}active{/if}">
                                     <a href="#"><i class="fa fa-handshake-o"></i> Reseller Settings <i class="fa fa-angle-left pull-right"></i></a>
                                     <ul class="treeview-menu">
                                         <li class="{if $_routes[1] eq 'reseller-permissions'}active{/if}"><a href="{Text::url('settings/reseller-permissions')}"><i class="fa fa-sliders"></i> Global Reseller Settings</a></li>
-                                        <li class="{if $_routes[1] eq 'sms-gateway'}active{/if}"><a href="{Text::url('settings/sms-gateway')}"><i class="fa fa-mobile"></i> JM SMS Gateway</a></li>
+                                    </ul>
+                                </li>
+                                <li class="treeview {if $_routes[1] eq 'sms-gateway'}active{/if}">
+                                    <a href="#"><i class="fa fa-mobile"></i> JM SMS Gateway <i class="fa fa-angle-left pull-right"></i></a>
+                                    <ul class="treeview-menu">
+                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=overview">Overview</a></li>
+                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=devices">Devices</a></li>
+                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=policies">Policies</a></li>
+                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=resellers">Reseller Access</a></li>
+                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=api">API &amp; Setup</a></li>
+                                        <li><a href="{Text::url('settings/sms-gateway')}&amp;section=diagnostics">Test &amp; Logs</a></li>
                                     </ul>
                                 </li>
                                 <li {if $_routes[0] eq 'customfield' }class="active" {/if}><a
