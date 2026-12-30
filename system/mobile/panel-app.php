@@ -137,19 +137,20 @@ function jm_app_home(PDO $db, array $identity): array {
 
         $earned=0.0;$settled=0.0;$today=0.0;$month=0.0;
         $recentEarnings=[];$settlements=[];$allowedPackages=[];
-        if (jm_app_table($db,'tbl_reseller_earnings')) {
+        if (jm_app_table($db,'tbl_profit_events')) {
             $earned=ResellerAccounting::earned($db,$resellerId);
             $today=ResellerAccounting::earned($db,$resellerId,date('Y-m-d'),date('Y-m-d'));
             $resetDay=max(1,min(31,(int)($config['reset_day']??1)));
             $month=ResellerAccounting::earned($db,$resellerId,ProfitSummary::periodStart(date('Y-m-d'),$resetDay),date('Y-m-d'));
             $recentEarnings=jm_app_rows($db,
-                "SELECT e.created_at,e.recharge_amount,e.profit_percentage,e.profit_amount,
-                        e.profit_type,e.profit_value,
+                "SELECT e.created_at,e.recharge_amount,e.profit_value AS profit_percentage,
+                        e.reseller_income AS profit_amount,e.profit_type,e.profit_value,
                         c.username,c.fullname,t.plan_name
-                 FROM tbl_reseller_earnings e
+                 FROM tbl_profit_events e
                  LEFT JOIN tbl_customers c ON c.id=e.customer_id
                  LEFT JOIN tbl_transactions t ON t.id=e.recharge_id
-                 WHERE e.reseller_id=? AND e.status='earned'
+                 WHERE e.owner_reseller_id=? AND e.status='earned'
+                   AND e.event_type IN ('wallet_topup_commission','admin_commission_adjustment')
                  ORDER BY e.id DESC LIMIT 8",[$resellerId]);
         }
         if (jm_app_table($db,'tbl_reseller_settlements')) {
@@ -232,7 +233,7 @@ function jm_app_home(PDO $db, array $identity): array {
         foreach($resellerOverview as &$row){$row['profit_due']=ResellerAccounting::available($db,(int)$row['id']);$row['debt_to_isp']=ResellerDebt::outstanding($db,(int)$row['id']);$row['month_sales']=ResellerAccounting::sales($db,(int)$row['id'],$salesFrom,date('Y-m-d'));}
         unset($row);
     }
-    if (jm_app_table($db,'tbl_reseller_earnings')) {
+    if (jm_app_table($db,'tbl_profit_events')) {
         $profitResetDay=max(1,min(31,(int)($config['reset_day']??1)));
         $monthProfit=ResellerAccounting::earned($db,null,ProfitSummary::periodStart(date('Y-m-d'),$profitResetDay),date('Y-m-d'));
         $summary['reseller_profit_due_bdt']=jm_app_num(ResellerAccounting::earned($db)-ResellerAccounting::settled($db));

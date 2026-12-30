@@ -55,7 +55,7 @@ function smsAuth(PDO $pdo, string $deviceId): array {
     $header = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
     if (!preg_match('/^Bearer\s+(.+)$/i', trim($header), $m)) smsReply(401, ['success'=>false,'error'=>'Bearer token required']);
     $hash = hash('sha256', trim($m[1]));
-    $q = $pdo->prepare('SELECT d.id,d.owner_type,d.reseller_id,d.installation_id,r.name AS reseller_name,r.status AS reseller_status FROM tbl_sms_gateway_devices d LEFT JOIN tbl_resellers r ON r.id=d.reseller_id WHERE d.device_id=? AND d.token_hash=? AND d.is_enabled=1 LIMIT 1');
+    $q = $pdo->prepare('SELECT d.id,d.owner_type,d.reseller_id,d.installation_id,r.name AS reseller_name,r.status AS reseller_status FROM tbl_sms_gateway_devices d LEFT JOIN tbl_resellers r ON r.id=d.reseller_id WHERE d.device_id=? AND d.token_hash=? AND d.is_enabled=1 AND d.deleted_at IS NULL LIMIT 1');
     $q->execute([$deviceId,$hash]);
     $device = $q->fetch();
     if (!$device) smsReply(401, ['success'=>false,'error'=>'Invalid device credentials']);

@@ -313,7 +313,7 @@
                             if (r === 'reseller/wallets' && page.hash === '#payment-defaults') return 'payments';
                             if (r === 'reseller/payment-review') return 'payments';
                             if (matches(page, ['routers','pool/list','pool/port','odp','olts','olts/add','onus','onus/unassigned','onus/los','maps/customer','maps/routers','maps/odp'])) return 'network';
-                            if (matches(page, ['message/send','message/send_bulk','appnotifications/send','reseller/templates','reseller/queue-monitor','reseller/sms-history','reseller/notifications'])) return 'communication';
+                            if (matches(page, ['message/send','message/send_bulk','appnotifications/send','reseller/templates','reseller/queue-monitor','reseller/sms-history','reseller/notifications','logs/sms-center'])) return 'communication';
                             if (matches(page, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/list','logs/message','logs/sms-audit'])) return 'reports';
                             if (r.indexOf('settings/') === 0 || matches(page, ['customfield','widgets','paymentgateway','pluginmanager','plugin/reseller_wallets','plugin/jm_expired_portal_admin']) || r.indexOf('pages/') === 0) return 'settings';
                             if (r === 'community') return 'more';
@@ -338,7 +338,7 @@
                         orderPages(groups.resellers, ['reseller/dashboard','reseller/resellers','reseller/resellers/add']);
                         orderPages(groups.wallet, ['reseller/wallets/overview','reseller/wallets/resellers','reseller/payment-review','reseller/wallets/transactions','reseller/wallets/commission-settings','reseller/wallets/commission-reports','reseller/wallets/payment-gateways']);
                         orderPages(groups.payments, ['reseller/payment-review','reseller/wallets']);
-                        orderPages(groups.communication, ['message/send','message/send_bulk','appnotifications/send','reseller/notifications','reseller/templates','reseller/queue-monitor','reseller/sms-history']);
+                        orderPages(groups.communication, ['logs/sms-center','message/send','message/send_bulk','appnotifications/send','reseller/notifications','reseller/templates','reseller/queue-monitor','reseller/sms-history']);
                         orderPages(groups.reports, ['reports','reports/activation','reseller/audit','reseller/activity','reseller/security-management','logs/list','logs/message','logs/sms-audit']);
                         function makeGroup(title, icon, list, extraClass) {
                             var li = document.createElement('li');
@@ -789,6 +789,7 @@
                                             href="{Text::url('logs/radius')}">Radius</a>
                                     </li>
                                 {/if}
+                                <li {if $_routes[1] eq 'sms-center' }class="active" {/if}><a href="{Text::url('logs/sms-center')}"><i class="fa fa-comments"></i> Message Center</a></li>
                                 <li {if $_routes[1] eq 'message' }class="active" {/if}><a
                                     href="{Text::url('logs/message')}">Message</a></li>
                                 <li {if $_routes[1] eq 'sms-audit' }class="active" {/if}><a

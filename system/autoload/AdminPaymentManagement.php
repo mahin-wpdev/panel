@@ -158,13 +158,26 @@ class AdminPaymentManagement
     }
     private static function creditCustomerWalletForPayment(array $customer,array $plan,float $amount,string $operationKey,int $adminId,string $note): int
     {
-        $db=self::db();$db->beginTransaction();
+        $db=self::db();
+        if((int)($customer['reseller_id']??0)>0){
+            ResellerCustomerWallet::adminAdjust((int)$customer['id'],'credit',number_format($amount,2,'.',''),$adminId,$note,$operationKey);
+            $db->beginTransaction();
+            try{
+                $old=$db->prepare('SELECT id,user_id,price,routers,type FROM tbl_transactions WHERE recharge_operation_key=? FOR UPDATE');$old->execute([$operationKey]);$existing=$old->fetch(PDO::FETCH_ASSOC);
+                if($existing){if((int)$existing['user_id']!==(int)$customer['id']||abs((float)$existing['price']-$amount)>0.009||strtolower((string)$existing['routers'])!=='balance'||strtolower((string)$existing['type'])!=='balance')throw new RuntimeException('Existing wallet credit operation does not match this payment record.');$db->commit();return (int)$existing['id'];}
+                $invoice='INV-'.Package::_raid();$t=ORM::for_table('tbl_transactions')->create();$t->invoice=$invoice;$t->recharge_operation_key=$operationKey;$t->username=$customer['username'];$t->user_id=(int)$customer['id'];$t->owner_reseller_id=(int)$customer['reseller_id'];$t->owner_snapshot_saved=1;$t->plan_name=(string)$plan['name_plan'];$t->price=number_format($amount,2,'.','');$t->recharged_on=date('Y-m-d');$t->recharged_time=date('H:i:s');$t->expiration=date('Y-m-d');$t->time=date('H:i:s');$t->method='Admin Manual - Payment Verification';$t->routers='balance';$t->type='Balance';$t->note=substr($note,0,250);$t->admin_id=$adminId;$t->save();$id=(int)$t->id();$db->commit();return $id;
+            }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+        }
+        $db->beginTransaction();
         try{
             $old=$db->prepare('SELECT id,user_id,price,routers,type FROM tbl_transactions WHERE recharge_operation_key=? FOR UPDATE');$old->execute([$operationKey]);$existing=$old->fetch(PDO::FETCH_ASSOC);if($existing){if((int)$existing['user_id']!==(int)$customer['id']||abs((float)$existing['price']-$amount)>0.009||strtolower((string)$existing['routers'])!=='balance'||strtolower((string)$existing['type'])!=='balance')throw new RuntimeException('Existing wallet credit operation does not match this payment record.');$db->commit();return (int)$existing['id'];}
             $q=$db->prepare('SELECT id,balance FROM tbl_customers WHERE id=? FOR UPDATE');$q->execute([(int)$customer['id']]);$locked=$q->fetch(PDO::FETCH_ASSOC);if(!$locked)throw new RuntimeException('Customer wallet no longer exists.');
             $invoice='INV-'.Package::_raid();$t=ORM::for_table('tbl_transactions')->create();$t->invoice=$invoice;$t->recharge_operation_key=$operationKey;$t->username=$customer['username'];$t->user_id=(int)$customer['id'];$t->owner_reseller_id=(int)($customer['reseller_id']??0);$t->owner_snapshot_saved=1;$t->plan_name=(string)$plan['name_plan'];$t->price=number_format($amount,2,'.','');$t->recharged_on=date('Y-m-d');$t->recharged_time=date('H:i:s');$t->expiration=date('Y-m-d');$t->time=date('H:i:s');$t->method='Admin Manual - Payment Verification';$t->routers='balance';$t->type='Balance';$t->note=substr($note,0,250);$t->admin_id=$adminId;$t->save();
             $u=$db->prepare('UPDATE tbl_customers SET balance=COALESCE(balance,0)+? WHERE id=?');$u->execute([$amount,(int)$customer['id']]);if($u->rowCount()!==1)throw new RuntimeException('Customer wallet credit failed.');
-            $id=(int)$t->id();$db->commit();
+            $id=(int)$t->id();$balanceBefore=(float)$locked['balance'];$balanceAfter=round($balanceBefore+$amount,2);$db->commit();
+            try { if (!class_exists('CustomerAutoRenewal')) require_once __DIR__.'/CustomerAutoRenewal.php';
+                CustomerAutoRenewal::afterCredit((int)$customer['id'],$balanceBefore,$balanceAfter,$operationKey);
+            } catch (Throwable $renewalError) { error_log('[Admin payment auto-renew after credit] '.$renewalError->getMessage()); }
             return $id;
         }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }

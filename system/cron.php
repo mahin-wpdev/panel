@@ -46,6 +46,18 @@ try {
 }
 
 
+// One wallet check and at most one active-package renewal per customer per cron run.
+try {
+    require_once __DIR__.'/autoload/CustomerAutoRenewal.php';
+    $renewalStats = CustomerAutoRenewal::processCronRenewals(1000);
+    echo 'Auto-renew cron: checked '.$renewalStats['checked'].', renewed '.$renewalStats['renewed']
+        .', insufficient '.$renewalStats['insufficient'].', skipped '.$renewalStats['skipped']
+        .', errors '.$renewalStats['errors'].', VPN checked '.$renewalStats['vpn_checked'].', VPN renewed '.$renewalStats['vpn_renewed'].', VPN insufficient '.$renewalStats['vpn_insufficient'].', VPN errors '.$renewalStats['vpn_errors']."\n";
+} catch (Throwable $error) {
+    _log('Auto-renew cron worker warning: ' . $error->getMessage());
+}
+
+
 $textExpired = '';
 
 $d = ORM::for_table('tbl_user_recharges')->where('status', 'on')->where_lte('expiration', date("Y-m-d"))->find_many();
@@ -118,17 +130,6 @@ foreach ($d as $ds) {
         sendTelegram($e->getMessage());
         echo "Unexpected Error: " . $e->getMessage() . "\n";
     }
-}
-
-// One wallet check and at most one active-package renewal per customer per cron run.
-try {
-    require_once __DIR__.'/autoload/CustomerAutoRenewal.php';
-    $renewalStats = CustomerAutoRenewal::processCronRenewals(1000);
-    echo 'Auto-renew cron: checked '.$renewalStats['checked'].', renewed '.$renewalStats['renewed']
-        .', insufficient '.$renewalStats['insufficient'].', skipped '.$renewalStats['skipped']
-        .', errors '.$renewalStats['errors']."\n";
-} catch (Throwable $error) {
-    _log('Auto-renew cron worker warning: ' . $error->getMessage());
 }
 
 //Cek interim-update radiusrest

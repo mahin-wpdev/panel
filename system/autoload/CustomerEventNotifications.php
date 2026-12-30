@@ -34,7 +34,7 @@ final class CustomerEventNotifications
         $body=ResellerNotificationTemplates::get($rid,$event,$channel);
         if (!$body) $body=self::defaults()[$event][$channel]??'';
         foreach($values as $k=>$v)$body=str_replace('[['.$k.']]',(string)$v,$body);
-        return trim($body);
+        return trim(ResellerNotificationTemplates::replaceReceiverPlaceholders($body,$rid>0?$rid:null));
     }
     private static function record(int $cid,int $rid,string $event,string $channel,string $phone,string $body,bool $approval,string $key=''): int {
         self::ensureSchema();
@@ -67,7 +67,16 @@ final class CustomerEventNotifications
             $q=self::db()->prepare('SELECT id,username,fullname,phonenumber,balance,reseller_id FROM tbl_customers WHERE id=? LIMIT 1');$q->execute([$customerId]);$c=$q->fetch(PDO::FETCH_ASSOC);
             if(!$c||trim((string)$c['phonenumber'])==='')return;
             $rid=(int)$c['reseller_id'];$walletEvents=['customer_wallet_credit','customer_wallet_debit','customer_wallet_adjustment','customer_wallet_credit_sms'];$manual=in_array($event,$walletEvents,true)?false:(bool)($vars['approval_required']??false);
-            $values=array_merge(['name'=>(string)($c['fullname']?:$c['username']),'username'=>$c['username'],'balance'=>number_format((float)$c['balance'],2,'.',''),'balance_before'=>'','amount'=>'','price'=>'','package'=>'','expiry'=>'','note'=>'','operation'=>''],$vars);
+            $packageName=''; $packagePrice=0.0;
+            try {
+                $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$customerId)->order_by_desc('id')->find_one();
+                if($active){
+                    $packageName=(string)($active['namebp']??'');
+                    $plan=ORM::for_table('tbl_plans')->find_one((int)($active['plan_id']??0));
+                    if($plan)$packagePrice=(float)$plan['price'];
+                }
+            } catch(Throwable $ignored) {}
+            $values=array_merge(['name'=>(string)($c['fullname']?:$c['username']),'username'=>$c['username'],'reference'=>(string)$c['username'],'balance'=>number_format((float)$c['balance'],2,'.',''),'balance_before'=>'','amount'=>'','price'=>number_format($packagePrice,2,'.',''),'package'=>$packageName,'expiry'=>'','note'=>'','operation'=>''],$vars);
             // Admin controls the master channel; reseller switches can only narrow that permission.
             if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__.'/ResellerNotificationTemplates.php';
             $channels = ResellerNotificationTemplates::enabledChannels($rid,$event);

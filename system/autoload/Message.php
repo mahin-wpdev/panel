@@ -413,6 +413,8 @@ class Message
         $msg = str_replace('[[plan]]', $package, $msg);
         $msg = str_replace('[[package]]', $package, $msg);
         $msg = str_replace('[[price]]', Lang::moneyFormat($price), $msg);
+        $msg = str_replace('[[reference]]', (string)($customer['username'] ?? ''), $msg);
+        $msg = str_replace('[[balance]]', Lang::moneyFormat((float)($customer['balance'] ?? 0)), $msg);
         // Calculate bills and additional costs
         list($bills, $add_cost) = User::getBills($customer['id']);
 
@@ -474,6 +476,10 @@ class Message
         }
 
 
+        if (!class_exists('ResellerNotificationTemplates')) require_once __DIR__ . '/ResellerNotificationTemplates.php';
+        $ownerId = (int)($customer['reseller_id'] ?? 0);
+        $msg = ResellerNotificationTemplates::replaceReceiverPlaceholders($msg, $ownerId > 0 ? $ownerId : null);
+
         if (
             !empty($customer['phonenumber']) && strlen($customer['phonenumber']) > 5
             && !empty($message) && in_array($via, ['sms', 'wa'])
@@ -515,7 +521,8 @@ class Message
     public static function sendInvoice($cust, $trx)
     {
         global $config, $db_pass;
-        $textInvoice = Lang::getNotifText('invoice_paid',(int)($cust['reseller_id']??0),$config['user_notification_payment']==='wa'?'whatsapp':'sms');
+        $invoiceChannel = ResellerNotificationTemplates::preferredChannel((int)($cust['reseller_id']??0), 'invoice_paid');
+        $textInvoice = $invoiceChannel ? Lang::getNotifText('invoice_paid',(int)($cust['reseller_id']??0),$invoiceChannel) : '';
         $textInvoice = str_replace('[[company_name]]', $config['CompanyName'], $textInvoice);
         $textInvoice = str_replace('[[address]]', $config['address'], $textInvoice);
         $textInvoice = str_replace('[[phone]]', $config['phone'], $textInvoice);
@@ -559,11 +566,9 @@ class Message
         // Replace placeholders in the message
         $textInvoice = str_replace('[[bills]]', $note, $textInvoice);
 
-        if ($config['user_notification_payment'] == 'sms') {
+        if ($invoiceChannel === 'sms' && $textInvoice !== '') {
             Message::sendSMS($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
-        } else if ($config['user_notification_payment'] == 'email') {
-            self::sendEmail($cust['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' #' . $trx['invoice'], self::resolveReceivers($textInvoice, self::customerOwnershipContext($cust)), null, self::customerOwnershipContext($cust));
-        } else if ($config['user_notification_payment'] == 'wa') {
+        } else if ($invoiceChannel === 'whatsapp' && $textInvoice !== '') {
             Message::sendWhatsapp($cust['phonenumber'], $textInvoice, self::customerOwnershipContext($cust));
         }
     }

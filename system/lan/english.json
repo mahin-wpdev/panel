@@ -1130,5 +1130,6 @@
     "Visit": "Visit",
     "Failed_to_send_message": "Failed to send message",
     "Data_Deleted_Successfully": "Data Deleted Successfully",
-    "Network_Management": "Network Management"
+    "Network_Management": "Network Management",
+    "History_Type": "History Type"
 }

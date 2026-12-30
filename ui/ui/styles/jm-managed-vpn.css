@@ -81,3 +81,151 @@
 .jm-vpn-access-grid label{display:flex;flex-direction:column;gap:9px;padding:11px;border:1px solid rgba(148,163,184,.18);border-radius:10px;color:#dce7f5;font-size:12px}
 .jm-vpn-access-grid label span{display:flex;align-items:center;gap:8px;font-weight:700}.jm-vpn-access-grid input[type=number]{width:100%;min-width:0;padding:9px;border:1px solid rgba(148,163,184,.25);border-radius:8px;background:rgba(2,6,23,.35);color:#f8fafc}
 @media(max-width:560px){.jm-vpn-access-grid{grid-template-columns:1fr}.jm-vpn-remote-access{padding:12px}}
+
+
+/* JM Managed VPN v2 — separated page navigation and clean responsive workspace */
+.jm-vpn-page{max-width:1440px;color:#172033;padding:8px 0 42px}
+.jm-vpn-layout{display:grid;grid-template-columns:228px minmax(0,1fr);gap:22px;align-items:start}
+.jm-vpn-subnav{position:sticky;top:82px;display:flex;flex-direction:column;gap:5px;padding:14px;border:1px solid #e7ebf2;border-radius:16px;background:#fff;box-shadow:0 8px 26px rgba(20,35,60,.045)}
+.jm-vpn-subnav-title{padding:7px 10px 11px;color:#8993a4;font-size:10px;font-weight:800;letter-spacing:.13em}
+.jm-vpn-subnav a{display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:10px;color:#526075;font-size:13px;font-weight:650;text-decoration:none;transition:background .16s,color .16s}
+.jm-vpn-subnav a i{width:17px;text-align:center;color:#8491a5;font-size:15px}
+.jm-vpn-subnav a:hover{background:#f4f7fb;color:#1c3151}
+.jm-vpn-subnav a.active{background:#edf4ff;color:#205db5}
+.jm-vpn-subnav a.active i{color:#2871d0}
+.jm-vpn-content{min-width:0}
+.jm-vpn-hero{padding:23px 26px;margin-bottom:17px;border:1px solid #e6ebf2;border-radius:16px;background:linear-gradient(120deg,#fff,#f7faff);color:#172033;box-shadow:0 8px 24px rgba(20,35,60,.035)}
+.jm-vpn-eyebrow{color:#6483ad}.jm-vpn-hero h2{color:#172033;font-size:23px}.jm-vpn-hero p{color:#69778b}.jm-vpn-hero-mark{background:#edf4ff;color:#2e6ec1}
+.jm-vpn-stats{gap:12px}.jm-vpn-stat,.jm-vpn-section{background:#fff;border:1px solid #e7ebf2;box-shadow:0 5px 20px rgba(20,35,60,.035)}
+.jm-vpn-stat span,.jm-vpn-subscription span,.jm-vpn-details span{color:#778397}.jm-vpn-stat strong,.jm-vpn-section-head h3,.jm-vpn-site-head h4,.jm-vpn-details strong,.jm-vpn-command-box strong{color:#1b2738}
+.jm-vpn-section-head p,.jm-vpn-note,.jm-vpn-site-head span:not(.jm-vpn-status),.jm-vpn-command-box p{color:#78869a}
+.jm-vpn-site,.jm-vpn-plan,.jm-vpn-subscription{background:#fbfcfe;border-color:#e9edf3}
+.jm-vpn-plan h4,.jm-vpn-price{color:#172033}.jm-vpn-price small,.jm-vpn-plan>p,.jm-vpn-plan-meta{color:#778397}
+.jm-vpn-remote-access{background:#f8faff;border-color:#e5ebf4}.jm-vpn-remote-access h4{color:#243247}.jm-vpn-remote-access>p{color:#778397}
+.jm-vpn-credentials code{background:#f1f4f8;color:#35445a}.jm-vpn-access-grid label{color:#39485d;border-color:#e4e9f0}.jm-vpn-access-grid input[type=number],.jm-vpn-site-form input{background:#fff;border-color:#dce3ed;color:#1d293b}
+.jm-vpn-table th{color:#778397}.jm-vpn-table td{color:#334155;border-color:#edf0f4}
+.jm-vpn-empty{border-color:#dce4ef;color:#718096}.jm-vpn-empty strong{color:#253247}
+.jm-vpn-page [hidden]{display:none!important}
+@media(max-width:900px){.jm-vpn-layout{grid-template-columns:1fr;gap:14px}.jm-vpn-subnav{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:9px}.jm-vpn-subnav-title{grid-column:1/-1;padding:4px 8px 7px}.jm-vpn-subnav a{padding:10px;font-size:12px}}
+@media(max-width:520px){.jm-vpn-subnav{grid-template-columns:1fr 1fr}.jm-vpn-subnav a{gap:8px;padding:10px 8px}.jm-vpn-hero{padding:18px}.jm-vpn-hero h2{font-size:20px}}
+
+.jm-vpn-admin-page{display:block;max-width:1440px;margin:0 auto;padding:10px 14px 38px;color:#172033}
+.jm-vpn-admin-layout{display:grid;grid-template-columns:228px minmax(0,1fr);gap:22px;align-items:start}
+.jm-vpn-admin-content{min-width:0}.jm-vpn-admin-page [hidden]{display:none!important}
+.jm-vpn-admin-page .panel{border:1px solid #e7ebf2;border-radius:14px;box-shadow:0 5px 20px rgba(20,35,60,.035);overflow:hidden}
+.jm-vpn-admin-page .panel-heading{background:#fff!important;color:#1b2738!important;border-bottom:1px solid #e9edf3;padding:14px 17px}
+.jm-vpn-admin-page .panel-body{background:#fff;color:#334155}
+.jm-vpn-admin-page .table{background:#fff;color:#334155}
+.jm-vpn-admin-page .table th{color:#778397}
+.jm-vpn-admin-page .panel-primary .panel-heading{background:linear-gradient(120deg,#fff,#f7faff)!important}
+@media(max-width:900px){.jm-vpn-admin-layout{grid-template-columns:1fr;gap:14px}.jm-vpn-admin-page .jm-vpn-subnav{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:9px}.jm-vpn-admin-page .jm-vpn-subnav-title{grid-column:1/-1;padding:4px 8px 7px}}
+
+.jm-vpn-admin-overview{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 16px}.jm-vpn-admin-metric{padding:17px 18px;background:#fff;border:1px solid #e7ebf2;border-radius:14px;box-shadow:0 5px 20px rgba(20,35,60,.035)}.jm-vpn-admin-metric span{display:block;color:#778397;font-size:12px;font-weight:650}.jm-vpn-admin-metric strong{display:block;margin-top:7px;color:#1b2738;font-size:25px;font-weight:750}@media(max-width:900px){.jm-vpn-admin-overview{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Customer UI audit fixes: light-theme contrast, page isolation before JS, and keyboard focus. */
+.jm-vpn-alert.success{background:#ecfdf3;border:1px solid #b7ebc6;color:#166534}
+.jm-vpn-alert.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
+.jm-vpn-status.active{color:#166534;background:#ecfdf3;border:1px solid #b7ebc6}
+.jm-vpn-status.muted{color:#526075;background:#f1f5f9;border:1px solid #dbe3ee}
+.jm-vpn-remote-pending{background:#eff6ff;color:#1e40af;border:1px solid #dbeafe}
+.jm-vpn-button.secondary{background:#f8fafc;border-color:#dbe3ee;color:#34445c}
+.jm-vpn-empty i{color:#2e6ec1}
+.jm-vpn-page button:focus-visible,.jm-vpn-page a:focus-visible,.jm-vpn-page input:focus-visible{outline:3px solid rgba(46,110,193,.32);outline-offset:2px}
+.jm-vpn-page .jm-vpn-table-wrap{-webkit-overflow-scrolling:touch}
+.jm-vpn-page .jm-vpn-table{min-width:520px}
+.jm-vpn-page .jm-vpn-hero,.jm-vpn-page .jm-vpn-section,.jm-vpn-page .jm-vpn-stat{min-width:0}
+.jm-vpn-page[data-mv-page="dashboard"] [data-mv-section]:not([data-mv-section="dashboard"]),
+.jm-vpn-page[data-mv-page="subscription"] [data-mv-section]:not([data-mv-section="subscription"]),
+.jm-vpn-page[data-mv-page="activity"] [data-mv-section]:not([data-mv-section="activity"]){display:none!important}
+.jm-vpn-page[data-mv-page="routers"] [data-mv-section]:not([data-mv-section="routers"]):not([data-mv-section="router-workspace"]),
+.jm-vpn-page[data-mv-page="remote-access"] [data-mv-section]:not([data-mv-section="router-workspace"]),
+.jm-vpn-page[data-mv-page="configuration"] [data-mv-section]:not([data-mv-section="configuration"]):not([data-mv-section="router-workspace"]),
+.jm-vpn-page[data-mv-page="credentials"] [data-mv-section]:not([data-mv-section="router-workspace"]){display:none!important}
+.jm-vpn-page[data-mv-page="routers"] [data-mv-part]:not([data-mv-part="overview"]),
+.jm-vpn-page[data-mv-page="remote-access"] [data-mv-part]:not([data-mv-part="remote"]),
+.jm-vpn-page[data-mv-page="configuration"] [data-mv-part]:not([data-mv-part="configuration"]),
+.jm-vpn-page[data-mv-page="credentials"] [data-mv-part]:not([data-mv-part="credentials"]){display:none!important}
+@media(prefers-reduced-motion:reduce){.jm-vpn-page *{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+/* Brave customer responsive fixes */
+.jm-vpn-page .jm-vpn-table-wrap{display:block;width:100%;max-width:100%;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:#9aa9bc #edf2f7;border:1px solid #e7edf5;border-radius:10px}
+.jm-vpn-page .jm-vpn-table-wrap:focus-visible{outline:3px solid rgba(46,110,193,.28);outline-offset:2px}
+.jm-vpn-page .jm-vpn-table{min-width:640px;width:max-content;max-width:none}
+.jm-vpn-page .jm-vpn-table th,.jm-vpn-page .jm-vpn-table td{white-space:normal;min-width:92px;max-width:260px;overflow-wrap:anywhere}
+.jm-vpn-page .jm-vpn-table th:first-child,.jm-vpn-page .jm-vpn-table td:first-child{min-width:115px}
+@media(max-width:560px){.jm-vpn-page .jm-vpn-table-wrap{margin-inline:-2px;width:calc(100% + 4px)}.jm-vpn-page .jm-vpn-table{font-size:12px}.jm-vpn-page .jm-vpn-table th,.jm-vpn-page .jm-vpn-table td{padding:10px 11px}}
+
+/* Keep customer navigation as a vertical menu on compact screens */
+@media(max-width:900px){.jm-vpn-page .jm-vpn-subnav{grid-template-columns:minmax(0,1fr)!important;align-items:stretch}.jm-vpn-page .jm-vpn-subnav-title{grid-column:1!important}.jm-vpn-page .jm-vpn-subnav a{width:100%;justify-content:flex-start}}
+
+/* Remote Access — compact premium service controls */
+.jm-vpn-page .jm-vpn-remote-access{margin-top:14px;padding:18px;background:#fff;border:1px solid #e8edf4;border-radius:15px;box-shadow:0 4px 16px rgba(20,35,60,.025)}
+.jm-vpn-page .jm-vpn-remote-access h4{font-size:14px;font-weight:750;letter-spacing:-.015em;color:#1d2a3d}
+.jm-vpn-page .jm-vpn-remote-access>p{font-size:12px;line-height:1.55;color:#7b8798}
+.jm-vpn-page .jm-vpn-endpoints{display:grid;grid-template-columns:1fr;gap:0;margin:12px 0 4px;padding:0 12px;border:1px solid #edf1f6;border-radius:11px;background:#fbfcfe}
+.jm-vpn-page .jm-vpn-endpoints>div{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:11px 2px;border-bottom:1px solid #edf1f6}
+.jm-vpn-page .jm-vpn-endpoints>div:last-child{border-bottom:0}
+.jm-vpn-page .jm-vpn-endpoints>div>span{font-size:11px;font-weight:650;color:#78869a}
+.jm-vpn-page .jm-vpn-endpoints>div>strong{display:flex;align-items:center;gap:9px;min-width:0;color:#26364c;font-size:12px;font-weight:700;overflow-wrap:anywhere}
+.jm-vpn-page .jm-vpn-copy-endpoint{margin:0;padding:5px 9px;border:1px solid #dce6f3;border-radius:7px;background:#fff;color:#326fc0;font-size:11px;font-weight:650}
+.jm-vpn-page .jm-vpn-copy-endpoint:hover{background:#eff6ff;border-color:#bfd5f2}
+.jm-vpn-page .jm-vpn-access-form{margin-top:15px;padding-top:16px;border-top:1px solid #edf1f6}
+.jm-vpn-page .jm-vpn-access-form .jm-vpn-section-head{margin-bottom:8px}
+.jm-vpn-page .jm-vpn-access-form .jm-vpn-section-head h4{margin-bottom:4px}
+.jm-vpn-page .jm-vpn-access-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 14px}
+.jm-vpn-page .jm-vpn-access-grid label.jm-vpn-service-card{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:center;column-gap:12px;row-gap:10px;min-width:0;padding:13px 14px;border:1px solid #e7ecf3;border-radius:11px;background:#fff;color:#26364c;transition:border-color .16s,box-shadow .16s,background .16s}
+.jm-vpn-page .jm-vpn-access-grid label.jm-vpn-service-card:focus-within{border-color:#b8d0f1;box-shadow:0 0 0 3px rgba(46,110,193,.07)}
+.jm-vpn-page .jm-vpn-service-name{grid-column:1;grid-row:1;display:block!important;font-size:12px;font-weight:700;line-height:1.3;color:#34445a}
+.jm-vpn-page .jm-vpn-access-grid input.jm-vpn-service-toggle{grid-column:2;grid-row:1;appearance:none;-webkit-appearance:none;display:block!important;width:34px!important;min-width:34px;height:20px!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px;background:#d9e0e9;position:relative;cursor:pointer;transition:background .18s}
+.jm-vpn-page .jm-vpn-service-toggle:before{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(15,23,42,.2);transition:transform .18s}
+.jm-vpn-page .jm-vpn-service-toggle:checked{background:#3478cf}
+.jm-vpn-page .jm-vpn-service-toggle:checked:before{transform:translateX(14px)}
+.jm-vpn-page .jm-vpn-access-grid input.jm-vpn-service-port{grid-column:1/-1;grid-row:2;display:block;width:100%;min-width:0;height:39px;margin:0!important;padding:0 11px!important;border:1px solid #e1e7ef;border-radius:8px;background:#f9fbfd;color:#25364c;font-size:13px;font-weight:600;box-shadow:none}
+.jm-vpn-page .jm-vpn-access-grid input.jm-vpn-service-port:focus{border-color:#8db4e8;background:#fff;outline:0}
+.jm-vpn-page .jm-vpn-access-form>.jm-vpn-button{min-height:38px;padding:9px 15px;border-radius:8px;font-size:12px;font-weight:700;box-shadow:0 3px 8px rgba(46,110,193,.15)}
+.jm-vpn-page .jm-vpn-access-form>.jm-vpn-note{margin-top:9px;font-size:11px;line-height:1.55}
+@media(max-width:560px){.jm-vpn-page .jm-vpn-access-grid{grid-template-columns:1fr}.jm-vpn-page .jm-vpn-remote-access{padding:14px}.jm-vpn-page .jm-vpn-endpoints{padding:0 10px}}
+
+.jm-vpn-page .jm-vpn-remote-access>.jm-vpn-details{display:grid;grid-template-columns:1fr;gap:0;margin:12px 0 4px;padding:0 12px;border:1px solid #edf1f6;border-radius:11px;background:#fbfcfe}
+.jm-vpn-page .jm-vpn-remote-access>.jm-vpn-details>div{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:11px 2px;border-bottom:1px solid #edf1f6}
+.jm-vpn-page .jm-vpn-remote-access>.jm-vpn-details>div:last-child{border-bottom:0}
+.jm-vpn-page .jm-vpn-remote-access>.jm-vpn-details>div>strong{display:flex;align-items:center;gap:9px;min-width:0;overflow-wrap:anywhere}
+.jm-vpn-page .jm-vpn-access-grid label.jm-vpn-service-card{padding:11px 13px;row-gap:8px}
+
+/* Generated RouterOS command panel */
+.jm-vpn-page .jm-vpn-copy-ready{border:1px solid #dce7f4;background:#fff;border-radius:15px;padding:18px;box-shadow:0 5px 20px rgba(20,35,60,.035)}
+.jm-vpn-page .jm-vpn-generated-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
+.jm-vpn-page .jm-vpn-generated-state{font-size:12px;font-weight:650;color:#64748b}
+.jm-vpn-page .jm-vpn-generated-state[data-state=ready]{color:#16845b}
+.jm-vpn-page .jm-vpn-generated-state[data-state=error]{color:#c24141}
+.jm-vpn-page .jm-vpn-generated-code{display:block;width:100%;max-height:420px;min-height:150px;overflow:auto;margin:0;padding:16px;border:1px solid #25364b;border-radius:10px;background:#101b2a;color:#d9e7f7;font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:pre;tab-size:2;user-select:text}
+.jm-vpn-page .jm-vpn-generated-code code{font:inherit;color:inherit;white-space:inherit}
+.jm-vpn-page .jm-vpn-copy-ready .jm-vpn-copy-status{display:block;min-height:18px;margin-top:9px;font-size:12px}
+.jm-vpn-page .jm-vpn-copy-ready .jm-vpn-copy-status.success{color:#16845b}
+.jm-vpn-page .jm-vpn-copy-ready .jm-vpn-copy-status.error{color:#b45309}
+.jm-vpn-page .jm-vpn-generated-toolbar .jm-vpn-button{flex:0 0 auto}
+@media(max-width:560px){.jm-vpn-page .jm-vpn-copy-ready{padding:13px}.jm-vpn-page .jm-vpn-generated-toolbar{align-items:flex-start;flex-direction:column}.jm-vpn-page .jm-vpn-generated-toolbar .jm-vpn-button{width:100%}.jm-vpn-page .jm-vpn-generated-code{max-height:360px;padding:12px;font-size:11px}}
+
+/* Full command visibility and readable RouterOS formatting */
+.jm-vpn-page .jm-vpn-generated-code{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;overflow-x:hidden;overflow-y:auto;line-height:1.65}
+.jm-vpn-page .jm-vpn-generated-code code{white-space:inherit;overflow-wrap:inherit;word-break:inherit;display:block;min-width:0}
+
+/* Native PHPNuxBill sidebar submenu */
+.jm-vpn-page .jm-vpn-layout{display:block;max-width:100%;}
+.jm-vpn-page .jm-vpn-content{min-width:0;width:100%;}
+
+/* AJAX navigation loading feedback */
+.jm-vpn-page.is-loading{opacity:.62;pointer-events:none;transition:opacity .12s ease}
+
+/* Existing PPPoE payment instructions on the VPN subscription page */
+.jm-vpn-page .jm-vpn-payment-box{margin-top:20px;padding:18px;border:1px solid #e2eaf4;border-radius:14px;background:#f8fbff}
+.jm-vpn-page .jm-vpn-payment-box h4{margin:0 0 8px;color:#24364d;font-size:15px;font-weight:750}
+.jm-vpn-page .jm-vpn-payment-box>p{color:#64748b;font-size:12px;line-height:1.65}
+.jm-vpn-page .jm-vpn-payment-reference{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0;padding:12px;border:1px solid #dce7f4;border-radius:10px;background:#fff}
+.jm-vpn-page .jm-vpn-payment-reference span{color:#64748b;font-size:11px;font-weight:650}
+.jm-vpn-page .jm-vpn-payment-reference strong{color:#1e3a5f;font-size:14px;letter-spacing:.4px}
+.jm-vpn-page .jm-vpn-payment-gateways{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:9px;margin:12px 0}
+.jm-vpn-page .jm-vpn-payment-gateway{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border:1px solid #e4ebf4;border-radius:9px;background:#fff}
+.jm-vpn-page .jm-vpn-payment-gateway span{color:#64748b;font-size:12px}
+.jm-vpn-page .jm-vpn-payment-gateway strong{color:#24364d;font-size:13px;overflow-wrap:anywhere}
+@media(max-width:560px){.jm-vpn-page .jm-vpn-payment-box{padding:14px}.jm-vpn-page .jm-vpn-payment-gateway{align-items:flex-start;flex-direction:column}}

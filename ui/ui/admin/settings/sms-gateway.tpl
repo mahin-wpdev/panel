@@ -83,7 +83,7 @@
                                                 <span class="text-muted">Credential hash stored</span>
                                             </div>
                                             <div class="col-md-5">{if $admin_android_device_name_enabled}<label>Device name</label><input class="form-control" name="sms_device_label[{$device['id']}]" value="{$device['label']|escape}" maxlength="120">{else}<label>Device name</label><input class="form-control" value="{$device['label']|escape}" disabled><small class="text-muted">Name editing is disabled by Admin.</small>{/if}<label style="margin-top:8px">Device owner</label><select class="form-control" name="sms_device_owner[{$device['id']}]"><option value="admin" {if $device['owner_type']=='admin'}selected{/if}>Admin</option>{foreach $sms_gateway_resellers as $reseller}<option value="reseller:{$reseller['id']}" {if $device['owner_type']=='reseller' && $device['reseller_id']==$reseller['id']}selected{/if}>Reseller: {$reseller['name']|escape}</option>{/foreach}</select><label class="text-warning" style="margin-top:8px"><input type="checkbox" name="reset_sms_device_installation[{$device['id']}]" value="1"> Reset installation binding (only when moving/reinstalling device)</label></div>
-                                            <div class="col-md-3"><label>&nbsp;</label><button class="btn btn-warning btn-block" type="submit" name="rotate_sms_device_credential" value="{$device['id']}" onclick="return confirm('Rotate this device token? The Android app must be updated immediately.');"><i class="fa fa-refresh"></i> Rotate Credential</button></div>
+                                            <div class="col-md-3"><label>&nbsp;</label><button class="btn btn-warning btn-block" type="submit" name="rotate_sms_device_credential" value="{$device['id']}" onclick="return confirm('Rotate this device token? The Android app must be updated immediately.');"><i class="fa fa-refresh"></i> Rotate Credential</button><button class="btn btn-danger btn-block" style="margin-top:8px" type="submit" name="remove_sms_device" value="{$device['id']}" onclick="return confirm('Remove this device? Its token will be revoked immediately. Historical SMS and payment audit records will be retained. Devices with queued SMS or unresolved payment reviews cannot be removed.');"><i class="fa fa-trash"></i> Remove Device</button></div>
                                         </div>
                                     </div>
                                 {/foreach}
@@ -133,6 +133,17 @@
 {/if}
 
 {if $sms_gateway_section=='diagnostics'}
+<div class="box sms-panel box-info">
+ <div class="box-header with-border"><h4 class="box-title">Admin: Test a Reseller SIM</h4></div>
+ <form method="post" action="{Text::url('settings/sms-gateway-post')}">
+  <div class="box-body">
+   <input type="hidden" name="csrf_token" value="{$csrf_token}"><input type="hidden" name="sms_gateway_return_section" value="diagnostics">
+   <div class="row"><div class="col-md-5"><label>Reseller</label><select class="form-control" name="test_reseller_id" required><option value="">Select reseller</option>{foreach $sms_gateway_resellers as $r}<option value="{$r['id']}">{$r['name']|escape} ({$r['reseller_code']|escape}) · {$r['sms_device_status']|escape} — {$r['sms_device_label']|escape}</option>{/foreach}</select></div>
+   <div class="col-md-5"><label>Test phone number</label><input class="form-control" name="test_reseller_phone" required maxlength="24" placeholder="01XXXXXXXXX"></div><div class="col-md-2"><label>&nbsp;</label><button class="btn btn-info btn-block" type="submit" name="send_reseller_sms_test" value="1">Test Reseller SIM</button></div></div>
+   <p class="help-block">Uses only the selected reseller's own enabled, recently-online SIM. Test SMS permission and gateway permissions must be enabled by Admin.</p>
+  </div>
+ </form>
+</div>
 <div class="box sms-panel box-default">
  <div class="box-header with-border"><h4 class="box-title">Send Test SMS</h4></div>
  <form method="post" action="{Text::url('settings/sms-gateway-post')}">

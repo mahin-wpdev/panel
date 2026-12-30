@@ -6,7 +6,7 @@
         <div
             class="panel mb20 {if $trx['status']==1}panel-warning{elseif $trx['status']==2}panel-success{elseif $trx['status']==3}panel-danger{elseif $trx['status']==4}panel-danger{else}panel-primary{/if} panel-hovered">
             <div class="panel-footer">{Lang::T('Transaction')} #{$trx['id']}</div>
-            {if !in_array($trx['routers'],['balance','radius'])}
+            {if !in_array($trx['routers'],['balance','radius','managed-vpn'])}
                 <div class="panel-body">
                     <div class="panel panel-primary panel-hovered">
                         <div class="panel-heading">{$router['name']}</div>

@@ -85,7 +85,7 @@ switch ($action) {
 
         // A device is Online only when its authenticated heartbeat is recent.
         // Allow two heartbeat intervals (minimum three minutes) for Android/MIUI scheduling delays.
-        $smsGatewayDevices = ORM::for_table('tbl_sms_gateway_devices')->order_by_asc('id')->find_array();
+        $smsGatewayDevices = ORM::for_table('tbl_sms_gateway_devices')->where_null('deleted_at')->order_by_asc('id')->find_array();
         $heartbeatWindowSeconds = max(180, (int)$config['sms_gateway_heartbeat_minutes'] * 120);
         $db = ORM::get_db();
         $presenceQuery = $db->prepare(
@@ -141,7 +141,16 @@ switch ($action) {
         $ui->assign('sms_gateway_offline_count', $smsGatewayOfflineCount);
         $ui->assign('sms_gateway_disabled_count', $smsGatewayDisabledCount);
         $ui->assign('sms_gateway_status_window_minutes', (int)ceil($heartbeatWindowSeconds / 60));
-        $ui->assign('sms_gateway_resellers', ORM::for_table('tbl_resellers')->where('status', 'active')->order_by_asc('name')->find_array());
+        $smsGatewayResellers=ORM::for_table('tbl_resellers')->where('status','active')->order_by_asc('name')->find_array();
+        $resellerDeviceStatus=ORM::get_db()->prepare("SELECT label,device_id,is_enabled,last_seen_at,TIMESTAMPDIFF(SECOND,last_seen_at,NOW()) age_seconds FROM tbl_sms_gateway_devices WHERE owner_type='reseller' AND reseller_id=? AND deleted_at IS NULL ORDER BY last_seen_at DESC LIMIT 1");
+        foreach($smsGatewayResellers as &$smsResellerRow){
+            $resellerDeviceStatus->execute([(int)$smsResellerRow['id']]);$smsDevice=$resellerDeviceStatus->fetch(PDO::FETCH_ASSOC)?:[];
+            $age=(int)($smsDevice['age_seconds']??PHP_INT_MAX);$window=max(180,(int)$config['sms_gateway_heartbeat_minutes']*120);
+            $smsResellerRow['sms_device_label']=$smsDevice['label']??'No SIM assigned';
+            $smsResellerRow['sms_device_status']=empty($smsDevice)?'No SIM':(!(int)$smsDevice['is_enabled']?'Disabled':($age<=$window&&$age>=-60?'Online':'Offline'));
+        }
+        unset($smsResellerRow);
+        $ui->assign('sms_gateway_resellers',$smsGatewayResellers);
         $issued = $_SESSION['sms_gateway_issued_credential'] ?? null; unset($_SESSION['sms_gateway_issued_credential']);
         $ui->assign('sms_gateway_issued_credential', $issued);
         $ui->assign('csrf_token', Csrf::generateAndStoreToken());
@@ -195,13 +204,35 @@ switch ($action) {
                 if($result===false)throw new RuntimeException('Test SMS could not be queued or sent. Check global gateway settings and device status.');
                 r2($smsGatewayReturnUrl,'s','Test SMS submitted. Result ID: '.(string)$result);
             }
+            if(isset($_POST['send_reseller_sms_test'])){
+                $smsGatewayReturnUrl=getUrl('settings/sms-gateway').'&section=diagnostics';
+                $resellerId=(int)($_POST['test_reseller_id']??0);$phone=trim((string)($_POST['test_reseller_phone']??''));
+                $reseller=ORM::for_table('tbl_resellers')->where('id',$resellerId)->where('status','active')->find_one();
+                if(!$reseller)throw new RuntimeException('Select an active reseller.');
+                if(!preg_match('/^[0-9+() .-]{8,24}$/D',$phone))throw new RuntimeException('Enter a valid test phone number.');
+                if(!ResellerSmsManagement::globalEnabled())throw new RuntimeException('SMS sending is globally disabled by Admin.');
+                $permissions=ResellerSmsManagement::config($resellerId);
+                if(empty($permissions['allow_test_sms']))throw new RuntimeException('Admin has not enabled test SMS for this reseller.');
+                if(empty($permissions['allow_own_gateway']))throw new RuntimeException('This reseller is not allowed to use its own SIM gateway.');
+                ResellerSettings::assertAllowed($resellerId,'sms_management');ResellerSettings::assertAllowed($resellerId,'customer_notification');
+                $device=ORM::for_table('tbl_sms_gateway_devices')->where('owner_type','reseller')->where('reseller_id',$resellerId)->where('is_enabled',1)->where_null('deleted_at')->order_by_desc('last_seen_at')->find_one();
+                if(!$device)throw new RuntimeException('No enabled SIM gateway is assigned to this reseller.');
+                $window=max(180,(int)($config['sms_gateway_heartbeat_minutes']??10)*120);
+                $presence=ORM::get_db()->prepare('SELECT TIMESTAMPDIFF(SECOND,last_seen_at,NOW()) FROM tbl_sms_gateway_devices WHERE id=?');$presence->execute([(int)$device['id']]);$age=$presence->fetchColumn();
+                if($age===false||$age===null||(int)$age>$window||(int)$age < -60)throw new RuntimeException('Reseller SIM is offline. Last heartbeat: '.(string)($device['last_seen_at']??'Never').'. Bring the Android app online and retry.');
+                $key='admin-reseller-test-'.$resellerId.'-'.bin2hex(random_bytes(12));$body='JM Broadband test SMS from Admin via '.$reseller['name'].' SIM. '.date('d-M-Y H:i');
+                $result=Message::sendSMS($phone,$body,['source_type'=>'reseller','reseller_id'=>$resellerId,'idempotency_key'=>$key]);
+                ResellerSmsManagement::audit('sms.admin_reseller_test_sent','admin',(int)$admin['id'],$resellerId,['recipient'=>$phone,'device_id'=>(string)$device['device_id'],'result'=>$result===false?'failed':'queued']);
+                if($result===false||$result==='')throw new RuntimeException('Test SMS could not be queued. Review the Message Center and SMS Audit Log.');
+                r2($smsGatewayReturnUrl,'s','Test SMS queued through '.$reseller['name'].' SIM. Outbox ID: '.(string)$result);
+            }
             if (isset($_POST['create_sms_device_credential']) || isset($_POST['rotate_sms_device_credential'])) {
                 $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=devices';
                 $rawId = trim((string)($_POST['new_sms_device_id'] ?? '')); $label = trim((string)($_POST['new_sms_device_label'] ?? ''));
                 $deviceNameEnabled = ResellerSettings::effective(0,'android_device_name');
                 if (isset($_POST['create_sms_device_credential']) && !$deviceNameEnabled) $label = 'JM SMS Gateway';
                 if (isset($_POST['rotate_sms_device_credential'])) {
-                    $device = ORM::for_table('tbl_sms_gateway_devices')->find_one((int)$_POST['rotate_sms_device_credential']);
+                    $device = ORM::for_table('tbl_sms_gateway_devices')->where_null('deleted_at')->find_one((int)$_POST['rotate_sms_device_credential']);
                     if (!$device) throw new RuntimeException('SMS gateway device was not found.');
                     $deviceId = (string)$device['device_id'];
                 } else {
@@ -219,6 +250,36 @@ switch ($action) {
                 _log((isset($_POST['rotate_sms_device_credential']) ? 'Rotated' : 'Created') . ' Android SMS gateway credential for device ' . ($deviceId ?? $rawId));
                 r2($smsGatewayReturnUrl, 's', 'Device credential issued. Copy the token now; it is shown only once.');
             }
+            if (isset($_POST['remove_sms_device'])) {
+                $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=devices';
+                $deviceId = filter_var($_POST['remove_sms_device'], FILTER_VALIDATE_INT);
+                if (!$deviceId) throw new RuntimeException('Select a valid device to remove.');
+                $db = ORM::get_db();
+                $db->beginTransaction();
+                try {
+                    $lock = $db->prepare('SELECT * FROM tbl_sms_gateway_devices WHERE id=? AND deleted_at IS NULL LIMIT 1 FOR UPDATE');
+                    $lock->execute([(int)$deviceId]);
+                    $deviceRow = $lock->fetch(PDO::FETCH_ASSOC);
+                    if (!$deviceRow) throw new RuntimeException('Device not found or already removed.');
+                    $pending = $db->prepare("SELECT COUNT(*) FROM tbl_sms_gateway_outbox WHERE device_id=? AND status IN ('queued','leased')");
+                    $pending->execute([(string)$deviceRow['device_id']]);
+                    if ((int)$pending->fetchColumn() > 0) throw new RuntimeException('This device still has queued SMS. Wait for delivery or resolve the queue before removing it.');
+                    $open = $db->prepare("SELECT COUNT(*) FROM tbl_sms_gateway_inbox WHERE device_id=? AND payment_status IN ('pending','unverified','processing','review')");
+                    $open->execute([(string)$deviceRow['device_id']]);
+                    $receipts = $db->prepare("SELECT COUNT(*) FROM tbl_mobile_payment_receipts WHERE device_id=? AND status IN ('processing','review')");
+                    $receipts->execute([(string)$deviceRow['device_id']]);
+                    if ((int)$open->fetchColumn() + (int)$receipts->fetchColumn() > 0) throw new RuntimeException('This device has SMS payment records awaiting review. Resolve them before removal.');
+                    $remove = $db->prepare('UPDATE tbl_sms_gateway_devices SET is_enabled=0,token_hash=?,deleted_at=NOW(),updated_at=NOW() WHERE id=? AND deleted_at IS NULL');
+                    $remove->execute([hash('sha256', random_bytes(32)), (int)$deviceId]);
+                    $rid = !empty($deviceRow['reseller_id']) ? (int)$deviceRow['reseller_id'] : null;
+                    ResellerSmsManagement::audit('sms.device.removed','admin',(int)$admin['id'],$rid,['device_id'=>(string)$deviceRow['device_id'],'label'=>(string)$deviceRow['label']]);
+                    ResellerAudit::record('sms.device.removed',$rid ?: 0,['device_id'=>(string)$deviceRow['device_id'],'label'=>(string)$deviceRow['label']],['removed'=>true]);
+                    $db->commit();
+                } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
+                _log('Admin removed Android SMS gateway device ' . (string)$deviceRow['device_id']);
+                r2($smsGatewayReturnUrl,'s','Device removed. Its SMS history and payment audit records have been retained.');
+            }
+
             if (isset($_POST['save_sms_device_names'])) {
                 $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=devices';
                 ResellerSettings::assertAllowed(0,'android_device_name');
@@ -228,7 +289,7 @@ switch ($action) {
                     foreach($labels as $rawDeviceId=>$rawLabel){
                         $deviceId=filter_var($rawDeviceId,FILTER_VALIDATE_INT);if(!$deviceId)continue;
                         $label=trim((string)$rawLabel);if($label===''||mb_strlen($label)>120)throw new RuntimeException('Device names must contain 1 to 120 characters.');
-                        $device=ORM::for_table('tbl_sms_gateway_devices')->find_one($deviceId);if(!$device)continue;
+                        $device=ORM::for_table('tbl_sms_gateway_devices')->where_null('deleted_at')->find_one($deviceId);if(!$device)continue;
                         $before=(string)$device['label'];if($before===$label)continue;
                         $device->label=$label;$device->save();$changed++;
                         ResellerSmsManagement::audit('sms.device.label.updated','admin',(int)$admin['id'],null,['device_id'=>(string)$device['device_id'],'label_before'=>$before,'label_after'=>$label]);
@@ -242,7 +303,7 @@ switch ($action) {
                 $smsGatewayReturnUrl = getUrl('settings/sms-gateway') . '&section=devices';
                 foreach ((array)($_POST['sms_device_owner'] ?? []) as $rawDeviceId => $owner) {
                     $deviceId = filter_var($rawDeviceId, FILTER_VALIDATE_INT); if (!$deviceId || !is_string($owner)) continue;
-                    $device = ORM::for_table('tbl_sms_gateway_devices')->find_one($deviceId); if (!$device) continue;
+                    $device = ORM::for_table('tbl_sms_gateway_devices')->where_null('deleted_at')->find_one($deviceId); if (!$device) continue;
                     if ($owner === 'admin') { $device->owner_type = 'admin'; $device->reseller_id = null; }
                     elseif (preg_match('/^reseller:([1-9][0-9]*)$/', $owner, $m)) {
                         $reseller = ORM::for_table('tbl_resellers')->where('id', (int)$m[1])->where('status', 'active')->find_one();

@@ -16,7 +16,7 @@ class ResellerCommission
     public static function enabled(): bool
     {
         $row = ORM::for_table('tbl_appconfig')->where('setting','reseller_wallet_topup_commission_enabled')->find_one();
-        return $row ? (string)$row['value'] === '1' : true;
+        return $row ? (string)$row['value'] === '1' : false;
     }
 
     public static function setEnabled(bool $enabled, int $actorId): void
@@ -60,6 +60,21 @@ class ResellerCommission
             ?, ?, ?, 'percentage', ?,0,0,?,'earned',?,?,CURDATE(),NOW())");
         $q->execute([$key,$resellerId,$deposit,$deposit,$commission,$rate,$commission,$adminId,
             'Admin wallet top-up '.$operationReference]);
+    }
+
+    /** Verified Admin SMS reseller top-ups use the same bonus rules as manual credits. */
+    public static function recordSmsWalletTopup(PDO $db, int $resellerId, float $deposit, float $commission, float $rate, string $operationReference): void
+    {
+        $commission=round(max(0,$commission),2);$rate=max(0,min(100,$rate));
+        if($commission<=0)return;
+        $key='wallet-topup-commission:'.$operationReference;
+        $q=$db->prepare("INSERT INTO tbl_profit_events
+            (recharge_id,event_type,source_type,source_id,idempotency_key,customer_id,owner_reseller_id,actor_type,method,
+             recharge_amount,base_cost,gross_profit,profit_type,profit_value,direct_income,admin_share,reseller_income,
+             status,actor_id,note,effective_on,created_at)
+            VALUES(NULL,'wallet_topup_commission','reseller_wallet_topup',NULL,?,0,?,'reseller','Verified SMS Wallet Top-up',
+            ?, ?, ?, 'percentage', ?,0,0,?,'earned',NULL,?,CURDATE(),NOW())");
+        $q->execute([$key,$resellerId,$deposit,$deposit,$commission,$rate,$commission,'Verified SMS reseller wallet top-up '.$operationReference]);
     }
 
     /** Signed, append-only admin adjustment with idempotency and activity audit. */

@@ -93,22 +93,26 @@ class ResellerWallet
             }
             if(count($matches)!==1)throw new RuntimeException(count($matches)===0?'No active reseller matches the payment reference.':'Payment reference matches multiple reseller accounts.');
             $rid=(int)$matches[0]['id'];
+            $profileQ=$db->prepare('SELECT topup_bonus_percent FROM tbl_resellers WHERE id=? FOR UPDATE');$profileQ->execute([$rid]);$profile=$profileQ->fetch(PDO::FETCH_ASSOC);
+            if(!$profile)throw new RuntimeException('Reseller profile is unavailable.');
+            $quote=ResellerCommission::quote($amount,(float)$profile['topup_bonus_percent'],ResellerCommission::enabled());$rate=$quote['rate'];$bonus=$quote['commission'];$total=round($amount+$bonus,2);
             self::ensureWallet($rid);
             $q=$db->prepare('SELECT * FROM tbl_reseller_wallets WHERE reseller_id=? FOR UPDATE');$q->execute([$rid]);$wallet=$q->fetch(PDO::FETCH_ASSOC);
             if(!$wallet||$wallet['status']!=='active')throw new RuntimeException('Reseller wallet is locked or unavailable.');
-            self::assertCreditLimits($rid,$amount);
-            $before=round((float)$wallet['balance'],2);$reserved=round((float)$wallet['reserved_balance'],2);$after=round($before+$amount,2);
+            self::assertCreditLimits($rid,$total);
+            $before=round((float)$wallet['balance'],2);$reserved=round((float)$wallet['reserved_balance'],2);$principalAfter=round($before+$amount,2);$after=round($before+$total,2);
             $u=$db->prepare('UPDATE tbl_reseller_wallets SET balance=? WHERE id=? AND balance=?');$u->execute([$after,(int)$wallet['id'],$before]);
             if($u->rowCount()!==1)throw new RuntimeException('Wallet balance changed; retry required.');
             $idempotency='sms-wallet-topup:'.hash('sha256',$gatewayKey.':'.$trxid);
-            self::ledger($db,['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved],'sms_wallet_topup','credit',$amount,$after,$reserved,$idempotency,'payment_sms',null,'Automatic SMS wallet top-up; TrxID '.$trxid,0,null);
+            self::ledger($db,['reseller_id'=>$rid,'balance'=>$before,'reserved_balance'=>$reserved],'sms_wallet_topup','credit',$amount,$principalAfter,$reserved,$idempotency.':principal','payment_sms',null,'Automatic SMS wallet top-up; TrxID '.$trxid,$rate,null);
+            if($bonus>0){self::ledger($db,['reseller_id'=>$rid,'balance'=>$principalAfter,'reserved_balance'=>$reserved],'topup_bonus','credit',$bonus,$after,$reserved,$idempotency.':bonus','payment_sms',null,'Verified SMS wallet top-up bonus '.$rate.'%',$rate,null);ResellerCommission::recordSmsWalletTopup($db,$rid,$amount,$bonus,$rate,$idempotency);}
             $event=$db->prepare("INSERT INTO tbl_reseller_wallet_payment_events(gateway,gateway_trxid,reseller_id,event_type,reference_code,sms_hash,status,message) VALUES(?,?,?,'reseller_wallet_topup',?,?, 'credited','Automatic Admin SMS verified wallet top-up')");
             $event->execute([$gatewayKey,$trxid,$rid,substr($reference,0,32),hash('sha256',$sms)]);
-            $db->prepare("UPDATE tbl_mobile_payment_receipts SET status='credited',outcome_message=?,completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute(['Reseller wallet credited: '.number_format($amount,2),$gatewayKey,$trxid,$deviceId,$localId]);
+            $db->prepare("UPDATE tbl_mobile_payment_receipts SET status='credited',outcome_message=?,completed_at=NOW() WHERE gateway_key=? AND transaction_id=? AND device_id=? AND local_id=?")->execute(['Reseller wallet credited: '.number_format($total,2),$gatewayKey,$trxid,$deviceId,$localId]);
             $audit=$db->prepare("INSERT INTO tbl_reseller_activity_logs(reseller_id,user_id,action,details,created_at) VALUES(?,NULL,'reseller.wallet.sms_topup',?,NOW())");
-            $audit->execute([$rid,json_encode(['gateway'=>$gateway,'trxid'=>$trxid,'reference'=>$reference,'amount'=>$amount,'balance_before'=>$before,'balance_after'=>$after],JSON_UNESCAPED_SLASHES)]);
+            $audit->execute([$rid,json_encode(['gateway'=>$gateway,'trxid'=>$trxid,'reference'=>$reference,'amount'=>$amount,'bonus'=>$bonus,'total'=>$total,'balance_before'=>$before,'balance_after'=>$after],JSON_UNESCAPED_SLASHES)]);
             $db->commit();
-            try{if(!class_exists('ResellerNotificationCenter'))require_once __DIR__.'/ResellerNotificationCenter.php';ResellerNotificationCenter::notifyEvent($rid,'wallet_topup',['amount'=>number_format($amount,2,'.',''),'balance'=>number_format($after,2,'.','')]);}catch(Throwable $notifyError){error_log('[ResellerNotification] '.$notifyError->getMessage());}
+            try{if(!class_exists('ResellerNotificationCenter'))require_once __DIR__.'/ResellerNotificationCenter.php';ResellerNotificationCenter::notifyEvent($rid,'wallet_topup',['amount'=>number_format($total,2,'.',''),'balance'=>number_format($after,2,'.','')]);}catch(Throwable $notifyError){error_log('[ResellerNotification] '.$notifyError->getMessage());}
             return 'credited';
         }catch(Throwable $e){
             if($db->inTransaction())$db->rollBack();

@@ -29,12 +29,12 @@ final class ManagedVpnProvisioner
         try {
             self::assertInterface();
             $db->beginTransaction();
-            $q = $db->prepare("SELECT r.*,s.id subscription_id,s.status subscription_status,s.billing_status,s.amount,s.expires_at,p.site_limit,p.device_limit,p.validity_days
+            $q = $db->prepare("SELECT r.*,s.id subscription_id,s.status subscription_status,s.billing_status,s.amount,s.expires_at,COALESCE(NULLIF(s.router_limit,0),p.site_limit) router_limit,p.device_limit,p.validity_days
                 FROM tbl_managed_vpn_site_requests r
-                JOIN tbl_managed_vpn_subscriptions s ON s.customer_id=r.customer_id AND s.status='active'
+                JOIN tbl_managed_vpn_subscriptions s ON s.id=COALESCE(NULLIF(r.subscription_id,0),(SELECT s2.id FROM tbl_managed_vpn_subscriptions s2 WHERE s2.customer_id=r.customer_id AND s2.status='active' ORDER BY s2.id DESC LIMIT 1)) AND s.status='active'
                 JOIN tbl_managed_vpn_plans p ON p.id=s.plan_id
                 WHERE r.id=? AND r.status='approved' AND s.expires_at>NOW()
-                ORDER BY s.id DESC LIMIT 1 FOR UPDATE");
+                LIMIT 1 FOR UPDATE");
             $q->execute([$requestId]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
             if (!$row) throw new RuntimeException('Approved request with an active subscription was not found.');
@@ -52,7 +52,7 @@ final class ManagedVpnProvisioner
             }
             $q = $db->prepare("SELECT COUNT(*) FROM tbl_managed_vpn_sites WHERE subscription_id=? AND status NOT IN ('revoked','expired','failed')");
             $q->execute([(int)$row['subscription_id']]);
-            if ((int)$q->fetchColumn() >= (int)$row['site_limit']) throw new RuntimeException('Subscription site limit reached.');
+            if ((int)$q->fetchColumn() >= (int)$row['router_limit']) throw new RuntimeException('Subscription router entitlement limit reached.');
             $q = $db->prepare("SELECT lan_cidr FROM tbl_managed_vpn_sites WHERE status NOT IN ('revoked','expired','failed')");
             $q->execute();
             $existingCidrs = array_column($q->fetchAll(PDO::FETCH_ASSOC), 'lan_cidr');
@@ -169,6 +169,64 @@ final class ManagedVpnProvisioner
             }
         }
         return ['pending'=>count($rows),'activated'=>$activated,'failed'=>$failed];
+    }
+
+    /**
+     * Restore previously expired peers after an expired subscription is renewed.
+     * Root CLI only; strictly limited to wg-mgmt and the stored site identity.
+     */
+    public static function restoreRenewedSites(PDO $db,int $limit=100): array
+    {
+        if (PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            throw new RuntimeException('Managed VPN peer restoration must run from the root CLI worker.');
+        }
+        $limit=max(1,min(500,$limit));
+        $lock=fopen(self::LOCK,'c');
+        if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if(is_resource($lock))fclose($lock);return ['locked'=>true,'checked'=>0,'restored'=>0,'errors'=>0];}
+        $stats=['locked'=>false,'checked'=>0,'restored'=>0,'errors'=>0];
+        try{
+            self::assertInterface();
+            $q=$db->query("SELECT s.* FROM tbl_managed_vpn_sites s
+                JOIN tbl_managed_vpn_subscriptions sub ON sub.id=s.subscription_id
+                WHERE s.wg_interface='wg-mgmt' AND s.status IN ('expired','revoked')
+                  AND s.provisioning_state='revoked' AND sub.status='active' AND sub.expires_at>NOW()
+                ORDER BY s.id ASC LIMIT ".$limit);
+            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $site){
+                $stats['checked']++;$id=(int)$site['id'];$key=(string)$site['peer_public_key'];
+                try{
+                    if(!preg_match('/^[A-Za-z0-9+\/]{43}=$/D',$key))throw new RuntimeException('Stored peer public key is invalid.');
+                    $vpn=(string)$site['vpn_address'];$lan=(string)$site['lan_cidr'];
+                    if(!filter_var($vpn,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4))throw new RuntimeException('Stored VPN address is invalid.');
+                    $present=self::run([self::WG,'show',self::IFACE,'allowed-ips'],10);
+                    if($present['code']!==0)throw new RuntimeException('Could not inspect wg-mgmt peers.');
+                    $exists=false;$existingAllowed='';
+                    foreach(preg_split('/\r?\n/',trim($present['out']))?:[] as $line){$parts=preg_split('/\s+/',trim($line),2);if(count($parts)===2&&$parts[0]===$key){$exists=true;$existingAllowed=str_replace(' ','',trim($parts[1]));break;}}
+                    $expectedAllowed=$vpn.'/32,'.$lan;
+                    if($exists){
+                        if($existingAllowed!==$expectedAllowed)throw new RuntimeException('Existing peer routes differ from the saved site configuration; manual review required.');
+                    }else{
+                        self::assertNoLiveLanOverlap($lan);
+                        $add=self::run([self::WG,'set',self::IFACE,'peer',$key,'allowed-ips',$expectedAllowed],15);
+                        if($add['code']!==0)throw new RuntimeException('Could not restore WireGuard peer: '.self::safeError($add['err']));
+                        $save=self::run([self::WG_QUICK,'save',self::IFACE],20);
+                        if($save['code']!==0){self::run([self::WG,'set',self::IFACE,'peer',$key,'remove'],15);throw new RuntimeException('Could not persist restored WireGuard peer.');}
+                    }
+                    self::ensureSiteSnat($lan,$id);
+                    require_once __DIR__.'/ManagedVpnPublicAccess.php';
+                    ManagedVpnPublicAccess::enable($db,$id,$vpn);
+                    $db->beginTransaction();
+                    $u=$db->prepare("UPDATE tbl_managed_vpn_sites SET status='active',provisioning_state='provisioned',revoked_at=NULL,provisioning_error=NULL,updated_at=NOW() WHERE id=? AND wg_interface='wg-mgmt' AND provisioning_state='revoked' AND EXISTS(SELECT 1 FROM tbl_managed_vpn_subscriptions sub WHERE sub.id=tbl_managed_vpn_sites.subscription_id AND sub.status='active' AND sub.expires_at>NOW())");
+                    $u->execute([$id]);
+                    if($u->rowCount()!==1)throw new RuntimeException('Site state changed before restoration commit.');
+                    self::event($db,$id,(int)$site['customer_id'],(int)$site['reseller_id'],'peer_restored_after_renewal','Previously expired WireGuard peer restored after successful subscription renewal.');
+                    $db->commit();$stats['restored']++;
+                }catch(Throwable $e){
+                    if($db->inTransaction())$db->rollBack();
+                    $stats['errors']++;error_log('[Managed VPN peer restore] site #'.$id.': '.$e->getMessage());
+                }
+            }
+        }finally{flock($lock,LOCK_UN);fclose($lock);}
+        return $stats;
     }
 
     private static function ensureSiteSnat(string $lanCidr,int $siteId): void

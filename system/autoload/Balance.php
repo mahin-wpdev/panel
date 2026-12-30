@@ -129,7 +129,26 @@ class Balance
                  payment_channel,created_date,paid_date,expired_date,pg_url_payment,status)
                 VALUES (?,?,0,\'Receive Balance\',0,\'balance\',?,\'Customer\',\'Balance\',?,?,?,\'balance\',2)');
             $ledger->execute([$usernames[$targetId], $usernames[$senderId], $amount, $now, $now, $now]);
+            $transferLedgerId = (int)$db->lastInsertId();
+            $recipientBalanceBefore = (float)$balances[$targetId];
+            $recipientBalanceAfter = round($recipientBalanceBefore + $amount, 2);
             $db->commit();
+            foreach (array_reverse($locks) as $held) {
+                $release = $db->prepare('SELECT RELEASE_LOCK(?)');
+                $release->execute([$held]);
+            }
+            $locks = [];
+            try {
+                if (!class_exists('CustomerAutoRenewal')) require_once __DIR__ . '/CustomerAutoRenewal.php';
+                CustomerAutoRenewal::afterCredit(
+                    $targetId,
+                    $recipientBalanceBefore,
+                    $recipientBalanceAfter,
+                    substr(hash('sha256', 'wallet-transfer:' . $transferLedgerId), 0, 32)
+                );
+            } catch (Throwable $renewalError) {
+                error_log('[Wallet transfer auto-renew] ' . $renewalError->getMessage());
+            }
             return true;
         } catch (Throwable $error) {
             if ($db->inTransaction()) $db->rollBack();

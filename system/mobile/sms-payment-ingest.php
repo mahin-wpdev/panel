@@ -166,6 +166,9 @@ function jm_sms_reserve_payment_receipt(PDO $pdo, string $method, string $trxid,
 /** Credit the complete SMS amount to the customer wallet, then renew only the
  * currently active package when the resulting wallet can cover its full price. */
 function jm_sms_credit_customer_wallet_and_renew(PDO $pdo,string $method,array $payment,string $sms,string $deviceId,int $localId,array $device): ?string {
+    // Admin-owned receiver SIMs must never auto-credit a reseller-owned customer by username reference.
+    // Funds received by the admin are handled outside reseller/customer wallets.
+    if (($device["owner_type"] ?? "admin") === "admin") return null;
     $reference=strtolower(trim((string)($payment['username']??'')));
     $amount=round((float)($payment['amount']??0),2);
     $trxid=trim((string)($payment['trxid']??''));
@@ -279,7 +282,7 @@ function jm_sms_credit_customer_wallet_and_renew(PDO $pdo,string $method,array $
                 }
             }
         }
-        $renewal='Automatic package renewal will be checked by the next five-minute cron.';
+        $renewal='Eligible active services were checked for immediate auto-renewal.';
         $message='Customer wallet credited Tk '.number_format($amount,2).'. '.$renewal.' Wallet balance Tk '.number_format($balanceAfterCredit,2).'.';
         $u=$pdo->prepare("UPDATE tbl_reseller_wallet_payment_events SET status='credited',message=? WHERE gateway=? AND gateway_trxid=? AND event_type='customer_wallet_sms' AND reference_code=? AND status='processing'");
         $u->execute([mb_substr($message,0,255),$gatewayKey,$trxid,$eventRef]);

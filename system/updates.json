@@ -343,5 +343,8 @@
         "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS app_version VARCHAR(32) NULL AFTER installation_id",
         "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS app_version_code INT UNSIGNED NULL AFTER app_version",
         "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS app_version_seen_at DATETIME NULL AFTER app_version_code"
+    ],
+    "2026.12.29.1": [
+        "ALTER TABLE tbl_sms_gateway_devices ADD COLUMN IF NOT EXISTS deleted_at DATETIME NULL AFTER is_enabled"
     ]
 }

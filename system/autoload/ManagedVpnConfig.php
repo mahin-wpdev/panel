@@ -41,14 +41,20 @@ final class ManagedVpnConfig
             ':local fwOut [/ip firewall filter find where comment="JM Managed VPN site '.$siteId.' outbound"];',
             ':if ([:len $fwOut] = 0) do={ /ip firewall filter add chain=forward action=accept out-interface=$ifaceId src-address="'.$lan.'" dst-address=10.201.10.1 place-before=0 comment="JM Managed VPN site '.$siteId.' outbound" };',
             '/ip firewall filter remove [find where comment~"JM Managed VPN site '.$siteId.' service "];',
-            '/ip service set [find where name="www"] disabled=yes;',
+            '/ip service set [find where name="www" and dynamic=no] disabled=yes;',
         ];
+        $lines[]=':local rosVersion [/system resource get version]; :local rosMinor [:tonum [:pick $rosVersion 2 [:find $rosVersion "."]]];';
         foreach($services as $key=>$svc){
             $port=$svc['port']?:($key==='winbox'?28291:($key==='ssh'?22:($key==='api'?8728:443)));
             $enabled=($key==='winbox'||$svc['enabled'])?'no':'yes';
-            $serviceCommand='/ip service set [find where name="'.$svc['name'].'"] disabled='.$enabled.' port='.$port;
-            if($key!=='winbox') $serviceCommand.=' address=10.201.10.1/32';
-            $lines[]=$serviceCommand.';';
+            $servicePath='/ip service set [find where name="'.$svc['name'].'" and dynamic=no] disabled='.$enabled.' port='.$port;
+            if($key!=='winbox') {
+                // RouterOS 7.24 renamed /ip service address to available-from.
+                // Keep backward compatibility for RouterOS 7.0-7.23.
+                $lines[]=':if ($rosMinor >= 24) do={ '.$servicePath.' available-from=10.201.10.1/32; } else={ '.$servicePath.' address=10.201.10.1/32; };';
+            } else {
+                $lines[]=$servicePath.';';
+            }
             if($svc['enabled']){
                 $comment='JM Managed VPN site '.$siteId.' service '.$key;
                 $lines[]='/ip firewall filter add chain=input action=accept in-interface=$ifaceId src-address=10.201.10.1/32 protocol=tcp dst-port='.$port.' place-before=0 comment="'.$comment.'";';
@@ -59,14 +65,35 @@ final class ManagedVpnConfig
             $lines[]=':local caName "'.$ca.'"; :local certName "'.$cert.'";';
             $lines[]=':if ([:len [/certificate find where name=$caName]] = 0) do={ /certificate add name=$caName common-name="JM VPN CA '.$siteId.'" days-valid=3650 key-usage=key-cert-sign,crl-sign; /certificate sign $caName; :delay 5s; };';
             $lines[]=':if ([:len [/certificate find where name=$certName]] = 0) do={ /certificate add name=$certName common-name=160.236.59.73 subject-alt-name=IP:160.236.59.73 days-valid=825 key-usage=digital-signature,key-encipherment,tls-server; /certificate sign $certName ca=$caName; :delay 5s; };';
-            $lines[]='/ip service set [find where name="www-ssl"] certificate="'.$cert.'";';
+            $lines[]='/ip service set [find where name="www-ssl" and dynamic=no] certificate="'.$cert.'";';
         }
         $lines[]=':local payload ("{\\"site_id\\":" . $siteId . ",\\"token\\":\\"'.$token.'\\",\\"public_key\\":\\"" . $clientPub . "\\"}");';
         $lines[]=':local reg [/tool fetch url="'.$registerUrl.'" http-method=post http-header-field="Content-Type: application/json" http-data=$payload check-certificate=yes output=user as-value];';
         $lines[]=':local regData ($reg->"data");';
         $lines[]=':if ([:find $regData "QUEUED"] = nil) do={ :error "Panel registration failed. Generate a fresh command from the panel." };';
-        $lines[]=':put "JM Managed VPN: public access settings applied; public-key registration queued."';
-        return ":onerror err in={ ".implode(' ',$lines)." } do={ :put \"JM Managed VPN FAILED. Check the preceding RouterOS error.\" };";
+        $lines[]=':put "JM Managed VPN: public access settings applied; public-key registration queued.";';
+        $publicPorts=[
+            'winbox'=>(int)($site['public_winbox_port']??(31000+$siteId)),
+            'ssh'=>(int)($site['public_ssh_port']??(32000+$siteId)),
+            'api'=>(int)($site['public_api_port']??(33000+$siteId)),
+            'webfig_https'=>(int)($site['public_webfig_https_port']??(34000+$siteId)),
+        ];
+        $lines[]=':put " ";';
+        $lines[]=':put "=== JM Managed VPN Management Details ===";';
+        $lines[]=':put "Public host: 160.236.59.73";';
+        $lines[]=':put "RouterOS username: '.$routerUsername.'";';
+        $lines[]=':put "VPN tunnel address: '.$vpn.'";';
+        $lines[]=':put "Router LAN subnet: '.$lan.'";';
+        $serviceLabels=['winbox'=>'Winbox','ssh'=>'SSH','api'=>'API','webfig_https'=>'HTTPS WebFig'];
+        foreach($serviceLabels as $key=>$label){
+            if($services[$key]['enabled']){
+                $lines[]=':put "'.$label.': 160.236.59.73:'.$publicPorts[$key].' -> '.$vpn.':'.$services[$key]['port'].' (ON)";';
+            }else{
+                $lines[]=':put "'.$label.': OFF";';
+            }
+        }
+        $lines[]=':put "Registration status: queued; check the JM Managed VPN dashboard for online status.";';
+        return ":onerror err in={ ".implode(' ',$lines)." } do={ :put (\"JM Managed VPN FAILED: \" . \$err); };";
     }
 
     /** Create stable per-customer RouterOS credentials once; the password is stored encrypted. */
@@ -108,7 +135,7 @@ final class ManagedVpnConfig
             '/ip firewall filter remove [find where comment~"JM Managed VPN site '.$siteId.' service "];',
             '/ip route remove [find where dst-address="10.201.10.1/32" and gateway=$ifaceName];',
             '/ip address remove [find where interface=$ifaceName];',
-            '/interface wireguard remove [find where name=$ifaceName];'
+            '/interface wireguard remove [find where name=$ifaceName and dynamic=no];'
         ])."\n";
     }
 }

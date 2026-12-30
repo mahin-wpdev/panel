@@ -1,0 +1,31 @@
+<?php
+declare(strict_types=1);
+$root=dirname(__DIR__,2);
+$wallet=file_get_contents($root.'/system/autoload/ResellerWallet.php');
+$customer=file_get_contents($root.'/system/autoload/ResellerCustomerWallet.php');
+$payments=file_get_contents($root.'/system/autoload/AdminPaymentManagement.php');
+$commission=file_get_contents($root.'/system/autoload/ResellerCommission.php');
+$controller=file_get_contents($root.'/system/controllers/reseller.php');
+$template=file_get_contents($root.'/ui/ui/admin/reseller/dashboard.tpl');
+$updates=file_get_contents($root.'/system/updates.json');
+$package=file_get_contents($root.'/system/autoload/Package.php');
+$mobile=file_get_contents($root.'/system/mobile/panel-app.php');
+$checks=[];
+$checks['reseller customer wallet credit debits reseller in the same adjustment service']=strpos($customer,'$resellerAfter = round($resellerBefore + ($operation === \'credit\' ? -$amount : $amount),2)')!==false;
+$checks['Admin customer-wallet credits route through reseller sync']=strpos($customer,'self::adjust($ownerResellerId,$customerId,$operation,$amount,$operationKey,$actorId)')!==false;
+$checks['verified Admin gateway wallet top-ups use reseller sync']=strpos($payments,'ResellerCustomerWallet::adminAdjust((int)$customer[\'id\'],\'credit\'')!==false;
+$start=strpos($controller,'if($action===\'customer-recharge\')');
+$end=strpos($controller,'if($action===\'customer-set-expiry\')',$start);
+$route=substr($controller,$start,$end-$start);
+$checks['reseller package recharge debits customer wallet only']=strpos($route,'Balance::purchase($customerId,$totalCost')!==false&&strpos($route,'ResellerWallet::purchaseCustomer')===false&&strpos($route,'reseller wallet unchanged')!==false;
+$checks['gateway and custom-balance top-ups route through the shared reseller wallet credit helper']=strpos($package,'creditBalanceTopupWallet')!==false&&strpos($package,'ResellerCustomerWallet::adjust')!==false;
+$checks['SMS reseller top-ups share global commission gate']=strpos($wallet,'ResellerCommission::quote($amount')!==false&&strpos($wallet,'ResellerCommission::recordSmsWalletTopup')!==false;
+$checks['SMS top-up commission writes canonical profit events']=strpos($commission,'function recordSmsWalletTopup')!==false&&strpos($commission,'wallet_topup_commission')!==false;
+$checks['mobile reseller earnings reads canonical profit events']=strpos($mobile,'FROM tbl_profit_events e')!==false&&strpos($mobile,'FROM tbl_reseller_earnings e')===false;
+$checks['missing global commission setting fails closed']=strpos($commission,'return $row ? (string)$row[\'value\'] === \'1\' : false;')!==false;
+$checks['new reseller form defaults bonus to zero']=strpos($template,'name="topup_bonus_percent" value="0"')!==false;
+$checks['schema updater defaults new reseller bonus to zero']=strpos($updates,'ALTER COLUMN topup_bonus_percent SET DEFAULT 0.00')!==false;
+$failed=[];
+foreach($checks as $label=>$ok){echo ($ok?'PASS':'FAIL').': '.$label."\n";if(!$ok)$failed[]=$label;}
+echo count($checks).' checks, '.count($failed).' failures'.PHP_EOL;
+exit($failed?1:0);

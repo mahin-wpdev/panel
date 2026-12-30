@@ -177,7 +177,18 @@
                         </a>
                     </li>
                     {$_MENU_AFTER_HISTORY}
-                    <li {if $_system_menu eq 'managed-vpn'}class="active"{/if}><a href="{Text::url('managed-vpn')}"><i class="fa fa-shield"></i><span>Managed Remote Access VPN</span></a></li>
+                    <li class="treeview {if $_system_menu eq 'managed-vpn'}active menu-open{/if}">
+                        <a href="#"><i class="fa fa-shield"></i><span>Managed VPN</span><span class="pull-right-container"><i class="fa fa-angle-left pull-right"></i></span></a>
+                        <ul class="treeview-menu">
+                            <li {if $mv_page eq 'dashboard'}class="active"{/if}><a href="{Text::url('managed-vpn/dashboard')}"><i class="fa fa-th-large"></i> Overview</a></li>
+                            <li {if $mv_page eq 'routers'}class="active"{/if}><a href="{Text::url('managed-vpn/routers')}"><i class="fa fa-sitemap"></i> My Routers</a></li>
+                            <li {if $mv_page eq 'remote-access'}class="active"{/if}><a href="{Text::url('managed-vpn/remote-access')}"><i class="fa fa-globe"></i> Remote Access</a></li>
+                            <li {if $mv_page eq 'configuration'}class="active"{/if}><a href="{Text::url('managed-vpn/configuration')}"><i class="fa fa-terminal"></i> Configuration</a></li>
+                            <li {if $mv_page eq 'credentials'}class="active"{/if}><a href="{Text::url('managed-vpn/credentials')}"><i class="fa fa-key"></i> Credentials</a></li>
+                            <li {if $mv_page eq 'subscription'}class="active"{/if}><a href="{Text::url('managed-vpn/subscription')}"><i class="fa fa-credit-card"></i> Subscription</a></li>
+                            <li {if $mv_page eq 'activity'}class="active"{/if}><a href="{Text::url('managed-vpn/activity')}"><i class="fa fa-history"></i> Activity Logs</a></li>
+                        </ul>
+                    </li>
                 </ul>
             </section>
         </aside>

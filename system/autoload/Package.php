@@ -249,8 +249,10 @@ class Package
             $lastExpired = Lang::dateAndTimeFormat($b['expiration'], $b['time']);
             $isChangePlan = false;
             $existingExpiry = strtotime($b['expiration'] . ' ' . $b['time']);
+            $isAutoRenewal = stripos((string)$channel, 'Auto Renewal') !== false;
             if ($b['namebp'] == $p['name_plan'] && $b['status'] == 'on'
-                && $config['extend_expiry'] == 'yes' && $existingExpiry !== false && $existingExpiry > time()) {
+                && (($config['extend_expiry'] ?? 'no') == 'yes' || $isAutoRenewal)
+                && $existingExpiry !== false && $existingExpiry > time()) {
                 // if it same internet plan, expired will extend
                 switch ($p['validity_unit']) {
                     case 'Months':
@@ -579,6 +581,21 @@ class Package
         }
     }
 
+    /** Credit a customer wallet; reseller-owned customers are funded through the reseller wallet ledger. */
+    private static function creditBalanceTopupWallet(array $customer, $amount, string $operationKey, int $actorId): void
+    {
+        $customerId=(int)$customer['id'];$resellerId=(int)($customer['reseller_id']??0);$before=(float)$customer['balance'];
+        if($resellerId>0){
+            if(!class_exists('ResellerCustomerWallet'))require_once __DIR__.'/ResellerCustomerWallet.php';
+            ResellerCustomerWallet::adjust($resellerId,$customerId,'credit',number_format((float)$amount,2,'.',''),$operationKey,$actorId);
+            return;
+        }
+        if(!Balance::plus($customerId,$amount))throw new RuntimeException('Customer wallet could not be credited.');
+        $after=round($before+(float)$amount,2);
+        try{if(!class_exists('CustomerAutoRenewal'))require_once __DIR__.'/CustomerAutoRenewal.php';CustomerAutoRenewal::afterCredit($customerId,$before,$after,$operationKey);}
+        catch(Throwable $renewalError){error_log('[Package balance auto-renew] '.$renewalError->getMessage());}
+    }
+
     public static function rechargeBalance($customer, $plan, $gateway, $channel, $note = '')
     {
         global $admin, $config;
@@ -606,11 +623,15 @@ class Package
         }
         $t->save();
 
-        $balance_before = $customer['balance'];
-        Balance::plus($customer['id'], $plan['price']);
-        $balance = $customer['balance'] + $plan['price'];
+        $balance_before = (float)$customer['balance'];
+        $walletOperationKey=substr(hash('sha256','package-balance-topup:'.(int)$t->id()),0,32);
+        self::creditBalanceTopupWallet($customer,$plan['price'],$walletOperationKey,(int)($admin['id']??0));
+        $balanceQuery = ORM::get_db()->prepare('SELECT balance FROM tbl_customers WHERE id=?');
+        $balanceQuery->execute([(int)$customer['id']]);
+        $balance = (float)$balanceQuery->fetchColumn();
 
-        $textInvoice = Lang::getNotifText('invoice_balance',(int)($customer['reseller_id']??0),$config['user_notification_payment']==='wa'?'whatsapp':'sms');
+        $invoiceChannel = ResellerNotificationTemplates::preferredChannel((int)($customer['reseller_id']??0), 'invoice_balance');
+        $textInvoice = $invoiceChannel ? Lang::getNotifText('invoice_balance',(int)($customer['reseller_id']??0),$invoiceChannel) : '';
         $textInvoice = str_replace('[[company_name]]', $config['CompanyName'], $textInvoice);
         $textInvoice = str_replace('[[address]]', $config['address'], $textInvoice);
         $textInvoice = str_replace('[[phone]]', $config['phone'], $textInvoice);
@@ -629,12 +650,10 @@ class Package
         $textInvoice = str_replace('[[balance_before]]', Lang::moneyFormat($balance_before), $textInvoice);
         $textInvoice = str_replace('[[balance]]', Lang::moneyFormat($balance), $textInvoice);
 
-        if ($config['user_notification_payment'] == 'sms') {
+        if ($invoiceChannel === 'sms' && $textInvoice !== '') {
             Message::sendSMS($customer['phonenumber'], $textInvoice, Message::customerOwnershipContext($customer));
-        } else if ($config['user_notification_payment'] == 'wa') {
+        } else if ($invoiceChannel === 'whatsapp' && $textInvoice !== '') {
             Message::sendWhatsapp($customer['phonenumber'], $textInvoice, Message::customerOwnershipContext($customer));
-        } else if ($config['user_notification_payment'] == 'email') {
-            Message::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' ' . $inv, Message::resolveReceivers($textInvoice, Message::customerOwnershipContext($customer)), null, Message::customerOwnershipContext($customer));
         }
         return $t->id();
     }
@@ -674,11 +693,15 @@ class Package
         }
         $t->save();
 
-        $balance_before = $customer['balance'];
-        Balance::plus($customer['id'], $plan['price']);
-        $balance = $customer['balance'] + $plan['price'];
+        $balance_before = (float)$customer['balance'];
+        $walletOperationKey=substr(hash('sha256','package-balance-topup:'.(int)$t->id()),0,32);
+        self::creditBalanceTopupWallet($customer,$plan['price'],$walletOperationKey,(int)($admin['id']??0));
+        $balanceQuery = ORM::get_db()->prepare('SELECT balance FROM tbl_customers WHERE id=?');
+        $balanceQuery->execute([(int)$customer['id']]);
+        $balance = (float)$balanceQuery->fetchColumn();
 
-        $textInvoice = Lang::getNotifText('invoice_balance',(int)($customer['reseller_id']??0),$config['user_notification_payment']==='wa'?'whatsapp':'sms');
+        $invoiceChannel = ResellerNotificationTemplates::preferredChannel((int)($customer['reseller_id']??0), 'invoice_balance');
+        $textInvoice = $invoiceChannel ? Lang::getNotifText('invoice_balance',(int)($customer['reseller_id']??0),$invoiceChannel) : '';
         $textInvoice = str_replace('[[company_name]]', $config['CompanyName'], $textInvoice);
         $textInvoice = str_replace('[[address]]', $config['address'], $textInvoice);
         $textInvoice = str_replace('[[phone]]', $config['phone'], $textInvoice);
@@ -697,12 +720,10 @@ class Package
         $textInvoice = str_replace('[[balance_before]]', Lang::moneyFormat($balance_before), $textInvoice);
         $textInvoice = str_replace('[[balance]]', Lang::moneyFormat($balance), $textInvoice);
 
-        if ($config['user_notification_payment'] == 'sms') {
+        if ($invoiceChannel === 'sms' && $textInvoice !== '') {
             Message::sendSMS($customer['phonenumber'], $textInvoice, Message::customerOwnershipContext($customer));
-        } else if ($config['user_notification_payment'] == 'wa') {
+        } else if ($invoiceChannel === 'whatsapp' && $textInvoice !== '') {
             Message::sendWhatsapp($customer['phonenumber'], $textInvoice, Message::customerOwnershipContext($customer));
-        } else if ($config['user_notification_payment'] == 'email') {
-            Message::sendEmail($customer['email'], '[' . $config['CompanyName'] . '] ' . Lang::T("Invoice") . ' ' . $inv, Message::resolveReceivers($textInvoice, Message::customerOwnershipContext($customer)), null, Message::customerOwnershipContext($customer));
         }
         return $t->id();
     }

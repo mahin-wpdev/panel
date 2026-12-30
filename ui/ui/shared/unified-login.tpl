@@ -68,6 +68,7 @@
             <button type="submit" class="btn btn-login btn-block">{Lang::T('Login')} <span aria-hidden="true">→</span></button>
         </form>
         <div class="login-links">
+            <a href="{Text::url('managed-vpn-public')}">Managed VPN Plans</a>
             <a href="{Text::url('forgot')}">{Lang::T('Forgot Password')}?</a>
             {if $_c['disable_registration'] != 'yes' && $_c['disable_registration'] != 'noreg'}<a href="{Text::url('register')}">{Lang::T('Register')}</a>{/if}
         </div>

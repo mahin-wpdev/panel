@@ -771,16 +771,16 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         $totalCost=round((float)$price+$tax,2);
         if(!preg_match('/^[a-f0-9]{32}$/i',$operationKey))r2(getUrl('reseller/customer-view/').$customerId,'e','Invalid operation reference. Refresh and retry.');
         try{
-            $invoice=ResellerWallet::purchaseCustomer((int)$profile['id'],$customerId,$totalCost,$operationKey,function()use($customer,$plan,$price,$tax,$operationKey,$customerId,$expiryOverride){
+            $invoice=Balance::purchase($customerId,$totalCost,function()use($customer,$plan,$price,$tax,$operationKey,$customerId,$expiryOverride){
                 return Package::rechargeUser($customerId,(string)$plan['routers'],(int)$plan['id'],
-                    'Reseller Wallet','Reseller Assigned Package',
-                    'Paid from reseller wallet #'.(int)$customer['reseller_id'].'; customer wallet unchanged; no package commission.',
+                    'Customer Wallet','Reseller Assigned Package',
+                    'Paid from customer wallet; reseller wallet was charged when funds were added; no package commission.',
                     $tax,(float)$price,$operationKey,false,null,$expiryOverride);
             });
-            if(!is_string($invoice)||$invoice==='')throw new RuntimeException('Package recharge did not complete.');
+            if(!is_string($invoice)||$invoice==='')throw new RuntimeException('Customer wallet has insufficient balance or package recharge did not complete.');
             try{ResellerPackageManager::auditCustomerChange((int)$profile['id'],$customerId,(int)$admin['id'],$activeRecharge?$activeRecharge->as_array():null,$plan->as_array(),$price,$invoice,$expiryOverride);}catch(Throwable $auditError){_log('Package change audit write failed for customer #'.$customerId.': '.$auditError->getMessage());}
             _log('Reseller #'.$profile['id'].' recharged customer #'.$customerId.' with Admin package #'.$planId.' for '.$totalCost.' invoice '.$invoice);
-            r2(getUrl('reseller/customer-view/').$customerId,'s','Package activated. Reseller wallet charged '.number_format($totalCost,2).'; customer wallet unchanged; invoice '.$invoice);
+            r2(getUrl('reseller/customer-view/').$customerId,'s','Package activated. Customer wallet charged '.number_format($totalCost,2).'; reseller wallet unchanged; invoice '.$invoice);
         }catch(Throwable $e){r2(getUrl('reseller/customer-view/').$customerId,'e',$e->getMessage());}
     }
     if($action==='customer-set-expiry'){
@@ -812,10 +812,31 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         $query=ORM::for_table('tbl_customers')->where('reseller_id',(int)$profile['id'])->where_null('archived_at');if(in_array($statusFilter,['Active','Inactive','Disabled'],true))$query->where('status',$statusFilter);
         if($search!==''){$like='%'.$search.'%';$query->where_raw('(username LIKE ? OR fullname LIKE ? OR phonenumber LIKE ? OR pppoe_username LIKE ? OR email LIKE ? OR address LIKE ?)',[$like,$like,$like,$like,$like,$like]);}
         $customers=$query->order_by_desc('id')->find_many();$ids=[];foreach($customers as $c)$ids[]=(int)$c['id'];
-        $activeByCustomer=[];if($ids){$activeRows=ORM::for_table('tbl_user_recharges')->where_in('customer_id',$ids)->where('status','on')->order_by_desc('id')->find_array();foreach($activeRows as $row)if(!isset($activeByCustomer[(int)$row['customer_id']]))$activeByCustomer[(int)$row['customer_id']]=$row;}
-        $resellerAssignedPrices=[];$assignedPriceRows=ORM::for_table('tbl_reseller_packages')->where('reseller_id',(int)$profile['id'])->where('status',1)->find_array();foreach($assignedPriceRows as $assignedPriceRow)$resellerAssignedPrices[(int)$assignedPriceRow['plan_id']]=(string)$assignedPriceRow['customer_price'];
+        $activeByCustomer=[];$lastPackageByCustomer=[];
+        if($ids){
+            $activeRows=ORM::for_table('tbl_user_recharges')->where_in('customer_id',$ids)->where('status','on')->order_by_desc('id')->find_array();
+            foreach($activeRows as $row)if(!isset($activeByCustomer[(int)$row['customer_id']]))$activeByCustomer[(int)$row['customer_id']]=$row;
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            $latestQuery=ORM::get_db()->prepare("SELECT r.* FROM tbl_user_recharges r INNER JOIN (SELECT customer_id,MAX(id) AS latest_id FROM tbl_user_recharges WHERE customer_id IN ($marks) GROUP BY customer_id) latest ON latest.latest_id=r.id");
+            $latestQuery->execute($ids);
+            foreach($latestQuery->fetchAll(PDO::FETCH_ASSOC) as $row)$lastPackageByCustomer[(int)$row['customer_id']]=$row;
+        }
+        $resellerAssignedPrices=[];$assignedPriceRows=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('rp.plan_id','rp.customer_price')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->find_array();
+        foreach($assignedPriceRows as $assignedPriceRow)$resellerAssignedPrices[(int)$assignedPriceRow['plan_id']]=(string)$assignedPriceRow['customer_price'];
         $snapshots=reseller_customer_session_snapshots($customers,$activeByCustomer);$rows=[];
-        foreach($customers as $customer){$id=(int)$customer['id'];$active=$activeByCustomer[$id]??null;$planId=$active?(int)$active['plan_id']:0;if($packageFilter===-1&&$planId!==0)continue;if($packageFilter>0&&$planId!==$packageFilter)continue;$snapshot=$snapshots[$id]??['status'=>'Unknown','ip_address'=>'','mac_address'=>''];if($liveFilter!=='all'&&$snapshot['status']!==$liveFilter)continue;$customer->live_status=$snapshot['status'];$customer->live_ip=$snapshot['ip_address'];$customer->live_mac=$snapshot['mac_address'];$customer->package_name=$active?(string)$active['namebp']:'No active package';$expiry=$active?(string)$active['expiration']:'';$customer->package_expiry=$active&&$expiry!==''&&$expiry!=='0000-00-00'?trim($expiry.' '.(string)$active['time']):'—';$customer->current_plan_id=$active?(int)$active['plan_id']:0;$customer->current_package_price=$active?($resellerAssignedPrices[(int)$active['plan_id']]??''):'';$customer->recharge_operation_key=bin2hex(random_bytes(16));$customer->reseller_name=(string)$profile['name'];$rows[]=$customer;}
+        foreach($customers as $customer){
+            $id=(int)$customer['id'];$active=$activeByCustomer[$id]??null;$lastPackage=$lastPackageByCustomer[$id]??null;$displayPackage=$active??$lastPackage;
+            $planId=$displayPackage?(int)$displayPackage['plan_id']:0;
+            if($packageFilter===-1&&$planId!==0)continue;if($packageFilter>0&&$planId!==$packageFilter)continue;
+            $snapshot=$snapshots[$id]??['status'=>'Unknown','ip_address'=>'','mac_address'=>''];if($liveFilter!=='all'&&$snapshot['status']!==$liveFilter)continue;
+            $customer->live_status=$snapshot['status'];$customer->live_ip=$snapshot['ip_address'];$customer->live_mac=$snapshot['mac_address'];
+            $customer->package_name=$displayPackage?(string)$displayPackage['namebp']:'No active package';
+            $expiry=$displayPackage?(string)$displayPackage['expiration']:'';
+            $customer->package_expiry=$displayPackage&&$expiry!==''&&$expiry!=='0000-00-00'?trim($expiry.' '.(string)$displayPackage['time']):'—';
+            $customer->current_plan_id=($displayPackage&&isset($resellerAssignedPrices[(int)$displayPackage['plan_id']]))?(int)$displayPackage['plan_id']:0;
+            $customer->current_package_price=$customer->current_plan_id>0?$resellerAssignedPrices[$customer->current_plan_id]:'';
+            $customer->recharge_operation_key=bin2hex(random_bytes(16));$customer->reseller_name=(string)$profile['name'];$rows[]=$customer;
+        }
         $page=max(1,(int)_req('p',1));$perPage=30;$total=count($rows);$pageCount=max(1,(int)ceil($total/$perPage));if($page>$pageCount)$page=$pageCount;$rows=array_slice($rows,($page-1)*$perPage,$perPage);
         $packageOptions=[-1=>'No active package'];foreach($activeByCustomer as $active){$packageId=(int)$active['plan_id'];$packageName=trim((string)$active['namebp']);if($packageId>0&&$packageName!=="" )$packageOptions[$packageId]=$packageName;}asort($packageOptions,SORT_NATURAL|SORT_FLAG_CASE);
         $packages=[];foreach($packageOptions as $id=>$name)$packages[]=['id'=>$id,'name_plan'=>$name];
@@ -832,6 +853,8 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         $customerId=(int)($routes[2]??_post('customer_id'));$selected=ORM::for_table('tbl_customers')->where('id',$customerId)->where('reseller_id',$profile['id'])->find_one();
         if(!$selected)r2(getUrl('reseller'),'e','Customer was not found or is not assigned to your reseller.');
         $active=ORM::for_table('tbl_user_recharges')->where('customer_id',$selected->id)->where('status','on')->order_by_desc('id')->find_one();
+        $lastPackageRecharge=ORM::for_table('tbl_user_recharges')->where('customer_id',$selected->id)->order_by_desc('id')->find_one();
+        $preferredResellerPlanId=$active?(int)$active['plan_id']:($lastPackageRecharge?(int)$lastPackageRecharge['plan_id']:0);
         $liveSnapshot=reseller_customer_session_snapshots([$selected],$active?[(int)$selected['id']=>$active]:[])[(int)$selected['id']]??['status'=>'Unknown','ip_address'=>'','mac_address'=>''];
         $onu=ORM::for_table('tbl_onus')->table_alias('o')->select_many('o.*','olt.name')->left_outer_join('tbl_olts',['o.olt_id','=','olt.id'],'olt')->where('o.customer_id',$selected->id)->find_one();$transactions=ORM::for_table('tbl_transactions')->where('user_id',$selected->id)->where('owner_reseller_id',$profile['id'])->order_by_desc('id')->limit(20)->find_many();
         $customerDb=ORM::get_db();$summaryQuery=$customerDb->prepare("SELECT COUNT(*) recharge_count,COALESCE(SUM(CAST(price AS DECIMAL(15,2))),0) lifetime_recharge_total FROM tbl_transactions WHERE user_id=? AND owner_reseller_id=? AND type IN ('Hotspot','PPPOE')");$summaryQuery->execute([(int)$selected['id'],(int)$profile['id']]);$customerRechargeSummary=$summaryQuery->fetch(PDO::FETCH_ASSOC)?:['recharge_count'=>0,'lifetime_recharge_total'=>0];
@@ -839,6 +862,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         $walletLedgerQuery=$customerDb->prepare('SELECT created_at,operation,amount,customer_balance_before,customer_balance_after,note FROM tbl_reseller_customer_wallet_ledger WHERE reseller_id=? AND customer_id=? ORDER BY id DESC LIMIT 50');$walletLedgerQuery->execute([(int)$profile['id'],(int)$selected['id']]);$customerWalletLedger=$walletLedgerQuery->fetchAll(PDO::FETCH_ASSOC);
         $assignedPackages=ORM::for_table('tbl_reseller_packages')->table_alias('rp')->select_many('p.id','p.name_plan','p.price','p.routers','p.validity','p.validity_unit','rp.customer_price','rp.allow_package_change','rp.expiry_policy')->join('tbl_plans',['rp.plan_id','=','p.id'],'p')->where('rp.reseller_id',(int)$profile['id'])->where('rp.status',1)->where('p.enabled',1)->order_by_asc('p.name_plan')->find_array();
         $ui->assign('reseller_packages',$assignedPackages);
+        $ui->assign('preferred_reseller_plan_id',$preferredResellerPlanId);
         $ui->assign('csrf_token',Csrf::generateAndStoreToken());
         $ui->assign('allow_customer_wallet_transfer',ResellerSettings::effective((int)$profile['id'],'send_money'));
         $ui->assign('reseller_can_customer_recharge',ResellerSettings::effective((int)$profile['id'],'customer_recharge'));
@@ -854,7 +878,7 @@ if(in_array($action,['customer-suspend','customer-activate','customer-archive'],
         $ui->assign('customer_recharge_summary',$customerRechargeSummary);$ui->assign('last_customer_transaction',$lastCustomerTransaction);$ui->assign('customer_wallet_ledger',$customerWalletLedger);$ui->assign('expiry_warning',$expiryWarning);$ui->assign('expiry_days_remaining',$expiryDaysRemaining);
         // Shared Admin customer profile presentation; all records above are scoped to the authenticated reseller.
         $ui->assign('is_reseller_view',true);$ui->assign('admin_customer',$selected);$ui->assign('admin_customer_reseller',$profile);$ui->assign('admin_customer_live',$liveSnapshot);
-        $ui->assign('admin_customer_package',$active);$ui->assign('admin_customer_onu',$onu);$ui->assign('admin_customer_transactions',$transactions);$ui->assign('admin_customer_wallet_ledger',$customerWalletLedger);
+        $ui->assign('admin_customer_package',$active?:$lastPackageRecharge);$ui->assign('admin_customer_onu',$onu);$ui->assign('admin_customer_transactions',$transactions);$ui->assign('admin_customer_wallet_ledger',$customerWalletLedger);
         $ui->assign('admin_customer_summary',$customerRechargeSummary);$ui->assign('admin_customer_expiry_warning',$expiryWarning);$ui->assign('admin_customer_expiry_days',$expiryDaysRemaining);
         $ui->display('admin/reseller/admin-customer-view.tpl');return;
     }
@@ -1415,7 +1439,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             $isNewProfile=!$record;
             $before=[];
             if($record){foreach(['name','reseller_code','customer_prefix','mobile','email','status','topup_bonus_percent','due_limit','auto_approve_customers','allow_sms','allow_whatsapp','allow_email','daily_report_enabled','notes'] as $field)$before[$field]=$record[$field];}
-            if(!$record){$record=ORM::for_table('tbl_resellers')->create();$record->user_id=$user['id'];$record->created_at=date('Y-m-d H:i:s');}
+            if(!$record){$record=ORM::for_table('tbl_resellers')->create();$record->user_id=$user['id'];$record->created_at=date('Y-m-d H:i:s');$record->topup_bonus_percent=0;}
             $record->reseller_code=$resellerCode;$record->customer_prefix=$customerPrefix;$record->name=$profileName!==''?$profileName:$user['fullname'];
             $record->mobile=$profileMobile!==''?$profileMobile:$user['phone'];$record->email=$profileEmail!==''?$profileEmail:$user['email'];
             // Reseller package-recharge profit remains disabled; top-up bonus is separate.

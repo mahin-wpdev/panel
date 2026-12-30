@@ -27,6 +27,9 @@
             <h1 class="site-logo h2 mb5 mt5 text-center text-uppercase text-bold"
                 style="text-shadow: 2px 2px 4px #757575;">{$_c['CompanyName']}</h1>
             <hr>
+            <div class="text-center" style="margin-top:-8px;margin-bottom:18px">
+                <a href="{Text::url('managed-vpn-public')}" class="btn btn-primary btn-sm">JM Managed VPN Packages</a>
+            </div>
         </div>
         {if isset($notify)}
             <script>

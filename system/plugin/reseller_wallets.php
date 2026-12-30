@@ -113,9 +113,6 @@ if (!function_exists('reseller_wallets')) {
                 }
                 if ($operation === 'bonus_rate') {
                     $rateText = trim((string)($_POST['topup_bonus_percent'] ?? ''));
-                    if ($resellerId === 1) {
-                        throw new RuntimeException('Reseller 1 bonus rate is locked at its existing 50%.');
-                    }
                     if (!preg_match('/^(?:100(?:\.00?)?|[0-9]{1,2}(?:\.[0-9]{1,2})?)$/D', $rateText)) {
                         throw new RuntimeException('Bonus percentage must be between 0 and 100.');
                     }
